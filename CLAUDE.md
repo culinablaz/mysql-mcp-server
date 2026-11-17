@@ -1,0 +1,45 @@
+# CLAUDE.md
+
+MCP server (Java 21, MCP Java SDK 2.1, no framework) that gives MCP clients guarded access to MySQL 8.0/8.4.
+The full design is in README.md.
+
+## Build and test
+
+```bash
+mvn -q verify
+```
+
+Unit tests (`*Test`) need nothing. Integration tests (`*IT`) start MySQL 8.0 and 8.4 with Testcontainers and skip
+themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so always go through `verify`, not `test`.
+Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests with `-DskipITs`.
+
+## Layout
+
+| Package | Holds |
+| --- | --- |
+| `app` | `Main`, CLI flags |
+| `config` | Config model, YAML loader and validation, secret resolvers, file permission checks |
+| `db` | Connection registry, HikariCP pools, forced driver settings, session guard, grant check, error scrubbing |
+| `sql` | MySQL-faithful lexer, statement classifier (lexer + JSqlParser), per-profile policy |
+| `exec` | Query executor (transaction wrappers, limits), value formatting, text tables |
+| `tools` | One class per MCP tool, with its schemas |
+| `audit` | JSON-lines audit writer |
+| `mcp` | SDK wiring for the 2025-11-25 stdio server |
+
+## Rules every change must keep
+
+- **stdout belongs to the protocol.** Never write to `System.out` (Main redirects it to stderr, but do not rely on
+  that). Log through SLF4J; logs go to stderr. `StdioEndToEndIT` fails if stdout carries anything but JSON-RPC.
+- **Every new statement type or SQL rule comes with tests** in `StatementPolicyCorpusTest` (accepted and rejected
+  cases), and in `ReadPathIT`/`WritePathIT` when it touches the database.
+- **Fail closed.** If the lexer and JSqlParser disagree, or either cannot read a statement, reject it.
+- **The lexer follows MySQL, not JSqlParser.** Comments, quotes and escapes are decided by `SqlLexer`; JSqlParser
+  only ever sees comment-free SQL with string literals replaced by placeholders.
+- **No secrets or connection details in tool output.** Host, port, user, password and JDBC URL never appear in
+  results or error messages; scrub driver messages with `ErrorMessages`.
+- **The server builds the JDBC URL.** Driver safety settings live in `DataSourceFactory.forcedProperties` and are
+  never taken from the config.
+- **Every pooled connection is reset on borrow** (`SessionGuard`), and reads always roll back.
+- **Writes need rollback.** Do not loosen the non-transactional engine check: dry runs and the affected-row limit
+  depend on it.
+- Keep tool descriptions short: `StdioEndToEndIT` caps the read-tier `tools/list` size (about 2k tokens).

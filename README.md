@@ -1,0 +1,274 @@
+# mysql-mcp-server
+
+An MCP server, packaged as one Java jar, that gives MCP clients (Cursor, Claude Code, Copilot CLI and others)
+access to MySQL while the credentials stay inside the server. Reads work out of the box. Writes and DDL are
+separate tools that each connection has to enable.
+
+- **Protocol:** MCP 2025-11-25 over stdio, using the official MCP Java SDK (2.1.0). No Spring, no Quarkus.
+- **MySQL:** 8.0 and 8.4. MariaDB is out of scope for now.
+- **Java:** 21 or newer.
+
+Status: phases 0–2 of the build plan are done (skeleton, read path, writes and DDL). Remote mode (Streamable HTTP)
+and the 2026-07-28 protocol revision come later.
+
+## Why another MySQL MCP server
+
+Most MySQL MCP servers have one tool that runs any SQL, guarded by a read-only flag. Read-only
+modes that rely on a single layer keep getting bypassed: stacked statements (`COMMIT; DROP ...`),
+`WITH ... DELETE`, `SET` statements, versioned comments that MySQL executes but parsers skip. This
+server stacks several independent layers, so a gap in one is caught by the next:
+
+| # | Layer | What it does |
+| --- | --- | --- |
+| 1 | MySQL grants | The account is the real boundary. Read profiles should use an account with `SELECT` (and `SHOW VIEW`) only. |
+| 2 | Grant self-check | At startup the server runs `SHOW GRANTS` (including active roles). A read-only profile whose account can write gets a warning, or is refused with `requireReadOnlyGrants: true`. |
+| 3 | Driver settings | The server builds the JDBC URL itself: `allowMultiQueries=false`, `allowLoadLocalInfile=false`, `allowUrlInLocalInfile=false`, `autoDeserialize=false`. No profile can turn them on. |
+| 4 | Statement policy | Exactly one statement, whose type must match the tool. See below. |
+| 5 | Transactions | Reads: read-only session, `START TRANSACTION READ ONLY`, always `ROLLBACK`. Writes: one transaction, rolled back when too many rows change or on `dry_run`. |
+| 6 | Session reset | Every time a connection leaves the pool: leftover transactions are rolled back, and time limits, `sql_safe_updates` and the read-only flag are set again. |
+| 7 | Resource limits | `max_execution_time`, JDBC query timeout, short lock waits, row limit, cell size limit, response size limit. |
+| 8 | Data reach | Per-profile `schemas` allowlist, `denyTables` patterns and `maskColumns` (best effort: views can get around them). |
+| 9 | Audit log | One JSON line per call. |
+
+### Statement policy
+
+Every statement is read twice and both readings must agree:
+
+1. A tokenizer that follows MySQL's own lexing rules decides what is code and what is data. It
+   rejects `;` (except one at the end), versioned comments `/*! ... */` (MySQL runs them), optimizer
+   hints `/*+ ... */` (they can override time limits), `:=` assignments, and forbidden functions such as
+   `SLEEP`, `BENCHMARK`, `GET_LOCK` and `LOAD_FILE`, even when written as `` `SLEEP`(1) `` (MySQL still
+   calls the built-in). It also knows that `--1` is not a comment in MySQL. Strings are lexed with
+   and without backslash escapes, so a statement whose meaning depends on the server's
+   `NO_BACKSLASH_ESCAPES` mode is rejected.
+2. JSqlParser parses a copy with every comment removed and every string replaced by a placeholder,
+   so it sees exactly the code MySQL will run. Its statement type must match the tokenizer's, and its
+   syntax tree supplies the table names for the data-reach checks.
+
+| Tool | Accepts |
+| --- | --- |
+| `run_query` | `SELECT` (including `WITH ... SELECT`), `TABLE`, `VALUES`, `SHOW`, `DESCRIBE`, `EXPLAIN` of a query |
+| `execute_write` | `INSERT`, `UPDATE`, `DELETE`, `REPLACE` (and `WITH ... UPDATE/DELETE`); `CALL` if the profile sets `allowCall` |
+| `execute_ddl` | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`RENAME` of tables, views and indexes; `DROP`, `TRUNCATE` and `ALTER ... DROP` need `allowDrop` |
+
+Always rejected: `SET`, `USE`, transaction control, `LOCK`/`UNLOCK TABLES`, `GRANT`/`REVOKE`, user
+management, `LOAD DATA`, `HANDLER`, `PREPARE`/`EXECUTE`, `DO`, `KILL`, `SELECT ... INTO`
+(`OUTFILE`, `DUMPFILE` or variables), `DEFINER` clauses, temporary tables, `FEDERATED` connections,
+`DATA DIRECTORY`, and anything that changes the `mysql`, `sys`, `information_schema` or
+`performance_schema` schemas. Reads also reject `FOR UPDATE`, `FOR SHARE` and `LOCK IN SHARE MODE`.
+Writes to tables that cannot roll back (such as MyISAM) are rejected, because the affected-row limit
+and `dry_run` depend on rollback.
+
+Anything the parser does not understand is rejected. JSqlParser does not cover all MySQL syntax, so
+some valid statements are refused (for example `SELECT HIGH_PRIORITY 1`); the known cases are listed
+as tests in `StatementPolicyCorpusTest`.
+
+## Tools
+
+| Tool | Tier | Inputs | Returns |
+| --- | --- | --- | --- |
+| `list_connections` | read | none | Name, description, access level, default schema, server version, status. Never host, user or password. |
+| `search_objects` | read | `connection`, `type` (schema, table, view, column, index, routine), `pattern`, `schema?`, `detail` (names, summary, full), `limit` | Matching objects. Start with names and ask for more detail on the few that matter. |
+| `describe_table` | read | `connection`, `table`, `schema?` | Columns, types, nullability, defaults, keys, indexes, foreign keys, row estimate |
+| `run_query` | read | `connection`, `sql`, `max_rows?` | `{columns: [{name, type}], rows: [[...]], truncated, rowCount, elapsedMs}` |
+| `explain_query` | read | `connection`, `sql`, `format` (tree, json), `analyze?` | The plan. `analyze` runs the statement, so it only works for SELECT. |
+| `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back |
+| `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately |
+
+`execute_write` and `execute_ddl` are only registered when at least one connection allows them, and
+their `connection` argument only lists those connections. Read tools are annotated `readOnlyHint`,
+write tools `destructiveHint`, so clients can run reads without asking and ask before writes.
+
+Values: integers up to `INT` are JSON numbers; `BIGINT` and `DECIMAL` are strings so no precision is
+lost; dates and times are ISO 8601; binary values become `<binary N bytes>`; text longer than
+`maxCellChars` is cut and marked; `NULL` is `null`. Every result that contains database data starts
+with a line saying the rows are data, not instructions.
+
+## Build
+
+```bash
+mvn -q verify
+```
+
+That builds `target/mysql-mcp-server.jar` and runs all tests. The integration tests start MySQL 8.0
+and 8.4 with Testcontainers and skip themselves when Docker is not available. To build without them:
+
+```bash
+mvn -q package -DskipITs
+```
+
+The only downloads are Maven Central artifacts, so a company mirror that proxies Maven Central is
+enough.
+
+## Configure
+
+The server reads `~/.config/mysql-mcp-server/config.yaml` (or `$XDG_CONFIG_HOME/...`), or the file
+given with `--config`. Keep it outside your repositories and readable only by you (`chmod 600`); the
+server warns when other users can read it.
+
+```yaml
+defaults:
+  maxRows: 200              # hard cap per call; a tool call may ask for fewer
+  maxCellChars: 1000
+  maxResponseKb: 64
+  queryTimeoutSeconds: 15
+  lockWaitTimeoutSeconds: 5
+  maxAffectedRows: 1000     # writes that change more rows are rolled back
+audit:
+  file: ~/.local/state/mysql-mcp-server/audit.jsonl
+  logSql: true
+connections:
+  local:
+    description: Local dev database (docker)
+    host: 127.0.0.1
+    port: 3306
+    database: app
+    user: app_dev
+    password: "${env:MYSQL_LOCAL_PASSWORD}"
+    access: ddl              # read-only | read-write | ddl
+    allowDrop: false
+  staging:
+    description: Staging replica, read only
+    host: staging-mysql.internal
+    database: orders
+    user: mcp_ro
+    password: "cmd:security find-generic-password -s mysql-mcp-staging -w"
+    access: read-only
+    sslMode: VERIFY_IDENTITY
+    requireReadOnlyGrants: true
+    schemas: [orders, catalog]
+    denyTables: ["*.integration_tokens", "*.user_secrets"]
+    maskColumns: ["*password*", "*token*", "email"]
+```
+
+Unknown keys are errors, so a typo cannot silently switch a check off. Run
+`java -jar mysql-mcp-server.jar --check` to validate the file, resolve secrets, connect to every
+profile and check its grants.
+
+### Connection profile keys
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `description` | empty | Shown by `list_connections` |
+| `host`, `port` | –, 3306 | Server address |
+| `database` | none | Default schema for unqualified table names |
+| `user`, `password` | –, none | Account. `password` is a reference, see below |
+| `access` | `read-only` | `read-only`, `read-write` or `ddl`; decides which tools accept the connection |
+| `allowDrop` | false | Allow `DROP`, `TRUNCATE` and `ALTER ... DROP` (needs `ddl`) |
+| `allowCall` | false | Allow `CALL` in `execute_write` (needs `read-write` or `ddl`) |
+| `requireReadOnlyGrants` | false | Refuse a `read-only` profile whose account can write |
+| `sslMode` | `PREFERRED` | Connector/J `sslMode` |
+| `allowPublicKeyRetrieval` | false | Needed for `caching_sha2_password` without TLS (local docker) |
+| `schemas` | all | Schemas the agent may touch (`information_schema` is always readable) |
+| `denyTables` | none | `schema.table` glob patterns, case-insensitive; `*.secrets` or bare `secrets` match any schema |
+| `maskColumns` | none | Column-name globs whose values come back as `***` |
+| `poolSize` | 2 | Maximum pooled connections |
+| `connectTimeoutSeconds` | 10 | TCP connect timeout |
+| any key from `defaults` | `defaults` | Per-connection limit override |
+
+### Secrets
+
+`password` is a reference, not a value:
+
+- `${env:NAME}`: an environment variable.
+- `file:/path/to/secret`: a file (trailing newlines removed; the server warns if others can read it).
+- `cmd:<command>`: a command that prints the password, run with `/bin/sh -c` (`cmd.exe /c` on
+  Windows). On macOS, `cmd:security find-generic-password -s mysql-mcp-staging -w` reads the Keychain.
+- Anything else is a plain-text password, which works but logs a warning (fine for a local docker DB).
+
+The agent only ever sees connection names. Host, port, user and JDBC URL never appear in tool output
+or error messages; full details go to stderr and the audit log. On the same machine this keeps the
+credentials out of the model's context, but an agent with a shell can still read the config file or
+run the same `security` command. A Keychain item can be set to ask before each access. If the agent
+must have no way to reach the credentials at all, wait for remote mode (phase 3).
+
+### MySQL accounts
+
+The grants are the security boundary; everything else is a second line. A read-only account:
+
+```sql
+CREATE USER 'mcp_ro'@'%' IDENTIFIED BY '...';
+GRANT SELECT, SHOW VIEW ON orders.* TO 'mcp_ro'@'%';
+-- Sensitive tables: grant only the columns the agent needs.
+-- GRANT SELECT (id, name, created_at) ON orders.customers TO 'mcp_ro'@'%';
+```
+
+Do not give it `FILE`, `PROCESS`, `SUPER` or any write privilege. Keep write tools off for any
+connection whose data includes text written by outsiders (tickets, comments, user names), or keep
+human approval on for every write: read plus write on the same database is enough for a prompt
+injection to leak data.
+
+## Use it from a client
+
+Build the jar on the machine that runs the client and point the client at it. The JVM flags are
+optional; they lower memory use (about 90 MB RSS) and startup time.
+
+**Cursor**, in `~/.cursor/mcp.json` (the global file, so the paths never get committed):
+
+```json
+{
+  "mcpServers": {
+    "mysql": {
+      "command": "java",
+      "args": ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
+               "-jar", "/path/to/mysql-mcp-server.jar",
+               "--config", "/path/to/.config/mysql-mcp-server/config.yaml"]
+    }
+  }
+}
+```
+
+If you prefer environment variables for secrets, Cursor fills in `${env:NAME}` in `command`, `args` and
+`env`.
+
+**Claude Code:**
+
+```bash
+claude mcp add mysql -s user -- java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -jar /path/to/mysql-mcp-server.jar --config /path/to/config.yaml
+```
+
+Then allow the read tools in your permission settings and leave the write tools on ask:
+
+```json
+{
+  "permissions": {
+    "allow": [
+      "mcp__mysql__list_connections",
+      "mcp__mysql__search_objects",
+      "mcp__mysql__describe_table",
+      "mcp__mysql__run_query",
+      "mcp__mysql__explain_query"
+    ]
+  }
+}
+```
+
+## Audit log
+
+One JSON line per tool call, in `audit.file` (created readable by its owner only):
+
+```json
+{"time":"2026-11-17T16:47:35.506Z","client":"claude-code 2.1.0","tool":"run_query","connection":"staging","statementType":"SELECT","sql":"SELECT * FROM customers LIMIT 5","rows":5,"durationMs":19,"outcome":"ok"}
+```
+
+`outcome` is `ok`, `rejected` (by the policy) or `error`. Set `logSql: false` to leave the SQL out, or
+`enabled: false` to turn the log off.
+
+## Operational notes
+
+- stdout carries only the MCP protocol; all logs go to stderr. Raise the log level with
+  `-Dorg.slf4j.simpleLogger.defaultLogLevel=debug`.
+- At startup every profile is probed in parallel for up to 3 seconds. A read-only profile with
+  `requireReadOnlyGrants` whose account can write stops the server from starting. A database that
+  does not answer in time is checked again on first use, and the profile stays unusable until its
+  check passes.
+- The server exits when the client closes stdin.
+
+## Development
+
+See [CLAUDE.md](CLAUDE.md) for the build command, the code layout and the rules every change must
+keep. In short: never write to stdout, and every new statement type comes with classifier tests.
+
+## License
+
+Apache-2.0. The jar bundles MySQL Connector/J, which is GPLv2 with the Universal FOSS Exception.
