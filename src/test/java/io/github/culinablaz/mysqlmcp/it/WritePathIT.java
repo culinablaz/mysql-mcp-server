@@ -1,0 +1,211 @@
+package io.github.culinablaz.mysqlmcp.it;
+
+import static io.github.culinablaz.mysqlmcp.it.ToolHarness.structured;
+import static io.github.culinablaz.mysqlmcp.it.ToolHarness.text;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import io.github.culinablaz.mysqlmcp.config.AccessLevel;
+import io.github.culinablaz.mysqlmcp.config.Limits;
+import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+
+/** execute_write and execute_ddl against real MySQL 8.0 and 8.4 servers. */
+@Testcontainers(disabledWithoutDocker = true)
+class WritePathIT {
+
+    static Stream<Server> servers() {
+        return MySqlServers.all();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void writesCommitAndReturnGeneratedKeys(Server server) throws Exception {
+        resetItems(server);
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 2))) {
+            CallToolResult insert = tools.call("execute_write", "connection", "rw", "sql",
+                    "INSERT INTO w_items (grp, v) VALUES (9, 1), (9, 2)");
+            assertThat(insert.isError()).as(text(insert)).isFalse();
+            assertThat(structured(insert)).containsEntry("affectedRows", 2L).containsEntry("committed", true);
+            assertThat(structured(insert).get("generatedKeys")).asList().containsExactly("6", "7");
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_items WHERE grp = 9")).isEqualTo(2);
+
+            CallToolResult update = tools.call("execute_write", "connection", "rw", "sql",
+                    "UPDATE w_items SET v = 42 WHERE id = 1");
+            assertThat(structured(update)).containsEntry("affectedRows", 1L).containsEntry("committed", true);
+            assertThat(count(server, "SELECT v FROM app.w_items WHERE id = 1")).isEqualTo(42);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void tooManyAffectedRowsRollBack(Server server) throws Exception {
+        resetItems(server);
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 2))) {
+            CallToolResult result = tools.call("execute_write", "connection", "rw", "sql",
+                    "UPDATE w_items SET v = 0 WHERE grp = 1");
+            assertThat(result.isError()).isFalse();
+            assertThat(structured(result)).containsEntry("affectedRows", 3L).containsEntry("committed", false)
+                    .containsEntry("rolledBack", true);
+            assertThat(text(result)).contains("more than the limit of 2");
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_items WHERE v = 0")).isZero();
+
+            CallToolResult lower = tools.call("execute_write", "connection", "rw", "sql",
+                    "DELETE FROM w_items WHERE grp = 2", "max_affected_rows", 1);
+            assertThat(structured(lower)).containsEntry("rolledBack", true);
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_items")).isEqualTo(5);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void dryRunAlwaysRollsBack(Server server) throws Exception {
+        resetItems(server);
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 100))) {
+            CallToolResult result = tools.call("execute_write", "connection", "rw", "sql",
+                    "DELETE FROM w_items WHERE grp = 1", "dry_run", true);
+            assertThat(structured(result)).containsEntry("affectedRows", 3L).containsEntry("dryRun", true)
+                    .containsEntry("committed", false);
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_items")).isEqualTo(5);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void safeUpdatesRefuseUnboundedWrites(Server server) throws Exception {
+        resetItems(server);
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 100))) {
+            for (String sql : List.of("DELETE FROM w_items", "UPDATE w_items SET v = 1", "DELETE FROM w_items WHERE v > 0")) {
+                CallToolResult result = tools.call("execute_write", "connection", "rw", "sql", sql);
+                assertThat(result.isError()).as(sql).isTrue();
+                assertThat(text(result)).as(sql).contains("1175", "key column");
+            }
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_items")).isEqualTo(5);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void refusesWritesThatCannotRollBack(Server server) throws Exception {
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 100))) {
+            CallToolResult result = tools.call("execute_write", "connection", "rw", "sql",
+                    "UPDATE legacy SET v = 2 WHERE id = 1");
+            assertThat(text(result)).contains("MyISAM");
+            assertThat(count(server, "SELECT v FROM app.legacy WHERE id = 1")).isEqualTo(1);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void lockWaitsFailFast(Server server) throws Exception {
+        resetItems(server);
+        Limits oneSecondLocks = new Limits(200, 1000, 64, 15, 1, 1000);
+        ProfileRuntime runtime = server.runtime(server.profile("rw", "mcp_rw", "rw_pw", AccessLevel.READ_WRITE)
+                .limits(oneSecondLocks).build(), "rw_pw");
+        try (ToolHarness tools = new ToolHarness(runtime); Connection holder = server.root();
+                Statement s = holder.createStatement()) {
+            s.execute("START TRANSACTION");
+            s.executeQuery("SELECT * FROM app.w_items WHERE id = 1 FOR UPDATE").close();
+            long start = System.nanoTime();
+            CallToolResult result = tools.call("execute_write", "connection", "rw", "sql",
+                    "UPDATE w_items SET v = 7 WHERE id = 1");
+            long millis = (System.nanoTime() - start) / 1_000_000;
+            s.execute("ROLLBACK");
+            assertThat(result.isError()).isTrue();
+            assertThat(text(result)).contains("1205");
+            assertThat(millis).isLessThan(8_000);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void callNeedsAllowCall(Server server) throws Exception {
+        ProfileRuntime withCall = server.runtime(server.profile("call", "mcp_rw", "rw_pw", AccessLevel.READ_WRITE)
+                .allowCall(true).build(), "rw_pw");
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 100), withCall)) {
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql", "CALL touch_order(1)")))
+                    .contains("CALL is not enabled");
+            CallToolResult result = tools.call("execute_write", "connection", "call", "sql", "CALL touch_order(1)");
+            assertThat(result.isError()).as(text(result)).isFalse();
+            assertThat(structured(result)).containsEntry("committed", true);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void ddlRunsAndDropNeedsAllowDrop(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS app.ddl_new");
+        }
+        ProfileRuntime ddl = server.runtime(server.profile("ddl", "mcp_rw", "rw_pw", AccessLevel.DDL).build(), "rw_pw");
+        ProfileRuntime drop = server.runtime(server.profile("drop", "mcp_rw", "rw_pw", AccessLevel.DDL).allowDrop(true)
+                .build(), "rw_pw");
+        try (ToolHarness tools = new ToolHarness(ddl, drop)) {
+            CallToolResult create = tools.call("execute_ddl", "connection", "ddl", "sql",
+                    "CREATE TABLE ddl_new (id INT PRIMARY KEY, name VARCHAR(10))");
+            assertThat(create.isError()).as(text(create)).isFalse();
+            assertThat(text(create)).contains("cannot be rolled back");
+            assertThat(tools.call("execute_ddl", "connection", "ddl", "sql", "ALTER TABLE ddl_new ADD COLUMN extra INT")
+                    .isError()).isFalse();
+            assertThat(tools.call("execute_ddl", "connection", "ddl", "sql", "CREATE INDEX ix_name ON ddl_new (name)")
+                    .isError()).isFalse();
+            assertThat(text(tools.call("execute_ddl", "connection", "ddl", "sql", "DROP TABLE ddl_new")))
+                    .contains("allowDrop");
+            assertThat(text(tools.call("execute_ddl", "connection", "ddl", "sql", "ALTER TABLE ddl_new DROP COLUMN extra")))
+                    .contains("allowDrop");
+            assertThat(tools.call("execute_ddl", "connection", "drop", "sql", "DROP TABLE ddl_new").isError()).isFalse();
+            assertThat(count(server, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'app' "
+                    + "AND TABLE_NAME = 'ddl_new'")).isZero();
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void writeToolsOnlyAppearForConnectionsThatAllowThem(Server server) {
+        ProfileRuntime ro = server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY).build(), "ro_pw");
+        try (ToolHarness readOnlyOnly = new ToolHarness(ro)) {
+            assertThat(readOnlyOnly.has("run_query")).isTrue();
+            assertThat(readOnlyOnly.has("execute_write")).isFalse();
+            assertThat(readOnlyOnly.has("execute_ddl")).isFalse();
+        }
+        try (ToolHarness mixed = new ToolHarness(readWrite(server, 10))) {
+            assertThat(mixed.has("execute_write")).isTrue();
+            assertThat(mixed.has("execute_ddl")).isFalse();
+        }
+    }
+
+    private static ProfileRuntime readWrite(Server server, int maxAffectedRows) {
+        return server.runtime(server.profile("rw", "mcp_rw", "rw_pw", AccessLevel.READ_WRITE)
+                .limits(new Limits(200, 1000, 64, 15, 5, maxAffectedRows)).build(), "rw_pw");
+    }
+
+    private static void resetItems(Server server) throws SQLException {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS app.w_items");
+            s.execute("CREATE TABLE app.w_items (id INT AUTO_INCREMENT PRIMARY KEY, grp INT, v INT, KEY (grp))");
+            s.execute("INSERT INTO app.w_items (grp, v) VALUES (1, 1), (1, 2), (1, 3), (2, 4), (2, 5)");
+        }
+    }
+
+    private static long count(Server server, String sql) throws SQLException {
+        try (Connection c = server.root(); Statement s = c.createStatement(); ResultSet rs = s.executeQuery(sql)) {
+            List<Long> values = new ArrayList<>();
+            while (rs.next()) {
+                values.add(rs.getLong(1));
+            }
+            return values.get(0);
+        }
+    }
+}
