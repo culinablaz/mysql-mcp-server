@@ -1,0 +1,200 @@
+package io.github.culinablaz.mysqlmcp.tools;
+
+import java.sql.SQLException;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import io.github.culinablaz.mysqlmcp.audit.AuditEvent;
+import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
+import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
+import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.modelcontextprotocol.server.McpServerFeatures;
+import io.modelcontextprotocol.server.McpSyncServerExchange;
+import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+
+/**
+ * Shared handling for every tool: argument access, error conversion, and one audit line per call.
+ * Errors come back as {@code isError: true} results with a short message the model can act on;
+ * host, user and JDBC URL never appear in them.
+ */
+public abstract class AbstractTool {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AbstractTool.class);
+
+    /** Annotations for tools that only read. */
+    static final McpSchema.ToolAnnotations READ_ONLY = McpSchema.ToolAnnotations.builder()
+            .readOnlyHint(true).destructiveHint(false).idempotentHint(true).openWorldHint(false).build();
+
+    /** Annotations for tools that change data or schema. */
+    static final McpSchema.ToolAnnotations DESTRUCTIVE = McpSchema.ToolAnnotations.builder()
+            .readOnlyHint(false).destructiveHint(true).idempotentHint(false).openWorldHint(false).build();
+
+    protected final ToolContext context;
+
+    protected AbstractTool(ToolContext context) {
+        this.context = context;
+    }
+
+    /** The tool as listed by {@code tools/list}. */
+    public abstract McpSchema.Tool definition();
+
+    /** Does the work. Throw the checked exceptions below for expected failures. */
+    protected abstract CallToolResult execute(Invocation call)
+            throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException;
+
+    public McpServerFeatures.SyncToolSpecification specification() {
+        return McpServerFeatures.SyncToolSpecification.builder()
+                .tool(definition())
+                .callHandler(this::call)
+                .build();
+    }
+
+    /** Entry point used by the MCP server. */
+    public CallToolResult call(McpSyncServerExchange exchange, McpSchema.CallToolRequest request) {
+        long start = System.nanoTime();
+        Invocation call = new Invocation(request.arguments() == null ? Map.of() : request.arguments());
+        CallToolResult result;
+        String outcome = "ok";
+        String error = null;
+        try {
+            result = execute(call);
+            if (Boolean.TRUE.equals(result.isError())) {
+                outcome = "error";
+                error = firstText(result);
+            }
+        } catch (InvalidArgumentException | SqlRejectedException e) {
+            outcome = "rejected";
+            error = e.getMessage();
+            result = error((e instanceof SqlRejectedException ? "Rejected: " : "Invalid arguments: ") + e.getMessage());
+        } catch (ConnectionUnavailableException e) {
+            outcome = "error";
+            error = e.getMessage();
+            result = error(e.getMessage());
+        } catch (SQLException e) {
+            outcome = "error";
+            ProfileRuntime runtime = call.runtime;
+            error = runtime == null ? "SQL error " + e.getErrorCode() : ErrorMessages.describe(e, runtime.profile());
+            LOG.warn("{} on connection '{}' failed: {}", definition().name(), call.connectionName, e.toString());
+            result = error(error);
+        } catch (RuntimeException e) {
+            outcome = "error";
+            error = "internal error (" + e.getClass().getSimpleName() + ")";
+            LOG.error("{} failed unexpectedly", definition().name(), e);
+            result = error("Internal error (" + e.getClass().getSimpleName() + "). Details are in the server log.");
+        }
+        long durationMs = (System.nanoTime() - start) / 1_000_000;
+        context.audit().record(new AuditEvent(Instant.now(), clientName(exchange), definition().name(),
+                call.connectionName, call.statementType, call.sql, call.rows, call.affectedRows, durationMs, outcome,
+                error));
+        return result;
+    }
+
+    protected static CallToolResult success(String text, Object structured) {
+        CallToolResult.Builder builder = CallToolResult.builder().addTextContent(text).isError(false);
+        if (structured != null) {
+            builder.structuredContent(structured);
+        }
+        return builder.build();
+    }
+
+    protected static CallToolResult error(String text) {
+        return CallToolResult.builder().addTextContent(text).isError(true).build();
+    }
+
+    private static String firstText(CallToolResult result) {
+        List<McpSchema.Content> content = result.content();
+        if (content != null && !content.isEmpty() && content.get(0) instanceof McpSchema.TextContent text) {
+            return text.text();
+        }
+        return null;
+    }
+
+    private static String clientName(McpSyncServerExchange exchange) {
+        try {
+            McpSchema.Implementation info = exchange == null ? null : exchange.getClientInfo();
+            if (info == null) {
+                return null;
+            }
+            return info.version() == null ? info.name() : info.name() + " " + info.version();
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    /** Arguments of one call, plus what the audit line should record about it. */
+    protected final class Invocation {
+        private final Map<String, Object> args;
+        String connectionName;
+        ProfileRuntime runtime;
+        String statementType;
+        String sql;
+        Long rows;
+        Long affectedRows;
+
+        Invocation(Map<String, Object> args) {
+            this.args = args;
+        }
+
+        /** Resolves the {@code connection} argument. */
+        ProfileRuntime connection() throws InvalidArgumentException, ConnectionUnavailableException {
+            connectionName = requiredString("connection");
+            runtime = context.registry().get(connectionName);
+            return runtime;
+        }
+
+        String requiredString(String name) throws InvalidArgumentException {
+            String value = optionalString(name);
+            if (value == null || value.isBlank()) {
+                throw new InvalidArgumentException("'" + name + "' is required.");
+            }
+            return value;
+        }
+
+        String optionalString(String name) throws InvalidArgumentException {
+            Object value = args.get(name);
+            if (value == null) {
+                return null;
+            }
+            if (!(value instanceof String s)) {
+                throw new InvalidArgumentException("'" + name + "' must be a string.");
+            }
+            return s;
+        }
+
+        int optionalInt(String name, int fallback, int min, int max) throws InvalidArgumentException {
+            Object value = args.get(name);
+            if (value == null) {
+                return fallback;
+            }
+            if (!(value instanceof Number n) || n.doubleValue() != Math.rint(n.doubleValue())) {
+                throw new InvalidArgumentException("'" + name + "' must be a whole number.");
+            }
+            long v = n.longValue();
+            if (v < min || v > max) {
+                throw new InvalidArgumentException("'" + name + "' must be between " + min + " and " + max + ".");
+            }
+            return (int) v;
+        }
+
+        boolean optionalBool(String name, boolean fallback) throws InvalidArgumentException {
+            Object value = args.get(name);
+            if (value == null) {
+                return fallback;
+            }
+            if (!(value instanceof Boolean b)) {
+                throw new InvalidArgumentException("'" + name + "' must be true or false.");
+            }
+            return b;
+        }
+
+        void recordSql(String text) {
+            this.sql = text;
+        }
+    }
+}

@@ -1,0 +1,199 @@
+package io.github.culinablaz.mysqlmcp.app;
+
+import java.io.FileDescriptor;
+import java.io.FileOutputStream;
+import java.io.FilterInputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import io.github.culinablaz.mysqlmcp.audit.AuditLog;
+import io.github.culinablaz.mysqlmcp.config.ConfigException;
+import io.github.culinablaz.mysqlmcp.config.ConfigLoader;
+import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
+import io.github.culinablaz.mysqlmcp.config.Paths;
+import io.github.culinablaz.mysqlmcp.config.SecretResolver;
+import io.github.culinablaz.mysqlmcp.config.ServerConfig;
+import io.github.culinablaz.mysqlmcp.db.ConnectionRegistry;
+import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.exec.QueryExecutor;
+import io.github.culinablaz.mysqlmcp.mcp.McpServerFactory;
+import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
+import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
+import io.github.culinablaz.mysqlmcp.tools.ToolContext;
+import io.github.culinablaz.mysqlmcp.tools.Tools;
+import io.modelcontextprotocol.server.McpSyncServer;
+
+/** Entry point: reads the config, opens the pools, and serves MCP over stdio. */
+public final class Main {
+
+    /** Exit codes. */
+    static final int OK = 0;
+    static final int USAGE_ERROR = 64;
+    static final int CONFIG_ERROR = 78;
+    static final int GRANT_CHECK_FAILED = 77;
+
+    private static final Duration STARTUP_PROBE_WAIT = Duration.ofSeconds(3);
+
+    private Main() {
+    }
+
+    public static void main(String[] args) {
+        // stdout belongs to the protocol. Keep a handle on the real stdout for the transport and
+        // send anything else that prints to System.out (libraries, stray debugging) to stderr.
+        OutputStream protocolOut = new FileOutputStream(FileDescriptor.out);
+        System.setOut(System.err);
+        int code = run(args, System.in, protocolOut);
+        System.exit(code);
+    }
+
+    static int run(String[] args, InputStream in, OutputStream protocolOut) {
+        Logger log = LoggerFactory.getLogger(Main.class);
+        CliArgs cli;
+        try {
+            cli = CliArgs.parse(args);
+        } catch (IllegalArgumentException e) {
+            System.err.println("mysql-mcp-server: " + e.getMessage());
+            System.err.print(CliArgs.USAGE);
+            return USAGE_ERROR;
+        }
+        PrintStream console = new PrintStream(protocolOut, true, StandardCharsets.UTF_8);
+        if (cli.help()) {
+            console.print(CliArgs.USAGE);
+            return OK;
+        }
+        if (cli.version()) {
+            console.println("mysql-mcp-server " + Version.get());
+            return OK;
+        }
+
+        Path configFile = cli.config() != null ? Paths.expandHome(cli.config()) : Paths.defaultConfigFile();
+        ServerConfig config;
+        ConnectionRegistry registry;
+        try {
+            config = new ConfigLoader().load(configFile);
+            registry = ConnectionRegistry.open(config, new SecretResolver(), new StatementClassifier());
+        } catch (ConfigException e) {
+            log.error("Config error: {}", e.getMessage());
+            return CONFIG_ERROR;
+        }
+
+        Duration probeWait = cli.check() ? Duration.ofSeconds(60) : STARTUP_PROBE_WAIT;
+        List<ProfileRuntime> blocked = registry.probeAll(probeWait);
+        if (!blocked.isEmpty()) {
+            for (ProfileRuntime runtime : blocked) {
+                log.error(runtime.blockedReason());
+            }
+            log.error("Refusing to start: fix the grants or the profile, then start again.");
+            registry.close();
+            return GRANT_CHECK_FAILED;
+        }
+        if (cli.check()) {
+            return check(config, registry, log);
+        }
+
+        AuditLog audit;
+        try {
+            audit = AuditLog.open(config.audit());
+        } catch (IOException e) {
+            log.error("Cannot open the audit log {}: {}", config.audit().file(), e.getMessage());
+            registry.close();
+            return CONFIG_ERROR;
+        }
+
+        List<AbstractTool> tools = Tools.create(new ToolContext(registry, new QueryExecutor(), audit));
+        CountDownLatch inputClosed = new CountDownLatch(1);
+        McpSyncServer server = McpServerFactory.stdio(new EofSignal(in, inputClosed), protocolOut, tools,
+                Version.get());
+        log.info("mysql-mcp-server {} ready on stdio: {} connection(s), tools: {}{}", Version.get(),
+                config.connections().size(), tools.stream().map(t -> t.definition().name()).toList(),
+                config.audit().enabled() ? ", audit log " + config.audit().file() : "");
+
+        AtomicBoolean stopped = new AtomicBoolean();
+        Runnable shutdown = () -> {
+            if (stopped.compareAndSet(false, true)) {
+                try {
+                    server.closeGracefully();
+                } catch (RuntimeException e) {
+                    log.debug("Closing the MCP session: {}", e.toString());
+                }
+                registry.close();
+                audit.close();
+            }
+        };
+        Runtime.getRuntime().addShutdownHook(new Thread(shutdown, "shutdown"));
+        try {
+            inputClosed.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        log.info("stdin closed; shutting down");
+        shutdown.run();
+        return OK;
+    }
+
+    private static int check(ServerConfig config, ConnectionRegistry registry, Logger log) {
+        boolean allGood = true;
+        for (ProfileRuntime runtime : registry.all()) {
+            ConnectionProfile p = runtime.profile();
+            switch (runtime.grantState()) {
+                case VERIFIED -> log.info("OK   {} ({}): MySQL {}", p.name(), p.access(), runtime.serverVersion());
+                case BLOCKED -> {
+                    allGood = false;
+                    log.error("FAIL {}: {}", p.name(), runtime.blockedReason());
+                }
+                case UNCHECKED -> {
+                    allGood = false;
+                    log.error("FAIL {}: could not connect (see the warning above)", p.name());
+                }
+            }
+        }
+        log.info("Config {} checked: {}", config.source(), allGood ? "all connections OK" : "problems found");
+        registry.close();
+        return allGood ? OK : CONFIG_ERROR;
+    }
+
+    /** Passes input through and counts down a latch when the client closes stdin. */
+    static final class EofSignal extends FilterInputStream {
+        private final CountDownLatch latch;
+
+        EofSignal(InputStream in, CountDownLatch latch) {
+            super(in);
+            this.latch = latch;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int b = super.read();
+            if (b < 0) {
+                latch.countDown();
+            }
+            return b;
+        }
+
+        @Override
+        public int read(byte[] buf, int off, int len) throws IOException {
+            int n;
+            try {
+                n = super.read(buf, off, len);
+            } catch (IOException e) {
+                latch.countDown();
+                throw e;
+            }
+            if (n < 0) {
+                latch.countDown();
+            }
+            return n;
+        }
+    }
+}
