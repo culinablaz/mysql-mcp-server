@@ -1,0 +1,114 @@
+package io.github.culinablaz.mysqlmcp.db;
+
+import java.net.ConnectException;
+import java.net.NoRouteToHostException;
+import java.net.SocketTimeoutException;
+import java.net.UnknownHostException;
+import java.sql.SQLException;
+import java.sql.SQLNonTransientConnectionException;
+import java.sql.SQLTimeoutException;
+import java.sql.SQLTransientConnectionException;
+import java.util.regex.Pattern;
+
+import javax.net.ssl.SSLException;
+
+import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
+
+/**
+ * Turns driver exceptions into short messages the model can act on. Host, port, user and JDBC
+ * URL never appear in them; the full exception goes to stderr instead.
+ */
+public final class ErrorMessages {
+
+    private static final Pattern ACCOUNT = Pattern.compile("'[^'\\n]*'@'[^'\\n]*'|`[^`\\n]*`@`[^`\\n]*`");
+    private static final Pattern JDBC_URL = Pattern.compile("jdbc:[a-z]+://\\S+", Pattern.CASE_INSENSITIVE);
+    private static final Pattern CLIENT_HOST = Pattern.compile("Host '[^'\\n]*'");
+    private static final int MAX_LENGTH = 600;
+
+    private ErrorMessages() {
+    }
+
+    /** A message for a failed tool call on {@code profile}. */
+    public static String describe(SQLException e, ConnectionProfile profile) {
+        if (isConnectionFailure(e)) {
+            return "Could not connect to the database for connection '" + profile.name() + "' ("
+                    + connectionProblem(e) + "). Check that the server is running and reachable.";
+        }
+        int code = e.getErrorCode();
+        String message;
+        if (e instanceof SQLTimeoutException || code == 3024) {
+            message = "The statement ran longer than " + profile.limits().queryTimeoutSeconds()
+                    + " seconds and was stopped. Narrow it with WHERE or LIMIT, or check the plan with explain_query.";
+        } else if (code == 1175) {
+            message = "sql_safe_updates refused an UPDATE or DELETE whose WHERE clause does not use a key column. "
+                    + "Add a WHERE condition on a key column, or a LIMIT.";
+        } else if (code == 1045) {
+            message = "Access denied: MySQL rejected the account configured for connection '" + profile.name()
+                    + "'. Check its user and password in the server config.";
+        } else {
+            message = scrub(e.getMessage(), profile);
+        }
+        String state = e.getSQLState() == null ? "" : ", SQLSTATE " + e.getSQLState();
+        return code == 0 && state.isEmpty() ? message : "MySQL error " + code + state + ": " + message;
+    }
+
+    /** Whether {@code e} means the database could not be reached at all. */
+    public static boolean isConnectionFailure(SQLException e) {
+        if (e instanceof SQLTransientConnectionException || e instanceof SQLNonTransientConnectionException) {
+            return true;
+        }
+        String state = e.getSQLState();
+        return state != null && state.startsWith("08");
+    }
+
+    /** A short description of why connecting failed, without host names. */
+    public static String connectionProblem(Throwable t) {
+        for (Throwable c = t; c != null; c = c.getCause()) {
+            if (c instanceof UnknownHostException) {
+                return "unknown host";
+            }
+            if (c instanceof ConnectException || c instanceof NoRouteToHostException) {
+                return "connection refused or unreachable";
+            }
+            if (c instanceof SocketTimeoutException) {
+                return "connection timed out";
+            }
+            if (c instanceof SSLException) {
+                return "TLS handshake failed";
+            }
+            if (c instanceof SQLException sql && sql.getErrorCode() == 1045) {
+                return "access denied";
+            }
+            if (c instanceof SQLException sql && sql.getErrorCode() == 1049) {
+                return "unknown database";
+            }
+        }
+        if (t instanceof SQLTransientConnectionException) {
+            return "timed out waiting for a connection";
+        }
+        return t == null ? "unknown error" : t.getClass().getSimpleName();
+    }
+
+    /** Removes accounts, client hosts, URLs and the profile's host from a server message. */
+    public static String scrub(String message, ConnectionProfile profile) {
+        if (message == null || message.isBlank()) {
+            return "unknown error";
+        }
+        String m = message.strip();
+        int newline = m.indexOf('\n');
+        if (newline > 0) {
+            m = m.substring(0, newline).strip();
+        }
+        m = ACCOUNT.matcher(m).replaceAll("<account>");
+        m = JDBC_URL.matcher(m).replaceAll("<jdbc-url>");
+        m = CLIENT_HOST.matcher(m).replaceAll("Host <client>");
+        String host = profile.host();
+        if (host != null && host.length() >= 2) {
+            m = Pattern.compile(Pattern.quote(host), Pattern.CASE_INSENSITIVE).matcher(m).replaceAll("<host>");
+        }
+        if (m.length() > MAX_LENGTH) {
+            m = m.substring(0, MAX_LENGTH) + "...";
+        }
+        return m;
+    }
+}
