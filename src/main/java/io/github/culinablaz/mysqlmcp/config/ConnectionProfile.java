@@ -1,0 +1,61 @@
+package io.github.culinablaz.mysqlmcp.config;
+
+import java.util.List;
+
+/**
+ * One named connection. The agent only ever sees {@link #name()}, {@link #description()},
+ * {@link #access()} and {@link #database()}; host, port, user and password stay in the server.
+ *
+ * @param name profile name, used as the {@code connection} tool argument
+ * @param description short text shown by {@code list_connections}
+ * @param host MySQL host
+ * @param port MySQL port
+ * @param database default schema, or {@code null}
+ * @param user MySQL account
+ * @param password reference to the password
+ * @param access which tool tiers this profile allows
+ * @param allowDrop whether {@code execute_ddl} may DROP or TRUNCATE (needs {@code access: ddl})
+ * @param allowCall whether {@code execute_write} may run CALL (needs {@code read-write} or {@code ddl})
+ * @param sslMode Connector/J sslMode
+ * @param allowPublicKeyRetrieval Connector/J allowPublicKeyRetrieval, for caching_sha2_password without TLS
+ * @param requireReadOnlyGrants refuse the profile if its account can write (needs {@code read-only})
+ * @param schemas schemas the agent may touch; empty means no restriction beyond the grants
+ * @param denyTables {@code schema.table} glob patterns the agent may not touch
+ * @param maskColumns column-name glob patterns whose values are masked in results
+ * @param limits effective limits (defaults plus profile overrides)
+ * @param poolSize maximum pooled connections
+ * @param connectTimeoutSeconds TCP connect timeout
+ */
+public record ConnectionProfile(
+        String name,
+        String description,
+        String host,
+        int port,
+        String database,
+        String user,
+        SecretRef password,
+        AccessLevel access,
+        boolean allowDrop,
+        boolean allowCall,
+        SslMode sslMode,
+        boolean allowPublicKeyRetrieval,
+        boolean requireReadOnlyGrants,
+        List<String> schemas,
+        List<String> denyTables,
+        List<String> maskColumns,
+        Limits limits,
+        int poolSize,
+        int connectTimeoutSeconds) {
+
+    public ConnectionProfile {
+        schemas = List.copyOf(schemas);
+        denyTables = List.copyOf(denyTables);
+        maskColumns = List.copyOf(maskColumns);
+    }
+
+    /** Never prints host, user or password. */
+    @Override
+    public String toString() {
+        return "ConnectionProfile[" + name + ", access=" + access + "]";
+    }
+}

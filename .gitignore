@@ -1,0 +1,13 @@
+target/
+*.class
+*.log
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+.DS_Store
+# Never commit real connection profiles.
+config.yaml
+!src/test/resources/**/config.yaml

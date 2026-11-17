@@ -1,0 +1,174 @@
+package io.github.culinablaz.mysqlmcp.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class ConfigLoaderTest {
+
+    private final List<String> warnings = new ArrayList<>();
+    private final ConfigLoader loader = new ConfigLoader(warnings::add);
+
+    private static final String PLAN_EXAMPLE = """
+            defaults:
+              maxRows: 200              # hard cap per call; a tool call may ask for fewer
+              maxCellChars: 1000
+              maxResponseKb: 64
+              queryTimeoutSeconds: 15
+              lockWaitTimeoutSeconds: 5
+            audit:
+              file: ~/.local/state/mysql-mcp-server/audit.jsonl
+              logSql: true
+            connections:
+              local:
+                description: Local dev database (docker)
+                host: 127.0.0.1
+                port: 3306
+                database: app
+                user: app_dev
+                password: "${env:MYSQL_LOCAL_PASSWORD}"
+                access: ddl              # read-only | read-write | ddl
+                allowDrop: false
+              staging:
+                description: Staging replica, read only
+                host: staging-mysql.internal
+                database: orders
+                user: mcp_ro
+                password: "cmd:security find-generic-password -s mysql-mcp-staging -w"
+                access: read-only
+                sslMode: VERIFY_IDENTITY
+                requireReadOnlyGrants: true
+                schemas: [orders, catalog]
+                denyTables: ["*.integration_tokens", "*.user_secrets"]
+                maskColumns: ["*password*", "*token*", "email"]
+            """;
+
+    @Test
+    void parsesTheExampleFromTheBuildPlan() throws Exception {
+        ServerConfig config = loader.parse(PLAN_EXAMPLE, Path.of("config.yaml"));
+
+        assertThat(config.defaults()).isEqualTo(new Limits(200, 1000, 64, 15, 5, 1000));
+        assertThat(config.audit().logSql()).isTrue();
+        assertThat(config.audit().file()).isEqualTo(
+                Path.of(System.getProperty("user.home"), ".local/state/mysql-mcp-server/audit.jsonl"));
+        assertThat(config.connections()).containsOnlyKeys("local", "staging");
+
+        ConnectionProfile local = config.connections().get("local");
+        assertThat(local.access()).isEqualTo(AccessLevel.DDL);
+        assertThat(local.password()).isEqualTo(new SecretRef.Env("MYSQL_LOCAL_PASSWORD"));
+        assertThat(local.sslMode()).isEqualTo(SslMode.PREFERRED);
+        assertThat(local.poolSize()).isEqualTo(2);
+
+        ConnectionProfile staging = config.connections().get("staging");
+        assertThat(staging.port()).isEqualTo(3306);
+        assertThat(staging.access()).isEqualTo(AccessLevel.READ_ONLY);
+        assertThat(staging.password()).isEqualTo(
+                new SecretRef.Command("security find-generic-password -s mysql-mcp-staging -w"));
+        assertThat(staging.sslMode()).isEqualTo(SslMode.VERIFY_IDENTITY);
+        assertThat(staging.requireReadOnlyGrants()).isTrue();
+        assertThat(staging.schemas()).containsExactly("orders", "catalog");
+        assertThat(staging.denyTables()).containsExactly("*.integration_tokens", "*.user_secrets");
+        assertThat(staging.maskColumns()).containsExactly("*password*", "*token*", "email");
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void profileLimitsOverrideDefaults() throws Exception {
+        ServerConfig config = loader.parse("""
+                defaults: {maxRows: 100, queryTimeoutSeconds: 30}
+                connections:
+                  a: {host: db, user: u, maxRows: 20}
+                """, Path.of("c.yaml"));
+        Limits limits = config.connections().get("a").limits();
+        assertThat(limits.maxRows()).isEqualTo(20);
+        assertThat(limits.queryTimeoutSeconds()).isEqualTo(30);
+        assertThat(limits.maxCellChars()).isEqualTo(Limits.BUILT_IN.maxCellChars());
+    }
+
+    @Test
+    void plainTextPasswordIsAllowedWithAWarning() throws Exception {
+        ServerConfig config = loader.parse("connections: {a: {host: db, user: u, password: hunter2}}", Path.of("c"));
+        assertThat(config.connections().get("a").password()).isEqualTo(new SecretRef.Plain("hunter2"));
+        assertThat(config.connections().get("a").password().toString()).doesNotContain("hunter2");
+        assertThat(warnings).singleElement().asString().contains("plain text");
+    }
+
+    @Test
+    void unknownKeysAreErrorsSoTyposCannotDisableChecks() {
+        assertThatThrownBy(() -> loader.parse("""
+                connections:
+                  a: {host: db, user: u, requireReadOnlyGrant: true}
+                """, Path.of("c")))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("unknown key 'requireReadOnlyGrant'");
+    }
+
+    @Test
+    void validatesValuesAndCombinations() {
+        assertError("connections: {a: {host: db}}", "connections.a.user is required");
+        assertError("connections: {a: {user: u}}", "connections.a.host is required");
+        assertError("connections: {a: {host: db, user: u, port: 70000}}", "between 1 and 65535");
+        assertError("connections: {a: {host: db, user: u, access: admin}}", "must be one of");
+        assertError("connections: {a: {host: db, user: u, allowDrop: true}}", "allowDrop needs access: ddl");
+        assertError("connections: {a: {host: db, user: u, access: read-only, allowCall: true}}", "allowCall needs");
+        assertError("connections: {a: {host: db, user: u, access: ddl, requireReadOnlyGrants: true}}",
+                "only applies to access: read-only");
+        assertError("connections: {a: {host: db, user: u, database: x, schemas: [y]}}", "must be one of its schemas");
+        assertError("connections: {a: {host: 'db/x?allowMultiQueries=true', user: u}}", "host must be a host name");
+        assertError("connections: {a: {host: db, user: u, sslMode: sometimes}}", "must be one of DISABLED");
+        assertError("connections: {a: {host: db, user: u, password: '${env:}'}}", "${env:NAME}");
+        assertError("connections: {'bad name': {host: db, user: u}}", "connection names");
+        assertError("connections: {}", "at least one connection");
+        assertError("defaults: {maxRows: 0}\nconnections: {a: {host: db, user: u}}", "between 1 and 10000");
+        assertError("connections: {a: {host: db, user: u}}\nconnections: {b: {host: db, user: u}}", "not valid YAML");
+        assertError("", "empty");
+    }
+
+    @Test
+    void acceptsIpv6AndAllAccessLevels() throws Exception {
+        ServerConfig config = loader.parse("""
+                connections:
+                  a: {host: '::1', user: u, access: read-write, allowCall: true}
+                  b: {host: '[fe80::1]', user: u, access: ddl, allowDrop: true}
+                """, Path.of("c"));
+        assertThat(config.anyAllowsWrites()).isTrue();
+        assertThat(config.anyAllowsDdl()).isTrue();
+    }
+
+    @Test
+    void warnsWhenTheConfigFileIsReadableByOthers(@TempDir Path dir) throws IOException, ConfigException {
+        Path file = dir.resolve("config.yaml");
+        Files.writeString(file, "connections: {a: {host: db, user: u}}");
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"));
+        loader.load(file);
+        assertThat(warnings).anyMatch(w -> w.contains("can be read by other users") && w.contains("chmod 600"));
+
+        warnings.clear();
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-------"));
+        loader.load(file);
+        assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void missingFileHasAHelpfulMessage(@TempDir Path dir) {
+        assertThatThrownBy(() -> loader.load(dir.resolve("nope.yaml")))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining("config file not found")
+                .hasMessageContaining("--config");
+    }
+
+    private void assertError(String yaml, String message) {
+        assertThatThrownBy(() -> loader.parse(yaml, Path.of("c.yaml")))
+                .isInstanceOf(ConfigException.class)
+                .hasMessageContaining(message);
+    }
+}
