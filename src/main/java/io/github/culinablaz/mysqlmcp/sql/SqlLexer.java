@@ -1,0 +1,343 @@
+package io.github.culinablaz.mysqlmcp.sql;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * A tokenizer that follows MySQL's own lexing rules for comments, quotes and escapes.
+ *
+ * <p>The statement policy cannot rely on JSqlParser to find comment and string boundaries,
+ * because the two disagree with MySQL in ways that matter: JSqlParser skips versioned comments
+ * ({@code /*! ... *}{@code /}) that MySQL executes, and it treats {@code --x} as a comment where
+ * MySQL sees two minus signs. This lexer decides what is code and what is data the way MySQL
+ * does, and rejects the constructs that would let a statement look different to the policy than
+ * to the server.
+ *
+ * <p>Backslash escapes in strings depend on the server's {@code NO_BACKSLASH_ESCAPES} mode,
+ * which is why {@link StatementClassifier} lexes every statement twice and requires the results
+ * to agree.
+ */
+public final class SqlLexer {
+
+    private static final String[] MULTI_CHAR_OPERATORS = {
+        "<=>", "->>", "<=", ">=", "<>", "!=", "<<", ">>", "&&", "||", ":=", "->"
+    };
+    private static final String SINGLE_CHAR_OPERATORS = "=<>!~^&|+-*/%:";
+
+    private final String sql;
+    private final boolean backslashEscapes;
+    private final int length;
+    private final List<Token> tokens = new ArrayList<>();
+    private int pos;
+    private boolean gap = true;
+
+    private SqlLexer(String sql, boolean backslashEscapes) {
+        this.sql = sql;
+        this.backslashEscapes = backslashEscapes;
+        this.length = sql.length();
+    }
+
+    /**
+     * Splits {@code sql} into tokens.
+     *
+     * @param backslashEscapes whether a backslash escapes the next character inside string
+     *     literals (MySQL's default; off under {@code NO_BACKSLASH_ESCAPES})
+     * @throws SqlRejectedException for versioned comments, optimizer hints, unterminated quotes or
+     *     comments, NUL or stray control characters, and unpaired surrogates
+     */
+    public static List<Token> tokenize(String sql, boolean backslashEscapes) throws SqlRejectedException {
+        checkCharacters(sql);
+        return new SqlLexer(sql, backslashEscapes).run();
+    }
+
+    private static void checkCharacters(String sql) throws SqlRejectedException {
+        for (int i = 0; i < sql.length(); i++) {
+            char c = sql.charAt(i);
+            if (c == 0) {
+                throw new SqlRejectedException("The SQL contains a NUL character.");
+            }
+            if (Character.isHighSurrogate(c)) {
+                if (i + 1 >= sql.length() || !Character.isLowSurrogate(sql.charAt(i + 1))) {
+                    throw new SqlRejectedException("The SQL contains an invalid Unicode character (unpaired surrogate).");
+                }
+                i++;
+            } else if (Character.isLowSurrogate(c)) {
+                throw new SqlRejectedException("The SQL contains an invalid Unicode character (unpaired surrogate).");
+            }
+        }
+    }
+
+    private List<Token> run() throws SqlRejectedException {
+        while (pos < length) {
+            char c = sql.charAt(pos);
+            if (isWhitespace(c)) {
+                pos++;
+                gap = true;
+                continue;
+            }
+            if (c == '#') {
+                skipToLineEnd();
+                continue;
+            }
+            if (c == '-' && charAt(pos + 1) == '-' && dashDashStartsComment(pos + 2)) {
+                skipToLineEnd();
+                continue;
+            }
+            if (c == '/' && charAt(pos + 1) == '*') {
+                skipBlockComment();
+                continue;
+            }
+            if (isControl(c)) {
+                throw new SqlRejectedException(String.format(
+                        "The SQL contains control character U+%04X outside a string literal.", (int) c));
+            }
+
+            int start = pos;
+            TokenType type;
+            if (c == '\'') {
+                pos = scanQuoted(pos, '\'', backslashEscapes, "string literal");
+                type = TokenType.STRING;
+            } else if (c == '"') {
+                pos = scanQuoted(pos, '"', backslashEscapes, "double-quoted string");
+                type = TokenType.DQ_STRING;
+            } else if (c == '`') {
+                pos = scanQuoted(pos, '`', false, "quoted identifier");
+                type = TokenType.QUOTED_IDENT;
+            } else if ((c == 'N' || c == 'n') && charAt(pos + 1) == '\'') {
+                pos = scanQuoted(pos + 1, '\'', backslashEscapes, "string literal");
+                type = TokenType.STRING;
+            } else if ((c == 'X' || c == 'x' || c == 'B' || c == 'b') && charAt(pos + 1) == '\'') {
+                pos = scanUntilQuote(pos + 1);
+                type = TokenType.HEX_BIT_LITERAL;
+            } else if (c == '@') {
+                type = scanVariable();
+            } else if (isDigit(c) || (c == '.' && isDigit(charAt(pos + 1)) && !followsIdentifier())) {
+                type = scanNumberOrWord();
+            } else if (isIdentChar(c)) {
+                pos = scanIdentifierChars(pos);
+                type = TokenType.WORD;
+            } else if (c == '(') {
+                pos++;
+                type = TokenType.LPAREN;
+            } else if (c == ')') {
+                pos++;
+                type = TokenType.RPAREN;
+            } else if (c == ',') {
+                pos++;
+                type = TokenType.COMMA;
+            } else if (c == '.') {
+                pos++;
+                type = TokenType.DOT;
+            } else if (c == ';') {
+                pos++;
+                type = TokenType.SEMICOLON;
+            } else {
+                String op = matchOperator();
+                if (op != null) {
+                    pos += op.length();
+                    type = TokenType.OPERATOR;
+                } else {
+                    pos++;
+                    type = TokenType.OTHER;
+                }
+            }
+            tokens.add(new Token(type, sql.substring(start, pos), start, pos, gap));
+            gap = false;
+        }
+        return tokens;
+    }
+
+    private void skipToLineEnd() {
+        int nl = sql.indexOf('\n', pos);
+        pos = nl < 0 ? length : nl + 1;
+        gap = true;
+    }
+
+    private void skipBlockComment() throws SqlRejectedException {
+        char third = charAt(pos + 2);
+        if (third == '!') {
+            throw new SqlRejectedException("Versioned comments (/*! ... */) are not allowed: MySQL runs the SQL "
+                    + "inside them. Remove the comment.");
+        }
+        if (third == '+') {
+            throw new SqlRejectedException("Optimizer hints (/*+ ... */) are not allowed, because they can override "
+                    + "the server's time limits. Remove the hint.");
+        }
+        if ((third == 'M' || third == 'm') && charAt(pos + 3) == '!') {
+            throw new SqlRejectedException("Executable comments (/*M! ... */) are not allowed. Remove the comment.");
+        }
+        int end = sql.indexOf("*/", pos + 2);
+        if (end < 0) {
+            throw new SqlRejectedException("The SQL has an unterminated /* comment.");
+        }
+        pos = end + 2;
+        gap = true;
+    }
+
+    /** MySQL only treats {@code --} as a comment when a space, control character or the end follows. */
+    private boolean dashDashStartsComment(int at) {
+        return at >= length || isWhitespace(sql.charAt(at)) || isControl(sql.charAt(at));
+    }
+
+    private int scanQuoted(int openAt, char quote, boolean backslash, String what) throws SqlRejectedException {
+        int i = openAt + 1;
+        while (i < length) {
+            char ch = sql.charAt(i);
+            if (backslash && ch == '\\') {
+                i += 2;
+                continue;
+            }
+            if (ch == quote) {
+                if (i + 1 < length && sql.charAt(i + 1) == quote) {
+                    i += 2;
+                    continue;
+                }
+                return i + 1;
+            }
+            i++;
+        }
+        throw new SqlRejectedException("The SQL has an unterminated " + what + ".");
+    }
+
+    /** Hex and bit literals have no escapes: they end at the next quote. */
+    private int scanUntilQuote(int openAt) throws SqlRejectedException {
+        int close = sql.indexOf('\'', openAt + 1);
+        if (close < 0) {
+            throw new SqlRejectedException("The SQL has an unterminated hex or bit literal.");
+        }
+        return close + 1;
+    }
+
+    private TokenType scanVariable() throws SqlRejectedException {
+        char next = charAt(pos + 1);
+        if (next == '@') {
+            int i = pos + 2;
+            while (i < length && (isIdentChar(sql.charAt(i)) || sql.charAt(i) == '.')) {
+                i++;
+            }
+            pos = i;
+            return TokenType.SYSTEM_VAR;
+        }
+        if (next == '\'' || next == '"') {
+            pos = scanQuoted(pos + 1, next, backslashEscapes, "quoted variable name");
+            return TokenType.USER_VAR;
+        }
+        if (next == '`') {
+            pos = scanQuoted(pos + 1, '`', false, "quoted variable name");
+            return TokenType.USER_VAR;
+        }
+        int i = pos + 1;
+        while (i < length && (isIdentChar(sql.charAt(i)) || sql.charAt(i) == '.')) {
+            i++;
+        }
+        if (i == pos + 1) {
+            pos++;
+            return TokenType.OTHER;
+        }
+        pos = i;
+        return TokenType.USER_VAR;
+    }
+
+    /**
+     * Numbers, and identifiers that start with digits ({@code 1abc} is a valid MySQL
+     * identifier). Only the boundaries matter here: no keyword starts with a digit.
+     */
+    private TokenType scanNumberOrWord() {
+        int i = pos;
+        boolean plainDigits = true;
+        char c = sql.charAt(i);
+        char x = charAt(i + 1);
+        if (c == '0' && (x == 'x' || x == 'X') && isHexDigit(charAt(i + 2))) {
+            i += 2;
+            while (i < length && isHexDigit(sql.charAt(i))) {
+                i++;
+            }
+        } else if (c == '0' && (x == 'b' || x == 'B') && (charAt(i + 2) == '0' || charAt(i + 2) == '1')) {
+            i += 2;
+            while (i < length && (sql.charAt(i) == '0' || sql.charAt(i) == '1')) {
+                i++;
+            }
+        } else {
+            while (i < length && isDigit(sql.charAt(i))) {
+                i++;
+            }
+            if (i < length && sql.charAt(i) == '.') {
+                plainDigits = false;
+                i++;
+                while (i < length && isDigit(sql.charAt(i))) {
+                    i++;
+                }
+            }
+            if (i < length && (sql.charAt(i) == 'e' || sql.charAt(i) == 'E')) {
+                int k = i + 1;
+                if (k < length && (sql.charAt(k) == '+' || sql.charAt(k) == '-')) {
+                    k++;
+                }
+                if (k < length && isDigit(sql.charAt(k))) {
+                    plainDigits = false;
+                    i = k;
+                    while (i < length && isDigit(sql.charAt(i))) {
+                        i++;
+                    }
+                }
+            }
+        }
+        if (plainDigits && i < length && isIdentChar(sql.charAt(i))) {
+            pos = scanIdentifierChars(i);
+            return TokenType.WORD;
+        }
+        pos = i;
+        return TokenType.NUMBER;
+    }
+
+    private int scanIdentifierChars(int from) {
+        int i = from;
+        while (i < length && isIdentChar(sql.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    private boolean followsIdentifier() {
+        if (gap || tokens.isEmpty()) {
+            return false;
+        }
+        TokenType prev = tokens.get(tokens.size() - 1).type();
+        return prev == TokenType.WORD || prev == TokenType.QUOTED_IDENT;
+    }
+
+    private String matchOperator() {
+        for (String op : MULTI_CHAR_OPERATORS) {
+            if (sql.startsWith(op, pos)) {
+                return op;
+            }
+        }
+        char c = sql.charAt(pos);
+        return SINGLE_CHAR_OPERATORS.indexOf(c) >= 0 ? String.valueOf(c) : null;
+    }
+
+    private char charAt(int i) {
+        return i < length ? sql.charAt(i) : '\0';
+    }
+
+    static boolean isWhitespace(char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == 0x0B;
+    }
+
+    static boolean isControl(char c) {
+        return c < 0x20 || c == 0x7F;
+    }
+
+    static boolean isDigit(char c) {
+        return c >= '0' && c <= '9';
+    }
+
+    private static boolean isHexDigit(char c) {
+        return isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    }
+
+    /** MySQL identifier characters: ASCII letters, digits, {@code _}, {@code $}, and anything from U+0080. */
+    static boolean isIdentChar(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || isDigit(c) || c == '_' || c == '$' || c >= 0x80;
+    }
+}

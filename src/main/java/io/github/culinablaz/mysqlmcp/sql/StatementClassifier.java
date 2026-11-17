@@ -1,0 +1,797 @@
+package io.github.culinablaz.mysqlmcp.sql;
+
+import java.util.Collection;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+import net.sf.jsqlparser.JSQLParserException;
+import net.sf.jsqlparser.parser.CCJSqlParserUtil;
+import net.sf.jsqlparser.schema.Table;
+import net.sf.jsqlparser.statement.DescribeStatement;
+import net.sf.jsqlparser.statement.Statement;
+import net.sf.jsqlparser.statement.Statements;
+import net.sf.jsqlparser.statement.UnsupportedStatement;
+import net.sf.jsqlparser.statement.alter.Alter;
+import net.sf.jsqlparser.statement.alter.RenameTableStatement;
+import net.sf.jsqlparser.statement.create.index.CreateIndex;
+import net.sf.jsqlparser.statement.create.table.CreateTable;
+import net.sf.jsqlparser.statement.create.view.AlterView;
+import net.sf.jsqlparser.statement.create.view.CreateView;
+import net.sf.jsqlparser.statement.delete.Delete;
+import net.sf.jsqlparser.statement.drop.Drop;
+import net.sf.jsqlparser.statement.execute.Execute;
+import net.sf.jsqlparser.statement.insert.Insert;
+import net.sf.jsqlparser.statement.select.FromItem;
+import net.sf.jsqlparser.statement.select.Join;
+import net.sf.jsqlparser.statement.select.Select;
+import net.sf.jsqlparser.statement.select.TableStatement;
+import net.sf.jsqlparser.statement.select.Values;
+import net.sf.jsqlparser.statement.truncate.Truncate;
+import net.sf.jsqlparser.statement.update.Update;
+import net.sf.jsqlparser.statement.upsert.Upsert;
+import net.sf.jsqlparser.statement.upsert.UpsertType;
+import net.sf.jsqlparser.util.TablesNamesFinder;
+
+/**
+ * Decides what a statement is, independent of any connection profile.
+ *
+ * <p>Two independent readings must agree before a statement is accepted:
+ * <ol>
+ *   <li>{@link SqlLexer} tokens, lexed the way MySQL lexes them, determine the statement type
+ *       from its leading keywords and are scanned for forbidden keywords and functions.</li>
+ *   <li>JSqlParser parses a copy with every comment removed and every string literal replaced by
+ *       a placeholder, so it sees exactly the code MySQL will run. Its statement type must match,
+ *       and its syntax tree supplies the table names for the data-reach checks.</li>
+ * </ol>
+ * Anything either reading cannot handle is rejected.
+ */
+public final class StatementClassifier {
+
+    /** Longest SQL text accepted in one call. */
+    public static final int MAX_SQL_CHARS = 100_000;
+    private static final int MAX_PAREN_DEPTH = 64;
+    private static final long PARSE_TIMEOUT_MS = 5_000;
+
+    /** Built-in and plugin functions with side effects beyond the statement: sleeping, locks, files, admin. */
+    private static final Set<String> DENIED_FUNCTIONS = Set.of(
+            "SLEEP", "BENCHMARK",
+            "GET_LOCK", "RELEASE_LOCK", "RELEASE_ALL_LOCKS", "IS_FREE_LOCK", "IS_USED_LOCK",
+            "LOAD_FILE",
+            "MASTER_POS_WAIT", "SOURCE_POS_WAIT", "WAIT_FOR_EXECUTED_GTID_SET", "WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS",
+            "SERVICE_GET_READ_LOCKS", "SERVICE_GET_WRITE_LOCKS", "SERVICE_RELEASE_LOCKS",
+            "FLUSH_REWRITE_RULES", "SYS_EXEC", "SYS_EVAL");
+    private static final List<String> DENIED_FUNCTION_PREFIXES = List.of(
+            "VERSION_TOKENS", "KEYRING_", "AUDIT_LOG_", "MYSQL_FIREWALL_", "SET_FIREWALL_",
+            "GROUP_REPLICATION_", "ASYNCHRONOUS_CONNECTION_FAILOVER_", "MASKING_DICTIONARY", "GEN_DICTIONARY");
+
+    private static final Set<String> EXPLAINABLE_STARTS = Set.of(
+            "SELECT", "WITH", "TABLE", "VALUES", "INSERT", "REPLACE", "UPDATE", "DELETE");
+    private static final Set<String> EXPLAIN_FORMATS = Set.of("TRADITIONAL", "JSON", "TREE");
+
+    private static final String AMBIGUOUS_BACKSLASH = "A string literal uses a backslash in a way that reads "
+            + "differently depending on the server's NO_BACKSLASH_ESCAPES mode (for example \\'). "
+            + "Write a quote inside a string as '' instead of \\'.";
+
+    private static final Pattern PARSER_NEAR = Pattern.compile("/ \"([^\"]{1,40})\"");
+
+    private static final AtomicInteger PARSER_THREADS = new AtomicInteger();
+    private static final ExecutorService PARSER_EXECUTOR = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "sql-parser-" + PARSER_THREADS.incrementAndGet());
+        t.setDaemon(true);
+        return t;
+    });
+
+    /**
+     * Classifies one statement.
+     *
+     * @throws SqlRejectedException when the statement is not allowed in any tool, or cannot be
+     *     classified with confidence
+     */
+    public Classification classify(String sql) throws SqlRejectedException {
+        List<Token> tokens = lex(sql);
+        String executable = sql.substring(0, tokens.get(tokens.size() - 1).end());
+        StatementKind kind = leadingKind(tokens);
+        if (kind == StatementKind.EXPLAIN) {
+            return classifyExplain(sql, executable, tokens);
+        }
+        checkTokens(tokens, kind);
+        Set<String> identifiers = identifiers(tokens);
+        if (kind == StatementKind.SHOW) {
+            return new Classification(kind, executable, ShowAnalyzer.tables(tokens), Set.of(), identifiers,
+                    false, null, false);
+        }
+        return classifyWithParser(executable, tokens, kind, identifiers);
+    }
+
+    // ---------------------------------------------------------------- lexing
+
+    private static List<Token> lex(String sql) throws SqlRejectedException {
+        if (sql == null || sql.isBlank()) {
+            throw new SqlRejectedException("The SQL is empty.");
+        }
+        if (sql.length() > MAX_SQL_CHARS) {
+            throw new SqlRejectedException("The SQL is longer than " + MAX_SQL_CHARS + " characters.");
+        }
+        List<Token> tokens = SqlLexer.tokenize(sql, true);
+        List<Token> withoutBackslashEscapes;
+        try {
+            withoutBackslashEscapes = SqlLexer.tokenize(sql, false);
+        } catch (SqlRejectedException e) {
+            withoutBackslashEscapes = null;
+        }
+        if (withoutBackslashEscapes == null || !sameBoundaries(tokens, withoutBackslashEscapes)) {
+            throw new SqlRejectedException(AMBIGUOUS_BACKSLASH);
+        }
+        int end = tokens.size();
+        if (end > 0 && tokens.get(end - 1).is(TokenType.SEMICOLON)) {
+            end--;
+        }
+        tokens = tokens.subList(0, end);
+        if (tokens.isEmpty()) {
+            throw new SqlRejectedException("The SQL contains no statement, only comments or a semicolon.");
+        }
+        int depth = 0;
+        for (Token t : tokens) {
+            if (t.is(TokenType.SEMICOLON)) {
+                throw new SqlRejectedException("Send one statement per call: remove the ';' and run the statements "
+                        + "separately.");
+            }
+            if (t.is(TokenType.LPAREN) && ++depth > MAX_PAREN_DEPTH) {
+                throw new SqlRejectedException("The SQL is nested more than " + MAX_PAREN_DEPTH + " parentheses deep.");
+            }
+            if (t.is(TokenType.RPAREN) && --depth < 0) {
+                throw new SqlRejectedException("The SQL has unbalanced parentheses.");
+            }
+        }
+        if (depth != 0) {
+            throw new SqlRejectedException("The SQL has unbalanced parentheses.");
+        }
+        return List.copyOf(tokens);
+    }
+
+    private static boolean sameBoundaries(List<Token> a, List<Token> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            Token x = a.get(i);
+            Token y = b.get(i);
+            if (x.type() != y.type() || x.start() != y.start() || x.end() != y.end()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // ---------------------------------------------------------------- statement type from tokens
+
+    private static StatementKind leadingKind(List<Token> tokens) throws SqlRejectedException {
+        Token first = tokens.get(0);
+        if (first.is(TokenType.LPAREN)) {
+            return StatementKind.SELECT;
+        }
+        if (!first.is(TokenType.WORD)) {
+            throw new SqlRejectedException("The statement must start with a keyword such as SELECT.");
+        }
+        return switch (first.upper()) {
+            case "SELECT" -> StatementKind.SELECT;
+            case "WITH" -> withMainKind(tokens);
+            case "TABLE" -> StatementKind.TABLE;
+            case "VALUES" -> StatementKind.VALUES;
+            case "SHOW" -> StatementKind.SHOW;
+            case "DESCRIBE", "DESC", "EXPLAIN" -> describeOrExplain(tokens);
+            case "INSERT" -> StatementKind.INSERT;
+            case "REPLACE" -> StatementKind.REPLACE;
+            case "UPDATE" -> StatementKind.UPDATE;
+            case "DELETE" -> StatementKind.DELETE;
+            case "CALL" -> StatementKind.CALL;
+            case "CREATE" -> createKind(tokens);
+            case "ALTER" -> alterKind(tokens);
+            case "DROP" -> dropKind(tokens);
+            case "TRUNCATE" -> StatementKind.TRUNCATE;
+            case "RENAME" -> {
+                if (wordAt(tokens, 1).equals("TABLE")) {
+                    yield StatementKind.RENAME_TABLE;
+                }
+                throw new SqlRejectedException("RENAME " + wordAt(tokens, 1) + " is not supported: execute_ddl "
+                        + "renames tables only.");
+            }
+            default -> throw unsupported(first.upper());
+        };
+    }
+
+    private static SqlRejectedException unsupported(String keyword) {
+        String reason = switch (keyword) {
+            case "SET" -> "SET is not allowed: it changes the session (time limits, read-only mode, even the "
+                    + "account's password).";
+            case "USE" -> "USE is not allowed: qualify table names with their schema instead, as in db.table.";
+            case "START", "BEGIN", "COMMIT", "ROLLBACK", "SAVEPOINT", "RELEASE", "XA" ->
+                    "Transaction control is not allowed: every call runs in its own transaction.";
+            case "LOCK", "UNLOCK" -> "LOCK TABLES and UNLOCK TABLES are not allowed.";
+            case "GRANT", "REVOKE" -> keyword + " is not allowed: privileges are managed outside this server.";
+            case "LOAD" -> "LOAD DATA and LOAD XML are not allowed.";
+            case "HANDLER", "PREPARE", "EXECUTE", "DEALLOCATE", "DO", "KILL", "FLUSH", "RESET", "PURGE",
+                    "SHUTDOWN", "RESTART", "INSTALL", "UNINSTALL", "CLONE", "IMPORT", "BINLOG", "CACHE",
+                    "CHANGE", "STOP", "ANALYZE", "OPTIMIZE", "REPAIR", "CHECK", "CHECKSUM", "SIGNAL",
+                    "RESIGNAL", "GET", "HELP" -> keyword + " statements are not allowed.";
+            default -> keyword + " statements are not supported.";
+        };
+        return new SqlRejectedException(reason + " Accepted: SELECT, WITH, TABLE, VALUES, SHOW, DESCRIBE and "
+                + "EXPLAIN in run_query; INSERT, UPDATE, DELETE and REPLACE in execute_write; CREATE, ALTER, DROP, "
+                + "TRUNCATE and RENAME of tables, views and indexes in execute_ddl.");
+    }
+
+    /** The statement after a WITH clause: the first statement keyword outside parentheses. */
+    private static StatementKind withMainKind(List<Token> tokens) throws SqlRejectedException {
+        int depth = 0;
+        Token prev = tokens.get(0);
+        for (int i = 1; i < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            if (t.is(TokenType.LPAREN)) {
+                if (depth == 0 && prev.is(TokenType.RPAREN)) {
+                    return StatementKind.SELECT;
+                }
+                depth++;
+            } else if (t.is(TokenType.RPAREN)) {
+                depth--;
+            } else if (depth == 0 && t.is(TokenType.WORD) && !prev.is(TokenType.DOT)) {
+                switch (t.upper()) {
+                    case "SELECT":
+                        return StatementKind.SELECT;
+                    case "UPDATE":
+                        return StatementKind.UPDATE;
+                    case "DELETE":
+                        return StatementKind.DELETE;
+                    case "TABLE":
+                        return StatementKind.TABLE;
+                    case "VALUES":
+                        return StatementKind.VALUES;
+                    case "INSERT", "REPLACE":
+                        throw new SqlRejectedException("WITH can only be followed by SELECT, UPDATE or DELETE.");
+                    default:
+                        break;
+                }
+            }
+            prev = t;
+        }
+        throw new SqlRejectedException("Could not find the statement that follows the WITH clause.");
+    }
+
+    private static StatementKind describeOrExplain(List<Token> tokens) throws SqlRejectedException {
+        int i = 1;
+        boolean sawOption = false;
+        while (i < tokens.size()) {
+            Token t = tokens.get(i);
+            if (t.isWord("ANALYZE") || t.isWord("EXTENDED") || t.isWord("PARTITIONS")) {
+                i++;
+                sawOption = true;
+            } else if (t.isWord("FORMAT") && i + 2 < tokens.size() && tokens.get(i + 1).isOperator("=")) {
+                i += 3;
+                sawOption = true;
+            } else {
+                break;
+            }
+        }
+        if (i >= tokens.size()) {
+            throw new SqlRejectedException("EXPLAIN needs a statement, and DESCRIBE needs a table name.");
+        }
+        Token next = tokens.get(i);
+        if (next.is(TokenType.LPAREN) || (next.is(TokenType.WORD) && EXPLAINABLE_STARTS.contains(next.upper()))) {
+            return StatementKind.EXPLAIN;
+        }
+        if (next.isWord("FOR")) {
+            throw new SqlRejectedException("EXPLAIN FOR CONNECTION is not allowed.");
+        }
+        if (next.isWord("INTO")) {
+            throw new SqlRejectedException("EXPLAIN ... INTO is not allowed: the plan comes back in the tool response.");
+        }
+        if (sawOption) {
+            throw new SqlRejectedException("Could not find the statement after the EXPLAIN options.");
+        }
+        return StatementKind.DESCRIBE;
+    }
+
+    private static StatementKind createKind(List<Token> tokens) throws SqlRejectedException {
+        for (int i = 1; i < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            if (!t.is(TokenType.WORD)) {
+                continue;
+            }
+            switch (t.upper()) {
+                case "TABLE":
+                    return StatementKind.CREATE_TABLE;
+                case "VIEW":
+                    return StatementKind.CREATE_VIEW;
+                case "INDEX":
+                    return StatementKind.CREATE_INDEX;
+                case "TEMPORARY":
+                    throw temporaryTables();
+                case "DEFINER":
+                    throw definer();
+                case "OR", "REPLACE", "ALGORITHM", "UNDEFINED", "MERGE", "TEMPTABLE", "SQL", "SECURITY",
+                        "INVOKER", "UNIQUE", "FULLTEXT", "SPATIAL", "ONLINE", "OFFLINE":
+                    continue;
+                default:
+                    throw new SqlRejectedException("CREATE " + t.upper() + " is not supported: execute_ddl creates "
+                            + "tables, views and indexes only.");
+            }
+        }
+        throw new SqlRejectedException("Incomplete CREATE statement.");
+    }
+
+    private static StatementKind alterKind(List<Token> tokens) throws SqlRejectedException {
+        for (int i = 1; i < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            if (!t.is(TokenType.WORD)) {
+                continue;
+            }
+            switch (t.upper()) {
+                case "TABLE":
+                    return StatementKind.ALTER_TABLE;
+                case "VIEW":
+                    return StatementKind.ALTER_VIEW;
+                case "DEFINER":
+                    throw definer();
+                case "ONLINE", "OFFLINE", "IGNORE", "ALGORITHM", "UNDEFINED", "MERGE", "TEMPTABLE", "SQL",
+                        "SECURITY", "INVOKER":
+                    continue;
+                default:
+                    throw new SqlRejectedException("ALTER " + t.upper() + " is not supported: execute_ddl alters "
+                            + "tables and views only.");
+            }
+        }
+        throw new SqlRejectedException("Incomplete ALTER statement.");
+    }
+
+    private static StatementKind dropKind(List<Token> tokens) throws SqlRejectedException {
+        for (int i = 1; i < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            switch (t.is(TokenType.WORD) ? t.upper() : "") {
+                case "TABLE":
+                    return StatementKind.DROP_TABLE;
+                case "VIEW":
+                    return StatementKind.DROP_VIEW;
+                case "INDEX":
+                    return StatementKind.DROP_INDEX;
+                case "TEMPORARY":
+                    throw temporaryTables();
+                case "ONLINE", "OFFLINE":
+                    continue;
+                default:
+                    throw new SqlRejectedException("DROP " + t.upper() + " is not supported: execute_ddl drops "
+                            + "tables, views and indexes only.");
+            }
+        }
+        throw new SqlRejectedException("Incomplete DROP statement.");
+    }
+
+    private static SqlRejectedException temporaryTables() {
+        return new SqlRejectedException("Temporary tables are not allowed: they would outlive the call on a pooled "
+                + "connection.");
+    }
+
+    private static SqlRejectedException definer() {
+        return new SqlRejectedException("DEFINER clauses are not allowed.");
+    }
+
+    private static String wordAt(List<Token> tokens, int i) {
+        return i < tokens.size() && tokens.get(i).is(TokenType.WORD) ? tokens.get(i).upper() : "";
+    }
+
+    // ---------------------------------------------------------------- token rules
+
+    /** Rules that do not need a syntax tree. They run on MySQL's view of the tokens, so comments cannot hide anything. */
+    private static void checkTokens(List<Token> tokens, StatementKind kind) throws SqlRejectedException {
+        boolean read = kind.tier() == Tier.READ;
+        boolean ddl = kind.tier() == Tier.DDL;
+        for (int i = 0; i < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            if (t.isOperator(":=")) {
+                throw new SqlRejectedException("Assignments with := are not allowed: they change session state.");
+            }
+            // MySQL resolves `SLEEP`(1), and "SLEEP"(1) under ANSI_QUOTES, to the built-in function,
+            // so quoted names are checked too.
+            boolean callsFunction = i + 1 < tokens.size() && tokens.get(i + 1).is(TokenType.LPAREN);
+            if (callsFunction && (t.is(TokenType.WORD) || t.is(TokenType.QUOTED_IDENT) || t.is(TokenType.DQ_STRING))) {
+                String name = (t.is(TokenType.DQ_STRING)
+                        ? t.text().substring(1, t.text().length() - 1).replace("\"\"", "\"")
+                        : TableRef.unquote(t)).toUpperCase(Locale.ROOT);
+                if (isDeniedFunction(name)) {
+                    throw new SqlRejectedException(name + "() is not allowed: it sleeps, takes locks that outlive the "
+                            + "statement, reads server files or changes server state.");
+                }
+            }
+            if (!t.is(TokenType.WORD)) {
+                continue;
+            }
+            String word = t.upper();
+            if (i > 0 && tokens.get(i - 1).is(TokenType.DOT)) {
+                // After a dot MySQL reads any word as an identifier (t.into is a column), never a keyword.
+                continue;
+            }
+            switch (word) {
+                case "OUTFILE", "DUMPFILE" -> throw new SqlRejectedException("INTO OUTFILE and INTO DUMPFILE are not "
+                        + "allowed: results come back in the tool response.");
+                case "DEFINER" -> throw definer();
+                default -> {
+                }
+            }
+            if (word.equals("INTO") && nextWordIn(tokens, i, "OUTFILE", "DUMPFILE")) {
+                throw new SqlRejectedException("INTO OUTFILE and INTO DUMPFILE are not allowed: results come back in "
+                        + "the tool response.");
+            }
+            if (read) {
+                if (word.equals("INTO")) {
+                    throw new SqlRejectedException("SELECT ... INTO is not allowed in reads: results come back in "
+                            + "the tool response.");
+                }
+                if (word.equals("FOR") && nextWordIn(tokens, i, "UPDATE", "SHARE")) {
+                    throw new SqlRejectedException("Locking reads (FOR UPDATE, FOR SHARE) are not allowed in read "
+                            + "queries.");
+                }
+                if (word.equals("LOCK") && nextWordIn(tokens, i, "IN")) {
+                    throw new SqlRejectedException("Locking reads (LOCK IN SHARE MODE) are not allowed in read "
+                            + "queries.");
+                }
+            }
+            if (ddl) {
+                switch (word) {
+                    case "TEMPORARY" -> throw temporaryTables();
+                    case "CONNECTION" -> throw new SqlRejectedException("CONNECTION table options are not allowed: "
+                            + "FEDERATED tables connect to other servers.");
+                    case "DIRECTORY" -> throw new SqlRejectedException("DATA DIRECTORY and INDEX DIRECTORY options "
+                            + "are not allowed.");
+                    default -> {
+                    }
+                }
+            }
+        }
+    }
+
+    static boolean isDeniedFunction(String upperName) {
+        if (DENIED_FUNCTIONS.contains(upperName)) {
+            return true;
+        }
+        for (String prefix : DENIED_FUNCTION_PREFIXES) {
+            if (upperName.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean nextWordIn(List<Token> tokens, int i, String... words) {
+        if (i + 1 >= tokens.size()) {
+            return false;
+        }
+        Token next = tokens.get(i + 1);
+        for (String w : words) {
+            if (next.isWord(w)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Set<String> identifiers(List<Token> tokens) {
+        Set<String> out = new LinkedHashSet<>();
+        for (Token t : tokens) {
+            switch (t.type()) {
+                case WORD -> out.add(t.text().toLowerCase(Locale.ROOT));
+                case QUOTED_IDENT -> out.add(TableRef.unquote(t).toLowerCase(Locale.ROOT));
+                case DQ_STRING -> {
+                    String body = t.text().substring(1, t.text().length() - 1).replace("\"\"", "\"");
+                    out.add(body.toLowerCase(Locale.ROOT));
+                }
+                default -> {
+                }
+            }
+        }
+        return out;
+    }
+
+    // ---------------------------------------------------------------- EXPLAIN
+
+    private Classification classifyExplain(String sql, String executable, List<Token> tokens)
+            throws SqlRejectedException {
+        int i = 1;
+        boolean analyze = false;
+        while (true) {
+            Token t = tokens.get(i);
+            if (t.isWord("ANALYZE")) {
+                analyze = true;
+                i++;
+            } else if (t.isWord("EXTENDED") || t.isWord("PARTITIONS")) {
+                i++;
+            } else if (t.isWord("FORMAT")) {
+                Token value = tokens.get(i + 2);
+                if (!value.is(TokenType.WORD) || !EXPLAIN_FORMATS.contains(value.upper())) {
+                    throw new SqlRejectedException("EXPLAIN FORMAT must be TRADITIONAL, JSON or TREE.");
+                }
+                i += 3;
+            } else {
+                break;
+            }
+        }
+        Token innerFirst = tokens.get(i);
+        String innerSql = sql.substring(innerFirst.start(), tokens.get(tokens.size() - 1).end());
+        Classification inner = classify(innerSql);
+        if (!inner.kind().isQuery()) {
+            throw new SqlRejectedException("run_query can EXPLAIN SELECT, TABLE and VALUES statements. To see the plan "
+                    + "of " + inner.label() + ", use explain_query.");
+        }
+        return new Classification(StatementKind.EXPLAIN, executable, inner.tables(), Set.of(), inner.identifiers(),
+                false, inner, analyze);
+    }
+
+    // ---------------------------------------------------------------- JSqlParser
+
+    private Classification classifyWithParser(String executable, List<Token> tokens, StatementKind kind,
+            Set<String> identifiers) throws SqlRejectedException {
+        Statement statement = parse(placeholderSql(tokens));
+        StatementKind parsedKind = astKind(statement);
+        if (parsedKind == null) {
+            throw new SqlRejectedException("The " + kind.label() + " statement could not be classified, so it was "
+                    + "rejected to be safe.");
+        }
+        if (parsedKind != kind) {
+            throw new SqlRejectedException("The statement reads as " + kind.label() + " from its keywords but parses as "
+                    + parsedKind.label() + ", so it was rejected to be safe.");
+        }
+        Set<TableRef> tables = tables(statement, kind, tokens);
+        Set<TableRef> targets = targets(statement, kind, tokens, tables);
+        boolean dropsData = kind.isDrop() || (kind == StatementKind.ALTER_TABLE && alterDropsSomething(tokens));
+        return new Classification(kind, executable, tables, targets, identifiers, dropsData, null, false);
+    }
+
+    /**
+     * The text JSqlParser sees: comments gone, strings replaced by {@code 's'}, and a space wherever
+     * two tokens would otherwise form a comment opener such as {@code --}.
+     */
+    static String placeholderSql(List<Token> tokens) {
+        StringBuilder sb = new StringBuilder();
+        char last = ' ';
+        for (Token t : tokens) {
+            String text = switch (t.type()) {
+                case STRING, DQ_STRING, HEX_BIT_LITERAL -> "'s'";
+                case USER_VAR -> t.text().length() > 1 && "'\"`".indexOf(t.text().charAt(1)) >= 0 ? "@v" : t.text();
+                default -> t.text();
+            };
+            if (sb.length() > 0 && (t.spaceBefore() || mustSeparate(last, text.charAt(0)))) {
+                sb.append(' ');
+            }
+            sb.append(text);
+            last = text.charAt(text.length() - 1);
+        }
+        return sb.toString();
+    }
+
+    private static boolean mustSeparate(char a, char b) {
+        return (a == '-' && b == '-') || (a == '/' && (b == '*' || b == '/')) || (a == '*' && b == '/');
+    }
+
+    private static Statement parse(String sql) throws SqlRejectedException {
+        Statements statements;
+        try {
+            statements = CCJSqlParserUtil.parseStatements(sql, PARSER_EXECUTOR,
+                    parser -> parser.withTimeOut(PARSE_TIMEOUT_MS).withUnsupportedStatements(false));
+        } catch (JSQLParserException e) {
+            throw new SqlRejectedException("The SQL parser could not read this statement" + near(e) + ". If it is "
+                    + "valid MySQL, rewrite it with more common syntax.");
+        } catch (StackOverflowError | RuntimeException e) {
+            throw new SqlRejectedException("The SQL parser could not read this statement.");
+        }
+        if (statements == null || statements.size() != 1) {
+            throw new SqlRejectedException("Send exactly one statement per call.");
+        }
+        Statement statement = statements.get(0);
+        if (statement == null || statement instanceof UnsupportedStatement) {
+            throw new SqlRejectedException("The SQL parser does not support this statement.");
+        }
+        return statement;
+    }
+
+    private static String near(Throwable e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            String message = t.getMessage();
+            if (message != null) {
+                Matcher m = PARSER_NEAR.matcher(message);
+                if (m.find()) {
+                    return " (near \"" + m.group(1) + "\")";
+                }
+            }
+        }
+        return "";
+    }
+
+    private static StatementKind astKind(Statement st) {
+        if (st instanceof Values) {
+            return StatementKind.VALUES;
+        }
+        if (st instanceof TableStatement) {
+            return StatementKind.TABLE;
+        }
+        if (st instanceof Select) {
+            return StatementKind.SELECT;
+        }
+        if (st instanceof Insert) {
+            return StatementKind.INSERT;
+        }
+        if (st instanceof Upsert upsert) {
+            UpsertType type = upsert.getUpsertType();
+            return type == UpsertType.REPLACE || type == UpsertType.REPLACE_SET ? StatementKind.REPLACE : null;
+        }
+        if (st instanceof Update) {
+            return StatementKind.UPDATE;
+        }
+        if (st instanceof Delete) {
+            return StatementKind.DELETE;
+        }
+        if (st instanceof Execute execute) {
+            return execute.getExecType() == Execute.ExecType.CALL ? StatementKind.CALL : null;
+        }
+        if (st instanceof DescribeStatement) {
+            return StatementKind.DESCRIBE;
+        }
+        if (st instanceof CreateTable) {
+            return StatementKind.CREATE_TABLE;
+        }
+        if (st instanceof CreateView) {
+            return StatementKind.CREATE_VIEW;
+        }
+        if (st instanceof CreateIndex) {
+            return StatementKind.CREATE_INDEX;
+        }
+        if (st instanceof Alter) {
+            return StatementKind.ALTER_TABLE;
+        }
+        if (st instanceof AlterView) {
+            return StatementKind.ALTER_VIEW;
+        }
+        if (st instanceof Drop drop) {
+            String type = drop.getType() == null ? "" : drop.getType().toUpperCase(Locale.ROOT);
+            return switch (type) {
+                case "TABLE" -> StatementKind.DROP_TABLE;
+                case "VIEW" -> StatementKind.DROP_VIEW;
+                case "INDEX" -> StatementKind.DROP_INDEX;
+                default -> null;
+            };
+        }
+        if (st instanceof Truncate) {
+            return StatementKind.TRUNCATE;
+        }
+        if (st instanceof RenameTableStatement) {
+            return StatementKind.RENAME_TABLE;
+        }
+        return null;
+    }
+
+    /** All tables and views the statement names, or {@code null} when they cannot be determined. */
+    private static Set<TableRef> tables(Statement st, StatementKind kind, List<Token> tokens) {
+        if (kind == StatementKind.VALUES) {
+            return Set.of();
+        }
+        if (kind == StatementKind.DROP_INDEX) {
+            TableRef table = tableAfterOn(tokens);
+            return table == null ? null : Set.of(table);
+        }
+        Set<String> names;
+        try {
+            names = new TablesNamesFinder<Void>().getTables(st);
+        } catch (RuntimeException e) {
+            return null;
+        }
+        return toRefs(names);
+    }
+
+    private static Set<TableRef> toRefs(Collection<String> names) {
+        Set<TableRef> refs = new LinkedHashSet<>();
+        for (String name : names) {
+            TableRef ref = TableRef.parse(name);
+            if (ref == null) {
+                return null;
+            }
+            refs.add(ref);
+        }
+        return refs;
+    }
+
+    /** Tables whose rows or definition the statement changes. */
+    private static Set<TableRef> targets(Statement st, StatementKind kind, List<Token> tokens, Set<TableRef> all) {
+        Set<TableRef> out = new LinkedHashSet<>();
+        switch (kind) {
+            case INSERT -> add(out, ((Insert) st).getTable());
+            case REPLACE -> add(out, ((Upsert) st).getTable());
+            case UPDATE -> {
+                Update update = (Update) st;
+                add(out, update.getTable());
+                addJoins(out, update.getStartJoins());
+                addJoins(out, update.getJoins());
+            }
+            case DELETE -> {
+                Delete delete = (Delete) st;
+                if (delete.getTables() != null && !delete.getTables().isEmpty()) {
+                    delete.getTables().forEach(t -> add(out, t));
+                } else {
+                    add(out, delete.getTable());
+                }
+            }
+            case CREATE_TABLE -> add(out, ((CreateTable) st).getTable());
+            case CREATE_VIEW -> add(out, ((CreateView) st).getView());
+            case CREATE_INDEX -> add(out, ((CreateIndex) st).getTable());
+            case DROP_INDEX -> {
+                TableRef table = tableAfterOn(tokens);
+                if (table != null) {
+                    out.add(table);
+                }
+            }
+            default -> {
+                if (kind.tier() == Tier.DDL && all != null) {
+                    out.addAll(all);
+                }
+            }
+        }
+        return out;
+    }
+
+    private static void addJoins(Set<TableRef> out, List<Join> joins) {
+        if (joins == null) {
+            return;
+        }
+        for (Join join : joins) {
+            FromItem item = join.getFromItem();
+            if (item instanceof Table table) {
+                add(out, table);
+            }
+        }
+    }
+
+    private static void add(Set<TableRef> out, Table table) {
+        if (table != null) {
+            TableRef ref = TableRef.parse(table.getFullyQualifiedName());
+            if (ref != null) {
+                out.add(ref);
+            }
+        }
+    }
+
+    /** For {@code DROP INDEX i ON t}: the table after ON. */
+    private static TableRef tableAfterOn(List<Token> tokens) {
+        for (int i = 0; i < tokens.size(); i++) {
+            if (tokens.get(i).isWord("ON")) {
+                StringBuilder name = new StringBuilder();
+                for (int j = i + 1; j < tokens.size(); j++) {
+                    Token t = tokens.get(j);
+                    if (t.is(TokenType.WORD) || t.is(TokenType.QUOTED_IDENT) || t.is(TokenType.DOT)) {
+                        if (t.is(TokenType.WORD) && !name.isEmpty() && !tokens.get(j - 1).is(TokenType.DOT)) {
+                            break;
+                        }
+                        name.append(t.text());
+                    } else {
+                        break;
+                    }
+                }
+                return TableRef.parse(name.toString());
+            }
+        }
+        return null;
+    }
+
+    private static boolean alterDropsSomething(List<Token> tokens) {
+        for (int i = 1; i < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            if ((t.isWord("DROP") || t.isWord("TRUNCATE") || t.isWord("DISCARD"))
+                    && !tokens.get(i - 1).is(TokenType.DOT)) {
+                return true;
+            }
+        }
+        return false;
+    }
+}
