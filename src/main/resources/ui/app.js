@@ -60,15 +60,10 @@
     return { 'read-only': 'ro', 'read-write': 'rw', ddl: 'ddl' }[access] || '';
   }
 
-  function storeName() {
-    return state && state.secretStore.available ? state.secretStore.name : null;
-  }
-
   function passwordText(p, connName) {
     switch (p.kind) {
       case 'none': return 'none';
-      case 'keyring': return (storeName() || 'password store') + (p.name === connName ? '' : ' (' + p.name + ')');
-      case 'file': return p.managed ? 'protected file' : 'file ' + p.path;
+      case 'file': return p.managed ? 'saved on this computer' : 'file ' + p.path;
       case 'env': return 'environment variable ' + p.name;
       case 'cmd': return 'from a command';
       case 'plain': return 'plain text in config.yaml';
@@ -135,7 +130,6 @@
     const signedIn = ['connections', 'editor', 'settings'].includes(name);
     $('#tabs').hidden = !signedIn;
     $('#close-btn').hidden = !signedIn;
-    $('#store-pill').hidden = !signedIn;
     if (signedIn) {
       view = name;
       for (const t of $$('.tab')) t.classList.toggle('active', t.dataset.view === name);
@@ -143,23 +137,9 @@
   }
 
   function render() {
-    renderStorePill();
     renderConnections();
     renderEditor();
     renderSettings();
-  }
-
-  function renderStorePill() {
-    const pill = $('#store-pill');
-    if (state.secretStore.available) {
-      pill.className = 'pill';
-      pill.textContent = '🔒 ' + state.secretStore.name;
-      pill.title = 'New passwords are kept in the ' + state.secretStore.name + '.';
-    } else {
-      pill.className = 'pill warn';
-      pill.textContent = 'No OS password store';
-      pill.title = 'Passwords are kept in files only your user account can read.';
-    }
   }
 
   function renderConnections() {
@@ -178,7 +158,7 @@
         class: 'banner warn',
         text: (plain.length === 1 ? 'Connection ' : 'Connections ') + plain.join(', ') + (plain.length === 1 ? ' has its' : ' have their')
           + ' password in config.yaml as plain text. Edit ' + (plain.length === 1 ? 'it' : 'them')
-          + ' and choose "' + (storeName() || 'Protected file') + '" to move the password out of the file.',
+          + ' and choose "Save it on this computer" to move the password into its own file.',
       }));
     }
 
@@ -324,26 +304,14 @@
 
   function setupStorage(existing) {
     const f = form();
-    const store = state.secretStore;
-    const keyring = $('.choice[data-mode="keyring"]');
-    $('#keyring-label').textContent = store.available ? store.name : 'System password store';
-    keyring.querySelector('small').textContent = store.available
-      ? 'Encrypted by your operating system. Recommended.'
-      : 'Not available on this computer.';
-    keyring.querySelector('input').disabled = !store.available;
-    keyring.classList.toggle('disabled', !store.available);
-
     const p = existing ? existing.password : null;
     const keep = $('.choice[data-mode="keep"]');
     keep.hidden = true;
-    let mode = store.available ? 'keyring' : 'file';
+    let mode = 'file';
     let hint = '';
     if (p) {
       if (p.kind === 'none') {
         mode = 'none';
-      } else if (p.kind === 'keyring' && p.managed) {
-        mode = 'keyring';
-        hint = 'Saved. Leave empty to keep it.';
       } else if (p.kind === 'file' && p.managed) {
         mode = 'file';
         hint = 'Saved. Leave empty to keep it.';
@@ -356,7 +324,7 @@
         keep.hidden = false;
         $('#keep-detail').textContent = 'Currently: ' + passwordText(p, existing.name) + '.';
         hint = p.kind === 'plain'
-          ? 'Choose another option to move the password out of config.yaml; you do not need to type it again.'
+          ? 'Choose “Save it on this computer” to move it out of config.yaml; no need to type it again.'
           : 'Type a password only to test, or to save a new one.';
       }
     }
@@ -369,7 +337,6 @@
     const f = form();
     const mode = f.elements.storage.value;
     $('#env-name-row').hidden = mode !== 'env';
-    $('#ask-row').hidden = !(mode === 'keyring' && state.secretStore.askEveryTime);
     f.elements.password.disabled = mode === 'none';
   }
 
@@ -448,7 +415,6 @@
       mode: f.elements.storage.value,
       password: f.elements.storage.value === 'none' ? '' : f.elements.password.value,
       envName: f.elements.envName.value.trim(),
-      askEveryTime: f.elements.askEveryTime.checked,
     };
   }
 
@@ -475,8 +441,8 @@
     if (n === 1) {
       const s = secretFromForm();
       const p = wiz.existing ? wiz.existing.password : null;
-      const canMove = p && ['plain', 'keyring', 'file'].includes(p.kind);
-      if ((s.mode === 'keyring' || s.mode === 'file') && !s.password && !canMove) {
+      const canMove = p && ['plain', 'file'].includes(p.kind);
+      if (s.mode === 'file' && !s.password && !canMove) {
         wizardError('Enter the password, or choose “No password”.');
         return false;
       }
@@ -547,14 +513,12 @@
     add('Server', c.host + ':' + c.port + (c.sslMode === 'PREFERRED' ? '' : ' (TLS ' + c.sslMode.toLowerCase().replace('_', ' ') + ')'));
     add('User', c.user);
     const where = {
-      keyring: storeName(),
-      file: 'protected file next to the config',
+      file: 'saved on this computer, readable only by you',
       env: 'environment variable ' + s.envName,
       keep: wiz.existing ? passwordText(wiz.existing.password, wiz.existing.name) : '',
       none: 'no password',
     }[s.mode];
-    add('Password', (s.password && s.mode !== 'env' && s.mode !== 'keep' ? 'new, kept in ' : '') + where
-      + (s.mode === 'keyring' && s.askEveryTime ? ' (asks every time)' : ''));
+    add('Password', (s.password && s.mode === 'file' ? 'new, ' : '') + where);
     add('Database', c.database || '(whole server)');
     add('Databases allowed', c.schemas.length ? c.schemas.join(', ') : 'all the account can see');
     const extras = [];
@@ -654,7 +618,7 @@
       // A new password typed while "keep" is selected would be ignored on save; move to secure storage.
       if (f.elements.storage.value === 'keep' && f.elements.password.value && wiz.existing
           && wiz.existing.password.kind === 'plain') {
-        f.elements.storage.value = state.secretStore.available ? 'keyring' : 'file';
+        f.elements.storage.value = 'file';
         updateStorageRows();
       }
     });

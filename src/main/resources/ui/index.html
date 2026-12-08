@@ -17,7 +17,6 @@
       <span class="brand-sub">setup</span>
     </div>
     <div class="topbar-right">
-      <span class="pill" id="store-pill" hidden></span>
       <button class="btn ghost" id="close-btn" type="button">Close</button>
     </div>
   </header>
@@ -60,7 +59,7 @@
       <div id="empty" class="empty" hidden>
         <div class="empty-icon">🗄️</div>
         <h2>No connections yet</h2>
-        <p class="muted">Add your first database. The wizard tests the login and keeps the password in your system's password store.</p>
+        <p class="muted">Add your first database. The wizard tests the login and saves the password in a file only you can read.</p>
         <button class="btn primary" id="empty-add-btn" type="button">Add a connection</button>
       </div>
       <div class="cards" id="cards"></div>
@@ -138,7 +137,7 @@
       </ol>
 
       <div class="step" data-step="0">
-        <label>Name<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" placeholder="staging" spellcheck="false">
+        <label>Name<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" placeholder="staging" spellcheck="false">
           <span class="hint">What the agent sees and asks for. Letters, digits, - and _.</span></label>
         <label>Description<input name="description" placeholder="Staging replica, read only"></label>
         <div class="grid two-one">
@@ -163,14 +162,12 @@
           <span class="hint" id="password-hint"></span></label>
         <fieldset class="choices" id="storage">
           <legend>Where to keep the password</legend>
-          <label class="choice" data-mode="keyring"><input type="radio" name="storage" value="keyring"><span><b id="keyring-label">System password store</b><small>Encrypted by your operating system. Recommended.</small></span></label>
-          <label class="choice" data-mode="file"><input type="radio" name="storage" value="file"><span><b>Protected file</b><small>A file only your user account can read.</small></span></label>
+          <label class="choice" data-mode="file"><input type="radio" name="storage" value="file"><span><b>Save it on this computer</b><small>In its own file next to the config, readable only by your user account (like ~/.pgpass). Recommended.</small></span></label>
           <label class="choice" data-mode="env"><input type="radio" name="storage" value="env"><span><b>Environment variable</b><small>Your editor must start the server with it set.</small></span></label>
           <label class="choice" data-mode="keep" hidden><input type="radio" name="storage" value="keep"><span><b>Keep the current setting</b><small id="keep-detail"></small></span></label>
           <label class="choice" data-mode="none"><input type="radio" name="storage" value="none"><span><b>No password</b><small>For accounts without one.</small></span></label>
         </fieldset>
         <label id="env-name-row" hidden>Variable name<input name="envName" placeholder="MYSQL_STAGING_PASSWORD" spellcheck="false"></label>
-        <label class="check" id="ask-row" hidden><input type="checkbox" name="askEveryTime"> Ask me every time the password is read <span class="hint inline">(macOS asks before any program, including this server, can use it)</span></label>
         <div class="row-actions"><button class="btn" type="button" id="test-btn">Test connection</button></div>
         <div class="result" id="test-result" hidden></div>
       </div>
@@ -212,7 +209,7 @@
 
       <div class="step" data-step="4" hidden>
         <dl class="summary" id="summary"></dl>
-        <p class="hint">Saving writes <code id="summary-config"></code> (the previous version is kept as a .bak file). The password itself never goes into that file.</p>
+        <p class="hint">Saving writes <code id="summary-config"></code> (the previous version is kept as a .bak file). The password itself goes into its own file, not into the config.</p>
       </div>
 
       <div class="wizard-error" id="wizard-error" hidden></div>

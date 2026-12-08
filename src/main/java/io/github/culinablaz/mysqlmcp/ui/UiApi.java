@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.regex.Pattern;
 
 import io.github.culinablaz.mysqlmcp.config.ConfigException;
@@ -17,12 +16,12 @@ import io.github.culinablaz.mysqlmcp.config.FilePermissions;
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
-import io.github.culinablaz.mysqlmcp.config.SecretStore;
 
 /**
  * What the setup UI can do. Passwords only ever travel from the browser to here: no response
- * contains one, and saved passwords go to the OS password store (or, without one, to a file only
- * the owner can read), never into config.yaml.
+ * contains one. A saved password goes into its own file next to the config, readable only by the
+ * owner (the way ~/.pgpass or ~/.aws/credentials work), and config.yaml refers to it with
+ * {@code file:}, so the config stays safe to show or share.
  */
 final class UiApi {
 
@@ -43,14 +42,12 @@ final class UiApi {
     }
 
     private final ConfigDocument doc;
-    private final Optional<SecretStore> store;
     private final SecretResolver resolver;
     private final ClientSetup client;
     private final Path secretsDir;
 
-    UiApi(ConfigDocument doc, Optional<SecretStore> store, SecretResolver resolver, ClientSetup client) {
+    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client) {
         this.doc = doc;
-        this.store = store;
         this.resolver = resolver;
         this.client = client;
         this.secretsDir = doc.path().toAbsolutePath().getParent().resolve("secrets");
@@ -64,11 +61,7 @@ final class UiApi {
         out.put("configExists", doc.exists());
         out.put("loadError", doc.loadError());
         out.put("warnings", doc.warnings());
-        Map<String, Object> secretStore = new LinkedHashMap<>();
-        secretStore.put("available", store.isPresent());
-        secretStore.put("name", store.map(SecretStore::name).orElse(null));
-        secretStore.put("askEveryTime", store.map(SecretStore::supportsAskEveryTime).orElse(false));
-        out.put("secretStore", secretStore);
+        out.put("secretsDir", secretsDir.toString());
         Map<String, Object> defaults = new LinkedHashMap<>();
         Map<String, Object> d = doc.section("defaults");
         BUILT_IN_LIMITS.forEach((key, value) -> defaults.put(key, d.getOrDefault(key, value)));
@@ -85,8 +78,7 @@ final class UiApi {
             Map<String, Object> c = describeConnection(e.getKey(), asMap(e.getValue()));
             @SuppressWarnings("unchecked")
             Map<String, Object> password = (Map<String, Object>) c.get("password");
-            password.put("managed", managedRef(e.getKey()).values().contains(
-                    String.valueOf(asMap(e.getValue()).get("password"))));
+            password.put("managed", savedFileRef(e.getKey()).equals(str(asMap(e.getValue()).get("password"))));
             connections.add(c);
         }
         out.put("connections", connections);
@@ -133,10 +125,6 @@ final class UiApi {
             case SecretRef.File file -> {
                 out.put("kind", "file");
                 out.put("path", file.path().toString());
-            }
-            case SecretRef.Keyring k -> {
-                out.put("kind", "keyring");
-                out.put("name", k.account());
             }
             case SecretRef.Command c -> out.put("kind", "cmd");
         }
@@ -205,13 +193,7 @@ final class UiApi {
 
         String ref;
         switch (mode == null ? "keep" : mode) {
-            case "keyring" -> {
-                if (store.isEmpty()) {
-                    throw new ApiException(400, "No OS password store is available here. Choose \"Protected file\".");
-                }
-                ref = managedRef(name).get("keyring");
-            }
-            case "file" -> ref = managedRef(name).get("file");
+            case "file" -> ref = savedFileRef(name);
             case "env" -> {
                 String envName = str(secret.get("envName"));
                 if (envName == null || !ENV_NAME.matcher(envName).matches()) {
@@ -224,10 +206,10 @@ final class UiApi {
             case "none" -> ref = null;
             default -> throw new ApiException(400, "Unknown password storage '" + mode + "'.");
         }
-        boolean stored = "keyring".equals(mode) || "file".equals(mode);
+        boolean stored = "file".equals(mode);
         if (stored && !newPassword && !ref.equals(previousRef)) {
-            // Renamed, or moved to another kind of storage: carry the saved password over.
-            typed = movablePassword(previousRef, "keyring".equals(mode) ? store.get().name() : "a protected file");
+            // Renamed, or moved out of config.yaml: carry the saved password over.
+            typed = movablePassword(previousRef);
             newPassword = true;
         }
         if (stored && newPassword) {
@@ -249,15 +231,7 @@ final class UiApi {
         } catch (ConfigException e) {
             throw new ApiException(400, e.getMessage());
         }
-        if (newPassword && "keyring".equals(mode)) {
-            boolean ask = Boolean.TRUE.equals(secret.get("askEveryTime"));
-            try {
-                store.get().store(name, typed, ask);
-            } catch (IOException | RuntimeException e) {
-                throw new ApiException(500, "Could not save the password in the " + store.get().name() + ": "
-                        + e.getMessage());
-            }
-        } else if (newPassword && "file".equals(mode)) {
+        if (stored && newPassword) {
             writeSecretFile(name, typed);
         }
         save(root);
@@ -392,21 +366,21 @@ final class UiApi {
         }
     }
 
-    /** The references the UI itself creates for a connection: {@code keyring:<name>} and its protected file. */
-    private Map<String, String> managedRef(String name) {
-        return Map.of("keyring", "keyring:" + name, "file", "file:" + secretsDir.resolve(name));
+    /** The reference the UI writes for a connection's saved password. */
+    private String savedFileRef(String name) {
+        return "file:" + secretsDir.resolve(name);
     }
 
-    /** The saved password, when it can be moved to other storage without retyping it. */
-    private String movablePassword(String previousRef, String where) throws ApiException {
+    /** The saved password, when it can be moved to its own file without retyping it. */
+    private String movablePassword(String previousRef) throws ApiException {
         SecretRef ref;
         try {
             ref = previousRef == null ? new SecretRef.None() : SecretRef.parse(previousRef);
         } catch (IllegalArgumentException e) {
             ref = new SecretRef.None();
         }
-        if (!(ref instanceof SecretRef.Plain || ref instanceof SecretRef.Keyring || ref instanceof SecretRef.File)) {
-            throw new ApiException(400, "Enter the password to save it in " + where + ".");
+        if (!(ref instanceof SecretRef.Plain || ref instanceof SecretRef.File)) {
+            throw new ApiException(400, "Enter the password to save it.");
         }
         try {
             return resolver.resolve(ref, "the saved password");
@@ -441,7 +415,7 @@ final class UiApi {
         }
     }
 
-    /** Removes a keyring entry or protected file once no connection refers to it any more. */
+    /** Removes a password file the UI wrote once no connection refers to it any more. */
     private void forgetIfUnused(String ref) {
         for (Object profile : doc.connections().values()) {
             if (ref.equals(String.valueOf(asMap(profile).get("password")))) {
@@ -450,9 +424,7 @@ final class UiApi {
         }
         try {
             SecretRef parsed = SecretRef.parse(ref);
-            if (parsed instanceof SecretRef.Keyring k && store.isPresent()) {
-                store.get().delete(k.account());
-            } else if (parsed instanceof SecretRef.File f && f.path().toAbsolutePath().startsWith(secretsDir)) {
+            if (parsed instanceof SecretRef.File f && f.path().toAbsolutePath().startsWith(secretsDir)) {
                 Files.deleteIfExists(f.path());
             }
         } catch (IOException | IllegalArgumentException e) {

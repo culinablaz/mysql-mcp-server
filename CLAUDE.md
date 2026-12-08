@@ -26,6 +26,7 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 | `tools` | One class per MCP tool, with its schemas |
 | `audit` | JSON-lines audit writer |
 | `mcp` | SDK wiring for the 2025-11-25 stdio server |
+| `ui` | `--ui` setup page: loopback-only HTTP server, config editing, test connection, editor setup |
 
 ## Rules every change must keep
 
@@ -45,4 +46,7 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
   depend on it.
 - **Both servers.** Anything that touches server-specific SQL (session variables, EXPLAIN, information_schema
   columns, grants) goes through `ServerFlavor` and is covered by the integration tests on MySQL and MariaDB.
+- **The setup UI stays local and private.** It binds to 127.0.0.1 only; every API call needs the session
+  token from the one-time link; Host, Origin and JSON content type are checked; no response ever contains a
+  password; page text is set with `textContent` only (the CSP forbids inline code). `UiServerTest` covers this.
 - Keep tool descriptions short: `StdioEndToEndIT` caps the read-tier `tools/list` size (about 2k tokens).

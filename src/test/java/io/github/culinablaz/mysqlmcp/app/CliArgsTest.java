@@ -19,6 +19,17 @@ class CliArgsTest {
     }
 
     @Test
+    void parsesSetupUiFlags() {
+        CliArgs ui = CliArgs.parse(new String[] {"--ui", "--ui-port", "8765", "--no-browser", "--config", "/c.yaml"});
+        assertThat(ui).isEqualTo(new CliArgs("/c.yaml", false, false, false, true, 8765, false));
+        assertThat(CliArgs.parse(new String[] {"--ui"})).isEqualTo(new CliArgs(null, false, false, false, true, 0, true));
+        assertThatThrownBy(() -> CliArgs.parse(new String[] {"--ui", "--check"})).hasMessageContaining("either");
+        assertThatThrownBy(() -> CliArgs.parse(new String[] {"--ui-port"})).hasMessageContaining("port number");
+        assertThatThrownBy(() -> CliArgs.parse(new String[] {"--ui-port", "x"})).hasMessageContaining("port number");
+        assertThatThrownBy(() -> CliArgs.parse(new String[] {"--ui-port", "70000"})).hasMessageContaining("65535");
+    }
+
+    @Test
     void rejectsUnknownOrIncompleteFlags() {
         assertThatThrownBy(() -> CliArgs.parse(new String[] {"--nope"})).hasMessageContaining("unknown argument");
         assertThatThrownBy(() -> CliArgs.parse(new String[] {"--config"})).hasMessageContaining("needs a file path");

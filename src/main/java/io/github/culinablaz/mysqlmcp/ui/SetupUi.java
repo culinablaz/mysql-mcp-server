@@ -7,20 +7,13 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
-import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-
-import io.github.culinablaz.mysqlmcp.config.ProcessRunner;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
-import io.github.culinablaz.mysqlmcp.config.SecretStore;
 
 /** {@code --ui}: runs the local setup UI until it is closed. */
 public final class SetupUi {
 
-    private static final Logger LOG = LoggerFactory.getLogger(SetupUi.class);
     private static final Duration IDLE_TIMEOUT = Duration.ofMinutes(30);
 
     private SetupUi() {
@@ -31,17 +24,12 @@ public final class SetupUi {
      * and blocks until the UI stops.
      */
     public static int run(Path configFile, int port, boolean openBrowser, PrintStream console) throws IOException {
-        Optional<SecretStore> store = SecretStore.detect();
-        SecretResolver resolver = new SecretResolver(System.getenv(), Duration.ofSeconds(60), LOG::warn,
-                ProcessRunner.system(), store);
-        UiApi api = new UiApi(ConfigDocument.load(configFile), store, resolver, ClientSetup.detect(configFile));
+        UiApi api = new UiApi(ConfigDocument.load(configFile), new SecretResolver(), ClientSetup.detect(configFile));
         CountDownLatch closed = new CountDownLatch(1);
         UiServer server = UiServer.start(api, port, IDLE_TIMEOUT, closed::countDown);
         Runtime.getRuntime().addShutdownHook(new Thread(server::close, "ui-shutdown"));
         console.println("mysql-mcp-server setup UI");
         console.println("  Config:    " + configFile.toAbsolutePath());
-        console.println("  Passwords: " + store.map(SecretStore::name)
-                .orElse("protected files (no OS password store found)"));
         console.println();
         console.println("Open this link (it works once; only this computer can reach it):");
         console.println("  " + server.url());

@@ -29,7 +29,7 @@ import tools.jackson.dataformat.yaml.YAMLWriteFeature;
 final class ConfigDocument {
 
     static final String HEADER = "# mysql-mcp-server config. Edited by `--ui`; you can also edit it by hand.\n"
-            + "# Passwords are references (keyring:, ${env:}, file:, cmd:), never the passwords themselves.\n";
+            + "# Passwords are references (file:, ${env:}, cmd:), never the passwords themselves.\n";
 
     private static final YAMLMapper YAML = YAMLMapper.builder()
             .disable(YAMLWriteFeature.WRITE_DOC_START_MARKER)

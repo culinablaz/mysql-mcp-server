@@ -68,13 +68,6 @@ code { font-family: var(--mono); font-size: .88em; background: var(--surface-2);
 .brand-sub { color: var(--muted); font-weight: 500; }
 .logo { width: 28px; height: 28px; }
 .topbar-right { display: flex; align-items: center; gap: 10px; }
-.pill {
-  display: inline-flex; align-items: center; gap: 6px;
-  padding: 4px 10px; border-radius: 999px; font-size: 13px;
-  background: var(--ok-soft); color: var(--ok); border: 1px solid color-mix(in srgb, var(--ok) 25%, transparent);
-}
-.pill.warn { background: var(--warn-soft); color: var(--warn); border-color: color-mix(in srgb, var(--warn) 25%, transparent); }
-
 .tabs { display: flex; gap: 4px; padding: 14px 28px 0; max-width: 1040px; margin: 0 auto; }
 .tab {
   border: 0; background: none; color: var(--muted); font: inherit; font-weight: 600;
@@ -232,6 +225,5 @@ details.advanced summary { cursor: pointer; font-weight: 600; font-size: 14px; p
   .summary { grid-template-columns: 1fr; }
 }
 
-.choice.disabled { opacity: .55; cursor: default; }
 .stepper li { cursor: pointer; }
 .card-actions .spacer { flex: 1; }

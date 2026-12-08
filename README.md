@@ -102,6 +102,40 @@ mvn -q package -DskipITs
 The only downloads are Maven Central artifacts, so a company mirror that proxies Maven Central is
 enough.
 
+## Set up with the UI
+
+```bash
+java -jar mysql-mcp-server.jar --ui
+```
+
+This opens a local setup page in your browser: a wizard to add, test, edit and delete connections,
+the default limits and audit settings, and a button that adds the server to Cursor (or the command
+for Claude Code). It writes the same `config.yaml` described below, so you can switch between the UI
+and editing by hand. Every save is checked by the server's own config loader first, and the previous
+file is kept as `config.yaml.bak` (comments are not kept).
+
+**Passwords.** "Save it on this computer" puts each password in its own file,
+`~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account, and the config
+refers to it with `file:`. That is the same protection `~/.pgpass`, `~/.my.cnf`, kubeconfig and
+`~/.aws/credentials` rely on, and it works the same on macOS, Linux and Windows (where your profile
+folder is already private to you). Keeping passwords out of `config.yaml` means the config is safe
+to show or paste. The UI never sends a saved password back to the browser. Renaming a connection or
+choosing "Save it on this computer" for a plain-text password moves it without retyping.
+
+**Who can use the page.** Only you, on this computer:
+
+- It listens on `127.0.0.1` only, so nothing on the network can connect.
+- The link printed in the terminal carries a one-time code (in the `#fragment`, which browsers never
+  send). The page trades it for a session token; without the token every API call is refused, so
+  other user accounts on the same machine cannot use it either.
+- Requests must name `127.0.0.1` or `localhost` with the right port in `Host` (stops DNS rebinding),
+  foreign `Origin`s are refused (stops other websites), and changes must be JSON.
+- A strict Content-Security-Policy allows only the page's own script and styles.
+- It stops when you click Close, press Ctrl+C, or leave it idle for 30 minutes.
+
+`--ui-port <n>` picks the port, `--no-browser` only prints the link. Restart the `mysql` server in
+your editor after changes.
+
 ## Configure
 
 The server reads `~/.config/mysql-mcp-server/config.yaml` (or `$XDG_CONFIG_HOME/...`), or the file
@@ -174,6 +208,7 @@ profile and check its grants.
 
 - `${env:NAME}`: an environment variable.
 - `file:/path/to/secret`: a file (trailing newlines removed; the server warns if others can read it).
+  This is what `--ui` writes.
 - `cmd:<command>`: a command that prints the password, run with `/bin/sh -c` (`cmd.exe /c` on
   Windows). On macOS, `cmd:security find-generic-password -s mysql-mcp-staging -w` reads the Keychain.
 - Anything else is a plain-text password, which works but logs a warning (fine for a local docker DB).

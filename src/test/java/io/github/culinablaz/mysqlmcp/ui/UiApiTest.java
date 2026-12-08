@@ -1,0 +1,380 @@
+package io.github.culinablaz.mysqlmcp.ui;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.DisabledOnOs;
+import org.junit.jupiter.api.condition.OS;
+import org.junit.jupiter.api.io.TempDir;
+
+import io.github.culinablaz.mysqlmcp.config.ConfigLoader;
+import io.github.culinablaz.mysqlmcp.config.SecretResolver;
+import io.github.culinablaz.mysqlmcp.config.ServerConfig;
+import tools.jackson.databind.json.JsonMapper;
+
+class UiApiTest {
+
+    private static final String PASSWORD = "S3cret \"pass\" \\ ünïcode";
+
+    @TempDir
+    Path dir;
+
+    private Path config;
+    private Path secrets;
+    private Path cursor;
+
+    @BeforeEach
+    void paths() {
+        config = dir.resolve("conf").resolve("config.yaml");
+        secrets = dir.resolve("conf").resolve("secrets");
+        cursor = dir.resolve("home").resolve(".cursor").resolve("mcp.json");
+    }
+
+    private UiApi api() {
+        return api(Map.of());
+    }
+
+    private UiApi api(Map<String, String> env) {
+        return new UiApi(ConfigDocument.load(config), new SecretResolver(env, Duration.ofSeconds(5), w -> { }),
+                new ClientSetup("/opt/jdk/bin/java", "/tools/mysql-mcp-server.jar", config, cursor));
+    }
+
+    private static Map<String, Object> connection(String name) {
+        Map<String, Object> c = new LinkedHashMap<>();
+        c.put("name", name);
+        c.put("description", "");
+        c.put("host", "db.internal");
+        c.put("port", 3306);
+        c.put("user", "reader");
+        c.put("database", "");
+        c.put("access", "read-only");
+        c.put("sslMode", "PREFERRED");
+        c.put("schemas", List.of());
+        c.put("denyTables", List.of());
+        c.put("maskColumns", List.of());
+        c.put("limits", Map.of());
+        return c;
+    }
+
+    private static Map<String, Object> body(Map<String, Object> connection, String mode, String password,
+            String original) {
+        Map<String, Object> secret = new LinkedHashMap<>();
+        secret.put("mode", mode);
+        secret.put("password", password);
+        Map<String, Object> b = new LinkedHashMap<>();
+        b.put("connection", connection);
+        b.put("secret", secret);
+        b.put("original", original);
+        return b;
+    }
+
+    private String configText() throws IOException {
+        return Files.readString(config, StandardCharsets.UTF_8);
+    }
+
+    private ServerConfig loadConfig() throws Exception {
+        return new ConfigLoader(w -> { }).load(config);
+    }
+
+    private String resolvedPassword(String name) throws Exception {
+        return new SecretResolver(Map.of(), Duration.ofSeconds(5), w -> { })
+                .resolve(loadConfig().connections().get(name).password(), name);
+    }
+
+    // ---------------------------------------------------------------- saving passwords
+
+    @Test
+    void savedPasswordGoesToItsOwnFileNotTheConfig() throws Exception {
+        api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
+
+        assertThat(configText())
+                .startsWith("# mysql-mcp-server config")
+                .contains("file:" + secrets.resolve("staging").toAbsolutePath())
+                .doesNotContain("S3cret");
+        assertThat(Files.readString(secrets.resolve("staging"), StandardCharsets.UTF_8)).isEqualTo(PASSWORD);
+        assertThat(resolvedPassword("staging")).isEqualTo(PASSWORD);
+    }
+
+    @Test
+    @DisabledOnOs(OS.WINDOWS)
+    void configAndPasswordFilesAreOwnerOnly() throws Exception {
+        api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
+
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(config))).isEqualTo("rw-------");
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(secrets))).isEqualTo("rwx------");
+        assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(secrets.resolve("staging"))))
+                .isEqualTo("rw-------");
+    }
+
+    @Test
+    void stateNeverContainsPasswords() throws Exception {
+        UiApi api = api();
+        api.saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
+        Files.writeString(config, configText().replace("connections:", """
+                connections:
+                  local:
+                    host: 127.0.0.1
+                    user: root
+                    password: plain-text-pw
+                """.stripTrailing()));
+
+        String json = JsonMapper.builder().build().writeValueAsString(api().state());
+
+        assertThat(json).doesNotContain("S3cret", "plain-text-pw").contains("\"kind\":\"plain\"")
+                .contains("\"managed\":true");
+    }
+
+    @Test
+    void editingWithoutTypingKeepsTheSavedPassword() throws Exception {
+        api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
+        Map<String, Object> changed = connection("staging");
+        changed.put("description", "Staging replica");
+
+        api().saveConnection("staging", body(changed, "file", "", "staging"));
+
+        assertThat(configText()).contains("Staging replica");
+        assertThat(resolvedPassword("staging")).isEqualTo(PASSWORD);
+    }
+
+    @Test
+    void renamingMovesThePasswordFile() throws Exception {
+        api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
+
+        api().saveConnection("replica", body(connection("replica"), "file", "", "staging"));
+
+        assertThat(loadConfig().connections()).containsOnlyKeys("replica");
+        assertThat(resolvedPassword("replica")).isEqualTo(PASSWORD);
+        assertThat(secrets.resolve("staging")).doesNotExist();
+    }
+
+    @Test
+    void plainPasswordMovesOutOfTheConfigWithoutRetyping() throws Exception {
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, """
+                connections:
+                  local:
+                    host: 127.0.0.1
+                    user: root
+                    password: plain-text-pw
+                    poolSize: 4
+                """);
+
+        api().saveConnection("local", body(connection("local"), "file", "", "local"));
+
+        assertThat(configText()).doesNotContain("plain-text-pw");
+        assertThat(resolvedPassword("local")).isEqualTo("plain-text-pw");
+    }
+
+    @Test
+    void newPasswordReplacesTheSavedOne() throws Exception {
+        api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
+
+        api().saveConnection("staging", body(connection("staging"), "file", "new-pw", "staging"));
+
+        assertThat(resolvedPassword("staging")).isEqualTo("new-pw");
+    }
+
+    @Test
+    void environmentVariableAndNoPassword() throws Exception {
+        Map<String, Object> envBody = body(connection("a"), "env", "", null);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> secret = (Map<String, Object>) envBody.get("secret");
+        secret.put("envName", "MYSQL_A_PASSWORD");
+        api().saveConnection("a", envBody);
+        api().saveConnection("b", body(connection("b"), "none", "", null));
+
+        assertThat(configText()).contains("${env:MYSQL_A_PASSWORD}");
+        assertThat(loadConfig().connections().get("b").password())
+                .isInstanceOf(io.github.culinablaz.mysqlmcp.config.SecretRef.None.class);
+        assertThat(secrets).doesNotExist();
+    }
+
+    @Test
+    void switchingAwayFromTheSavedFileDeletesIt() throws Exception {
+        api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
+
+        api().saveConnection("staging", body(connection("staging"), "none", "", "staging"));
+
+        assertThat(secrets.resolve("staging")).doesNotExist();
+    }
+
+    @Test
+    void deletingAConnectionDeletesItsPasswordFile() throws Exception {
+        api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
+        api().saveConnection("prod", body(connection("prod"), "file", "prod-pw", null));
+
+        api().deleteConnection("staging");
+
+        assertThat(loadConfig().connections()).containsOnlyKeys("prod");
+        assertThat(secrets.resolve("staging")).doesNotExist();
+        assertThat(secrets.resolve("prod")).exists();
+        assertThat(config.resolveSibling("config.yaml.bak")).exists();
+    }
+
+    @Test
+    void passwordFilesOutsideTheSecretsFolderAreNeverDeleted() throws Exception {
+        Path mine = dir.resolve("my-password");
+        Files.writeString(mine, "pw");
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, """
+                connections:
+                  local:
+                    host: 127.0.0.1
+                    user: root
+                    password: "file:%s"
+                """.formatted(mine.toAbsolutePath()));
+
+        api().deleteConnection("local");
+
+        assertThat(mine).exists();
+    }
+
+    // ---------------------------------------------------------------- refusals
+
+    @Test
+    void refusesBadNamesDuplicatesAndInvalidProfilesWithoutWritingAnything() throws Exception {
+        UiApi api = api();
+        assertThatThrownBy(() -> api.saveConnection("../x", body(connection("../x"), "file", "pw", null)))
+                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("letters, digits");
+
+        Map<String, Object> invalid = connection("bad");
+        invalid.put("allowDrop", true);
+        assertThatThrownBy(() -> api.saveConnection("bad", body(invalid, "file", "pw", null)))
+                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("allowDrop needs access: ddl");
+        assertThat(config).doesNotExist();
+        assertThat(secrets.resolve("bad")).doesNotExist();
+
+        api.saveConnection("staging", body(connection("staging"), "file", "pw", null));
+        assertThatThrownBy(() -> api.saveConnection("staging", body(connection("staging"), "file", "pw", null)))
+                .isInstanceOf(UiApi.ApiException.class)
+                .satisfies(e -> assertThat(((UiApi.ApiException) e).status).isEqualTo(409));
+    }
+
+    @Test
+    void aNewFileConnectionNeedsAPassword() {
+        assertThatThrownBy(() -> api().saveConnection("x", body(connection("x"), "file", "", null)))
+                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("Enter the password");
+    }
+
+    @Test
+    void doesNotOverwriteAConfigItCannotRead() throws Exception {
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, "connections: [unclosed");
+
+        UiApi api = api();
+        assertThat(api.state().get("loadError")).isNotNull();
+        assertThatThrownBy(() -> api.saveConnection("x", body(connection("x"), "file", "pw", null)))
+                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("will not overwrite");
+        assertThat(configText()).isEqualTo("connections: [unclosed");
+    }
+
+    // ---------------------------------------------------------------- config shape
+
+    @Test
+    void writesOnlyWhatDiffersFromTheDefaults() throws Exception {
+        Map<String, Object> c = connection("staging");
+        c.put("schemas", List.of("shop", " ", "analytics"));
+        c.put("limits", Map.of("maxRows", "50", "queryTimeoutSeconds", ""));
+        api().saveConnection("staging", body(c, "none", "", null));
+
+        Map<String, Object> saved = ConfigDocument.load(config).connections();
+        assertThat(saved.get("staging")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-only",
+                "schemas", List.of("shop", "analytics"), "maxRows", 50));
+    }
+
+    @Test
+    void keepsSettingsTheUiDoesNotShow() throws Exception {
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, """
+                connections:
+                  local:
+                    host: 127.0.0.1
+                    user: root
+                    poolSize: 4
+                    connectTimeoutSeconds: 3
+                """);
+        UiApi api = api();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> described = ((List<Map<String, Object>>) api.state().get("connections")).get(0);
+        Map<String, Object> form = new LinkedHashMap<>(described);
+        form.put("description", "local docker");
+
+        api.saveConnection("local", body(form, "none", "", "local"));
+
+        assertThat(ConfigDocument.load(config).connections().get("local")).isEqualTo(Map.of(
+                "description", "local docker", "host", "127.0.0.1", "user", "root", "access", "read-only",
+                "poolSize", 4, "connectTimeoutSeconds", 3));
+    }
+
+    @Test
+    void settingsKeepOnlyChangedLimits() throws Exception {
+        Map<String, Object> defaults = new LinkedHashMap<>();
+        defaults.put("maxRows", "200");
+        defaults.put("queryTimeoutSeconds", "30");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("defaults", defaults);
+        body.put("audit", Map.of("enabled", true, "logSql", false, "file", ""));
+
+        api().saveSettings(body);
+
+        Map<String, Object> state = api().state();
+        // maxRows 200 is the built-in value, so only the timeout is written.
+        assertThat(ConfigDocument.load(config).section("defaults")).containsOnlyKeys("queryTimeoutSeconds");
+        assertThat(((Map<?, ?>) state.get("defaults")).get("maxRows")).isEqualTo(200);
+        assertThat(((Map<?, ?>) state.get("defaults")).get("queryTimeoutSeconds")).isEqualTo(30);
+        assertThat(((Map<?, ?>) state.get("audit")).get("logSql")).isEqualTo(false);
+    }
+
+    // ---------------------------------------------------------------- editor setup
+
+    @Test
+    void cursorSetupKeepsOtherServersAndABackup() throws Exception {
+        Files.createDirectories(cursor.getParent());
+        Files.writeString(cursor, "{\"mcpServers\": {\"other\": {\"command\": \"x\"}}, \"keep\": 1}");
+
+        api().writeCursor();
+
+        Map<?, ?> written = JsonMapper.builder().build().readValue(cursor.toFile(), Map.class);
+        Map<?, ?> servers = (Map<?, ?>) written.get("mcpServers");
+        assertThat(servers.keySet()).map(String::valueOf).containsExactly("other", "mysql");
+        assertThat(written.get("keep")).isEqualTo(1);
+        List<Object> args = new ArrayList<>(((List<?>) ((Map<?, ?>) servers.get("mysql")).get("args")));
+        assertThat(args).containsSubsequence("-jar", "/tools/mysql-mcp-server.jar", "--config",
+                config.toAbsolutePath().toString());
+        assertThat(cursor.resolveSibling("mcp.json.bak")).exists();
+        @SuppressWarnings("unchecked")
+        Map<String, Object> client = (Map<String, Object>) api().state().get("client");
+        assertThat(client.get("cursorConfigured")).isEqualTo(true);
+    }
+
+    @Test
+    void refusesToRewriteABrokenCursorFile() throws Exception {
+        Files.createDirectories(cursor.getParent());
+        Files.writeString(cursor, "{ not json");
+
+        assertThatThrownBy(() -> api().writeCursor()).hasMessageContaining("not valid JSON");
+        assertThat(Files.readString(cursor)).isEqualTo("{ not json");
+    }
+
+    @Test
+    void claudeCommandQuotesPathsWithSpaces() {
+        ClientSetup setup = new ClientSetup("/Library/Java/My JDK/bin/java", "/tools/it's.jar", config, cursor);
+        assertThat((String) setup.describe().get("claudeCommand"))
+                .startsWith("claude mcp add mysql -s user -- '/Library/Java/My JDK/bin/java' -Xmx64m")
+                .contains("'/tools/it'\\''s.jar'");
+    }
+}

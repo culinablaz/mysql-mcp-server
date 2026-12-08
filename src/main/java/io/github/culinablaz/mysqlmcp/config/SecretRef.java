@@ -44,17 +44,6 @@ public sealed interface SecretRef {
         }
     }
 
-    /**
-     * {@code keyring:<name>}: the operating system's password store (macOS Keychain, Windows DPAPI,
-     * Linux Secret Service).
-     */
-    record Keyring(String account) implements SecretRef {
-        @Override
-        public String toString() {
-            return "keyring:" + account;
-        }
-    }
-
     /** {@code cmd:<command>}: run a command and use what it prints. */
     record Command(String command) implements SecretRef {
         @Override
@@ -81,11 +70,6 @@ public sealed interface SecretRef {
                 throw new IllegalArgumentException("file: needs a path, for example file:/run/secrets/mysql");
             }
             return new File(Paths.expandHome(path));
-        }
-        if (raw.startsWith("keyring:")) {
-            String account = raw.substring("keyring:".length()).trim();
-            SecretStore.checkAccount(account);
-            return new Keyring(account);
         }
         if (raw.startsWith("cmd:")) {
             String command = raw.substring("cmd:".length()).trim();
