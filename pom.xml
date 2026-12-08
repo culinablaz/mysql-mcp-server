@@ -10,7 +10,7 @@
   <packaging>jar</packaging>
 
   <name>mysql-mcp-server</name>
-  <description>MCP server that gives AI coding agents guarded access to MySQL while credentials stay in the server.</description>
+  <description>MCP server that gives AI coding agents guarded access to MySQL and MariaDB while credentials stay in the server.</description>
   <url>https://github.com/culinablaz/mysql-mcp-server</url>
 
   <licenses>
@@ -37,8 +37,9 @@
     <assertj.version>3.27.7</assertj.version>
     <testcontainers.version>2.0.5</testcontainers.version>
 
-    <!-- Integration tests run against both MySQL lines. Override with -Dit.mysql.images=mysql:8.4 -->
-    <it.mysql.images>mysql:8.0,mysql:8.4</it.mysql.images>
+    <!-- Integration tests run against both MySQL lines and both MariaDB LTS lines.
+         Override with -Dit.mysql.images=mysql:8.4 -->
+    <it.mysql.images>mysql:8.0,mysql:8.4,mariadb:10.11,mariadb:11.4</it.mysql.images>
     <skipITs>false</skipITs>
   </properties>
 

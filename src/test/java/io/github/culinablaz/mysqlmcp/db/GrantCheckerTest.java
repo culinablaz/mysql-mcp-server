@@ -49,6 +49,20 @@ class GrantCheckerTest {
     }
 
     @Test
+    void readsMariaDbOutputIncludingTheActiveRole() {
+        GrantReport report = GrantChecker.analyze(List.of(
+                "GRANT `writer_role` TO `role_ro`@`%`",
+                "GRANT USAGE ON *.* TO `role_ro`@`%` IDENTIFIED BY PASSWORD '*D821809F681A40A6E379B50D0463EFAE20BDD122'",
+                "GRANT SELECT ON `app`.* TO `role_ro`@`%`",
+                "GRANT USAGE ON *.* TO `writer_role`",
+                "GRANT SELECT, INSERT ON `app`.* TO `writer_role`",
+                "SET DEFAULT ROLE `writer_role` FOR `role_ro`@`%`"));
+        assertThat(report.writePrivileges()).containsExactly("INSERT");
+        assertThat(GrantChecker.analyze(List.of("GRANT SLAVE MONITOR, SHOW CREATE ROUTINE ON *.* TO `u`@`%`"))
+                .extraPrivileges()).containsExactly("SLAVE MONITOR");
+    }
+
+    @Test
     void ignoresRoleGrantLines() {
         GrantReport report = GrantChecker.analyze(List.of(
                 "GRANT USAGE ON *.* TO `u`@`%`",

@@ -60,9 +60,9 @@ public final class DataSourceFactory {
         p.put("allowLoadLocalInfile", "false");
         p.put("allowUrlInLocalInfile", "false");
         p.put("autoDeserialize", "false");
-        // setReadOnly(true) must reach the server as SET SESSION TRANSACTION READ ONLY: DDL commits the
-        // current transaction implicitly, so only the session-level flag stops a DROP or TRUNCATE.
-        p.put("readOnlyPropagatesToServer", "true");
+        // SessionGuard sends SET SESSION TRANSACTION READ ONLY/WRITE itself on every borrow (the driver
+        // skips it on MariaDB 10.x), so the driver's own copy would only be a duplicate round trip.
+        p.put("readOnlyPropagatesToServer", "false");
         p.put("sslMode", profile.sslMode().name());
         p.put("allowPublicKeyRetrieval", String.valueOf(profile.allowPublicKeyRetrieval()));
         p.put("characterEncoding", "UTF-8");

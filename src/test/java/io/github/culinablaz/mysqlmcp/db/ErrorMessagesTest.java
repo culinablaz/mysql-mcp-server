@@ -24,7 +24,7 @@ class ErrorMessagesTest {
                 + "'secrets' on staging-mysql.internal via jdbc:mysql://staging-mysql.internal:3306/orders", "42000", 1142);
         String message = ErrorMessages.describe(e, profile);
         assertThat(message)
-                .startsWith("MySQL error 1142, SQLSTATE 42000:")
+                .startsWith("Error 1142, SQLSTATE 42000:")
                 .contains("<account>", "<jdbc-url>", "<host>")
                 .doesNotContain("mcp_ro", "10.1.2.3", "staging-mysql.internal", "jdbc:mysql");
     }
@@ -58,6 +58,8 @@ class ErrorMessagesTest {
                 .contains("ran longer than 15 seconds");
         assertThat(ErrorMessages.describe(new SQLException("Query execution was interrupted, maximum statement "
                 + "execution time exceeded", "HY000", 3024), profile)).contains("ran longer than");
+        assertThat(ErrorMessages.describe(new SQLException("Query execution was interrupted (max_statement_time "
+                + "exceeded)", "70100", 1969), profile)).contains("ran longer than");
         assertThat(ErrorMessages.describe(new SQLException("You are using safe update mode ... Preferences -> SQL "
                 + "Editor and reconnect.", "HY000", 1175), profile))
                 .contains("key column")

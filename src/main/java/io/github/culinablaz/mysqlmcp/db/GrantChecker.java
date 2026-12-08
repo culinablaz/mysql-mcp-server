@@ -20,25 +20,30 @@ public final class GrantChecker {
 
     /** Privileges a read-only profile is expected to have. */
     private static final Set<String> READ_SAFE = Set.of("USAGE", "SELECT", "SHOW VIEW", "SHOW DATABASES",
-            "SHOW_ROUTINE");
+            "SHOW_ROUTINE", "SHOW CREATE ROUTINE");
     /** Privileges that cannot change data but that a read-only account should not need. */
     private static final Set<String> EXTRA = Set.of("PROCESS", "LOCK TABLES", "REFERENCES", "CREATE TEMPORARY TABLES",
-            "REPLICATION CLIENT", "REPLICATION SLAVE", "REPLICATION_SLAVE_ADMIN", "BACKUP_ADMIN");
+            "REPLICATION CLIENT", "REPLICATION SLAVE", "REPLICATION_SLAVE_ADMIN", "BACKUP_ADMIN",
+            "BINLOG MONITOR", "SLAVE MONITOR", "REPLICA MONITOR");
 
     private static final Pattern PRIVILEGE_GRANT = Pattern.compile("^GRANT (.+?) ON (.+?) TO (.+)$", Pattern.DOTALL);
 
     private GrantChecker() {
     }
 
-    public static GrantReport check(Connection connection) throws SQLException {
-        String roles;
-        try (Statement s = connection.createStatement(); ResultSet rs = s.executeQuery("SELECT CURRENT_ROLE()")) {
-            roles = rs.next() ? rs.getString(1) : null;
+    public static GrantReport check(Connection connection, ServerFlavor flavor) throws SQLException {
+        String sql = "SHOW GRANTS";
+        if (flavor == ServerFlavor.MYSQL) {
+            // On MySQL, active roles add privileges that plain SHOW GRANTS does not list. MariaDB
+            // already includes the current role's grants and has no USING clause.
+            String roles;
+            try (Statement s = connection.createStatement(); ResultSet rs = s.executeQuery("SELECT CURRENT_ROLE()")) {
+                roles = rs.next() ? rs.getString(1) : null;
+            }
+            if (roles != null && !roles.isBlank() && !roles.equalsIgnoreCase("NONE")) {
+                sql = "SHOW GRANTS FOR CURRENT_USER() USING " + roles;
+            }
         }
-        // Active roles add privileges that plain SHOW GRANTS does not list.
-        String sql = roles == null || roles.isBlank() || roles.equalsIgnoreCase("NONE")
-                ? "SHOW GRANTS"
-                : "SHOW GRANTS FOR CURRENT_USER() USING " + roles;
         List<String> lines = new ArrayList<>();
         try (Statement s = connection.createStatement(); ResultSet rs = s.executeQuery(sql)) {
             while (rs.next()) {

@@ -25,8 +25,9 @@ import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 
 /**
- * One MySQL container per image in the {@code it.mysql.images} system property (default
- * {@code mysql:8.0,mysql:8.4}), started once per test JVM and loaded with {@code it/fixture.sql}.
+ * One container per image in the {@code it.mysql.images} system property (default MySQL 8.0 and
+ * 8.4, MariaDB 10.11 and 11.4), started once per test JVM and loaded with {@code it/fixture.sql}.
+ * MariaDB images run through the same MySQL container class: they accept its MYSQL_* settings.
  */
 public final class MySqlServers {
 
@@ -49,6 +50,16 @@ public final class MySqlServers {
         }
 
         /** A root connection with no default schema: qualify table names. */
+        /** Whether this is a MariaDB image rather than MySQL. */
+        public boolean mariadb() {
+            return image.startsWith("mariadb");
+        }
+
+        /** The image tag, such as {@code 8.4} or {@code 11.4}. */
+        public String tag() {
+            return image.substring(image.indexOf(':') + 1);
+        }
+
         public Connection root() throws SQLException {
             return DriverManager.getConnection("jdbc:mysql://" + host() + ":" + port()
                     + "/?allowPublicKeyRetrieval=true&sslMode=PREFERRED", "root", ROOT_PASSWORD);
@@ -71,7 +82,7 @@ public final class MySqlServers {
     }
 
     public static List<String> images() {
-        return Arrays.stream(System.getProperty("it.mysql.images", "mysql:8.0,mysql:8.4").split(","))
+        return Arrays.stream(System.getProperty("it.mysql.images", "mysql:8.0,mysql:8.4,mariadb:10.11,mariadb:11.4").split(","))
                 .map(String::trim).filter(s -> !s.isEmpty()).toList();
     }
 
@@ -105,6 +116,9 @@ public final class MySqlServers {
             for (String statement : fixtureStatements()) {
                 s.execute(statement);
             }
+            s.execute(server.mariadb()
+                    ? "SET DEFAULT ROLE writer_role FOR 'role_ro'@'%'"
+                    : "SET DEFAULT ROLE 'writer_role' TO 'role_ro'@'%'");
         } catch (SQLException | IOException e) {
             container.stop();
             throw new IllegalStateException("Loading the fixture into " + image + " failed", e);

@@ -7,6 +7,7 @@ import java.util.Map;
 
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.db.ServerFlavor;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -33,10 +34,11 @@ public final class ExplainQueryTool extends AbstractTool {
                         "connection", Schemas.enumOf(null, connections),
                         "sql", Schemas.string("The statement, without EXPLAIN"),
                         "format", Schemas.enumOf("Default tree", "tree", "json"),
-                        "analyze", Schemas.bool("Run a SELECT and report actual times and rows (tree only)")),
+                        "analyze", Schemas.bool("Run a SELECT and report actual times and rows")),
                         "connection", "sql"))
                 .title("Explain query")
-                .description("Show MySQL's execution plan for a statement. Use before heavy joins.")
+                .description("Show the execution plan for a statement. Use before heavy joins. On MariaDB, tree "
+                        + "gives the classic EXPLAIN table.")
                 .outputSchema(Schemas.output(Schemas.props(
                         "plan", Schemas.type("string"),
                         "format", Schemas.type("string"),
@@ -57,12 +59,16 @@ public final class ExplainQueryTool extends AbstractTool {
             throw new InvalidArgumentException("'format' must be tree or json.");
         }
         boolean analyze = call.optionalBool("analyze", false);
-        if (analyze && format.equals("json")) {
-            throw new InvalidArgumentException("analyze only works with format tree.");
+        ServerFlavor flavor = runtime.flavor();
+        if (analyze && format.equals("json") && flavor == ServerFlavor.MYSQL) {
+            throw new InvalidArgumentException("On MySQL, analyze only works with format tree.");
         }
         Classification c = runtime.policy().checkExplainable(sql, analyze);
         call.statementType = (analyze ? "EXPLAIN ANALYZE " : "EXPLAIN ") + c.label();
-        String explain = analyze ? "EXPLAIN ANALYZE " + c.sql() : "EXPLAIN FORMAT=" + format.toUpperCase() + " " + c.sql();
+        String explain = explainSql(flavor, format, analyze, c.sql());
+        if (flavor == ServerFlavor.MARIADB && format.equals("tree")) {
+            format = "traditional";
+        }
         long start = System.nanoTime();
         String plan = context.executor().explain(runtime, explain, c.kind().isQuery());
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
@@ -75,5 +81,17 @@ public final class ExplainQueryTool extends AbstractTool {
         structured.put("format", format);
         structured.put("elapsedMs", elapsedMs);
         return success(plan, structured);
+    }
+
+    /**
+     * MySQL: {@code EXPLAIN FORMAT=TREE|JSON} and {@code EXPLAIN ANALYZE}. MariaDB has no tree
+     * format and spells the analyzing form {@code ANALYZE [FORMAT=JSON]}.
+     */
+    static String explainSql(ServerFlavor flavor, String format, boolean analyze, String sql) {
+        boolean json = format.equals("json");
+        if (flavor == ServerFlavor.MARIADB) {
+            return (analyze ? "ANALYZE " : "EXPLAIN ") + (json ? "FORMAT=JSON " : "") + sql;
+        }
+        return analyze ? "EXPLAIN ANALYZE " + sql : "EXPLAIN FORMAT=" + (json ? "JSON " : "TREE ") + sql;
     }
 }

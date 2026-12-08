@@ -147,7 +147,7 @@ public final class Main {
         for (ProfileRuntime runtime : registry.all()) {
             ConnectionProfile p = runtime.profile();
             switch (runtime.grantState()) {
-                case VERIFIED -> log.info("OK   {} ({}): MySQL {}", p.name(), p.access(), runtime.serverVersion());
+                case VERIFIED -> log.info("OK   {} ({}): {}", p.name(), p.access(), runtime.serverVersion());
                 case BLOCKED -> {
                     allGood = false;
                     log.error("FAIL {}: {}", p.name(), runtime.blockedReason());

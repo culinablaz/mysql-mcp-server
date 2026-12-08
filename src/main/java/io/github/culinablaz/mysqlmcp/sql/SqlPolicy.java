@@ -114,8 +114,11 @@ public final class SqlPolicy {
             throw new SqlRejectedException("CALL is not enabled for connection '" + connection + "'.");
         }
         if (c.dropsData() && !allowDrop) {
-            throw new SqlRejectedException(c.label() + " can destroy data, which needs allowDrop: true on connection '"
-                    + connection + "'.");
+            String what = c.kind() == StatementKind.CREATE_TABLE || c.kind() == StatementKind.CREATE_INDEX
+                    ? "CREATE OR REPLACE drops the existing " + (c.kind() == StatementKind.CREATE_TABLE ? "table" : "index")
+                            + " first"
+                    : c.label() + " can destroy data";
+            throw new SqlRejectedException(what + ", which needs allowDrop: true on connection '" + connection + "'.");
         }
     }
 

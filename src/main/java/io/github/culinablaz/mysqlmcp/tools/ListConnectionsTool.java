@@ -30,7 +30,7 @@ public final class ListConnectionsTool extends AbstractTool {
                 "status", Schemas.type("string")), "name", "access", "status");
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props()))
                 .title("List connections")
-                .description("List the MySQL connections you can use and what each allows "
+                .description("List the database connections you can use and what each allows "
                         + "(read-only, read-write or ddl). Call this first.")
                 .outputSchema(Schemas.output(Schemas.props("connections", Schemas.arrayOf(connection)), "connections"))
                 .annotations(READ_ONLY)
@@ -62,7 +62,7 @@ public final class ListConnectionsTool extends AbstractTool {
                 text.append(" schema=").append(p.database());
             }
             if (runtime.serverVersion() != null) {
-                text.append(" mysql=").append(runtime.serverVersion());
+                text.append(" version=").append(runtime.serverVersion());
             }
             if (!"ok".equals(status)) {
                 text.append(" (").append(status).append(')');

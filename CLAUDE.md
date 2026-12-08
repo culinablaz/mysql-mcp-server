@@ -1,6 +1,7 @@
 # CLAUDE.md
 
-MCP server (Java 21, MCP Java SDK 2.1, no framework) that gives MCP clients guarded access to MySQL 8.0/8.4.
+MCP server (Java 21, MCP Java SDK 2.1, no framework) that gives MCP clients guarded access to MySQL 8.0/8.4
+and MariaDB 10.11/11.4.
 The full design is in README.md.
 
 ## Build and test
@@ -9,8 +10,8 @@ The full design is in README.md.
 mvn -q verify
 ```
 
-Unit tests (`*Test`) need nothing. Integration tests (`*IT`) start MySQL 8.0 and 8.4 with Testcontainers and skip
-themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so always go through `verify`, not `test`.
+Unit tests (`*Test`) need nothing. Integration tests (`*IT`) start MySQL 8.0 and 8.4 and MariaDB 10.11 and 11.4
+with Testcontainers and skip themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so always go through `verify`, not `test`.
 Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests with `-DskipITs`.
 
 ## Layout
@@ -42,4 +43,6 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 - **Every pooled connection is reset on borrow** (`SessionGuard`), and reads always roll back.
 - **Writes need rollback.** Do not loosen the non-transactional engine check: dry runs and the affected-row limit
   depend on it.
+- **Both servers.** Anything that touches server-specific SQL (session variables, EXPLAIN, information_schema
+  columns, grants) goes through `ServerFlavor` and is covered by the integration tests on MySQL and MariaDB.
 - Keep tool descriptions short: `StdioEndToEndIT` caps the read-tier `tools/list` size (about 2k tokens).

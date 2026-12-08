@@ -19,23 +19,29 @@ public final class SessionGuard {
     }
 
     /**
-     * Ends any transaction left open, then sets time limits, {@code sql_safe_updates} and the
-     * read-only flag. {@code sql_select_limit} is left to Connector/J, which tracks it for
-     * {@code setMaxRows}.
+     * Ends any transaction left open, then sets the time limits, {@code sql_safe_updates} and the
+     * session's transaction access mode. {@code sql_select_limit} is left to Connector/J, which
+     * tracks it for {@code setMaxRows}.
      */
-    public static void apply(Connection connection, Limits limits, boolean readOnly) throws SQLException {
+    public static void apply(Connection connection, Limits limits, boolean readOnly, ServerFlavor flavor)
+            throws SQLException {
         try (Statement s = connection.createStatement()) {
             if (inTransaction(connection)) {
                 s.execute("ROLLBACK");
             }
-            s.execute("SET SESSION max_execution_time = " + (limits.queryTimeoutSeconds() * 1000L)
+            s.execute("SET SESSION " + flavor.timeLimitAssignment(limits.queryTimeoutSeconds())
                     + ", innodb_lock_wait_timeout = " + limits.lockWaitTimeoutSeconds()
                     + ", lock_wait_timeout = " + limits.lockWaitTimeoutSeconds()
                     + ", sql_safe_updates = 1");
+            // Sent explicitly instead of trusting setReadOnly(): Connector/J reads MariaDB 10.x as
+            // version 5.5.5 and then never tells the server. DDL commits the current transaction
+            // implicitly, so this session-level flag is what keeps DROP or TRUNCATE out of reads.
+            s.execute(readOnly ? "SET SESSION TRANSACTION READ ONLY" : "SET SESSION TRANSACTION READ WRITE");
         }
         if (!connection.getAutoCommit()) {
             connection.setAutoCommit(true);
         }
+        // Also mark the connection read-only in the driver, which then refuses some writes itself.
         connection.setReadOnly(readOnly);
     }
 

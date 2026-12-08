@@ -36,7 +36,7 @@ public final class ErrorMessages {
         }
         int code = e.getErrorCode();
         String message;
-        if (e instanceof SQLTimeoutException || code == 3024) {
+        if (e instanceof SQLTimeoutException || code == 3024 || code == 1969) { // 1969: MariaDB max_statement_time
             message = "The statement ran longer than " + profile.limits().queryTimeoutSeconds()
                     + " seconds and was stopped. Narrow it with WHERE or LIMIT, or check the plan with explain_query.";
         } else if (code == 1175) {
@@ -49,7 +49,7 @@ public final class ErrorMessages {
             message = scrub(e.getMessage(), profile);
         }
         String state = e.getSQLState() == null ? "" : ", SQLSTATE " + e.getSQLState();
-        return code == 0 && state.isEmpty() ? message : "MySQL error " + code + state + ": " + message;
+        return code == 0 && state.isEmpty() ? message : "Error " + code + state + ": " + message;
     }
 
     /** Whether {@code e} means the database could not be reached at all. */

@@ -73,6 +73,7 @@ public final class DescribeTableTool extends AbstractTool {
         call.recordSql(schema + "." + table);
         String s = schema;
         String t = table;
+        String indexColumn = runtime.flavor().indexColumnExpression();
         Map<String, Object> description = context.executor().inReadTransaction(runtime, connection -> {
             int timeout = runtime.profile().limits().queryTimeoutSeconds();
             List<Map<String, Object>> info = query(connection.prepareStatement(
@@ -88,7 +89,7 @@ public final class DescribeTableTool extends AbstractTool {
                     + "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"), timeout, s, t);
             List<Map<String, Object>> indexRows = query(connection.prepareStatement(
                     "SELECT INDEX_NAME AS name, NON_UNIQUE AS non_unique, INDEX_TYPE AS type, "
-                    + "COALESCE(COLUMN_NAME, CONCAT('(', EXPRESSION, ')')) AS col FROM information_schema.STATISTICS "
+                    + indexColumn + " AS col FROM information_schema.STATISTICS "
                     + "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, "
                     + "SEQ_IN_INDEX"), timeout, s, t);
             List<Map<String, Object>> fkRows = query(connection.prepareStatement(

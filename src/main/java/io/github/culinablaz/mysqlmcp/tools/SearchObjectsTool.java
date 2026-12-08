@@ -83,7 +83,7 @@ public final class SearchObjectsTool extends AbstractTool {
             case "schema" -> schemaQuery(like, policy, limit);
             case "table", "view" -> tableQuery(type, like, schema, policy, limit);
             case "column" -> columnQuery(like, schema, policy, limit);
-            case "index" -> indexQuery(like, schema, policy, limit);
+            case "index" -> indexQuery(like, schema, policy, limit, runtime.flavor().indexColumnExpression());
             case "routine" -> routineQuery(like, schema, policy, limit);
             default -> throw new InvalidArgumentException("'type' must be schema, table, view, column, index or routine.");
         };
@@ -168,12 +168,12 @@ public final class SearchObjectsTool extends AbstractTool {
         return new Query(sql, params);
     }
 
-    private static Query indexQuery(String like, String schema, SqlPolicy policy, int limit) {
+    private static Query indexQuery(String like, String schema, SqlPolicy policy, int limit, String indexColumn) {
         List<Object> params = new ArrayList<>();
         params.add(like);
         String sql = "SELECT TABLE_SCHEMA AS schema_name, TABLE_NAME AS table_name, INDEX_NAME AS index_name, "
                 + "MIN(NON_UNIQUE) AS non_unique, MIN(INDEX_TYPE) AS index_type, "
-                + "GROUP_CONCAT(COALESCE(COLUMN_NAME, CONCAT('(', EXPRESSION, ')')) ORDER BY SEQ_IN_INDEX SEPARATOR ',') "
+                + "GROUP_CONCAT(" + indexColumn + " ORDER BY SEQ_IN_INDEX SEPARATOR ',') "
                 + "AS index_columns FROM information_schema.STATISTICS WHERE LOWER(INDEX_NAME) LIKE LOWER(?)"
                 + schemaFilter("TABLE_SCHEMA", schema, policy, params)
                 + " GROUP BY TABLE_SCHEMA, TABLE_NAME, INDEX_NAME ORDER BY TABLE_SCHEMA, TABLE_NAME, INDEX_NAME LIMIT ?";

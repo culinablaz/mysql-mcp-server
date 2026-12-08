@@ -37,6 +37,7 @@ public final class ProfileRuntime implements AutoCloseable {
     private final HikariDataSource dataSource;
     private final SqlPolicy policy;
     private volatile String serverVersion;
+    private volatile ServerFlavor flavor = ServerFlavor.MYSQL;
     private volatile GrantState grantState = GrantState.UNCHECKED;
     private volatile String blockedReason;
 
@@ -65,6 +66,14 @@ public final class ProfileRuntime implements AutoCloseable {
 
     public GrantState grantState() {
         return grantState;
+    }
+
+    /** MySQL or MariaDB. Probes the server first if no connection has been made yet. */
+    public ServerFlavor flavor() throws SQLException {
+        if (grantState == GrantState.UNCHECKED) {
+            probe();
+        }
+        return flavor;
     }
 
     /**
@@ -97,8 +106,9 @@ public final class ProfileRuntime implements AutoCloseable {
             try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT VERSION()")) {
                 serverVersion = rs.next() ? rs.getString(1) : null;
             }
+            flavor = ServerFlavor.fromVersion(serverVersion);
             if (profile.access() == AccessLevel.READ_ONLY) {
-                applyGrantReport(GrantChecker.check(c));
+                applyGrantReport(GrantChecker.check(c, flavor));
             } else {
                 grantState = GrantState.VERIFIED;
             }
@@ -107,19 +117,19 @@ public final class ProfileRuntime implements AutoCloseable {
 
     private void applyGrantReport(GrantReport report) {
         if (!report.extraPrivileges().isEmpty()) {
-            LOG.warn("Connection '{}' is read-only, but its MySQL account also has {}. A read-only account only "
+            LOG.warn("Connection '{}' is read-only, but its database account also has {}. A read-only account only "
                     + "needs SELECT (and SHOW VIEW).", profile.name(), String.join(", ", report.extraPrivileges()));
         }
         if (report.canWrite()) {
             String privileges = String.join(", ", report.writePrivileges());
             if (profile.requireReadOnlyGrants()) {
                 blockedReason = "Connection '" + profile.name() + "' is disabled: it is configured read-only with "
-                        + "requireReadOnlyGrants, but its MySQL account has write privileges (" + privileges + ").";
+                        + "requireReadOnlyGrants, but its database account has write privileges (" + privileges + ").";
                 grantState = GrantState.BLOCKED;
                 LOG.error(blockedReason);
                 return;
             }
-            LOG.warn("Connection '{}' is read-only, but its MySQL account can write ({}). The server still blocks "
+            LOG.warn("Connection '{}' is read-only, but its database account can write ({}). The server still blocks "
                     + "writes, but the grants are the real boundary: use an account with SELECT only, or set "
                     + "requireReadOnlyGrants: true to refuse this profile.", profile.name(), privileges);
         }

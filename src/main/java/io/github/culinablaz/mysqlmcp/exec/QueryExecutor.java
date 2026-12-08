@@ -102,7 +102,7 @@ public final class QueryExecutor {
     private <T> T inRolledBackTransaction(ProfileRuntime runtime, boolean readOnly, ReadWork<T> work)
             throws SQLException, ConnectionUnavailableException {
         try (Connection connection = runtime.borrow()) {
-            SessionGuard.apply(connection, runtime.profile().limits(), readOnly);
+            SessionGuard.apply(connection, runtime.profile().limits(), readOnly, runtime.flavor());
             try (Statement s = connection.createStatement()) {
                 s.execute(readOnly ? "START TRANSACTION READ ONLY" : "START TRANSACTION");
             }
@@ -152,7 +152,7 @@ public final class QueryExecutor {
             throws SQLException, ConnectionUnavailableException, SqlRejectedException {
         ConnectionProfile profile = runtime.profile();
         try (Connection connection = runtime.borrow()) {
-            SessionGuard.apply(connection, profile.limits(), false);
+            SessionGuard.apply(connection, profile.limits(), false, runtime.flavor());
             requireTransactionalTargets(connection, profile, c);
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
@@ -205,7 +205,7 @@ public final class QueryExecutor {
     public List<String> ddl(ProfileRuntime runtime, Classification c) throws SQLException, ConnectionUnavailableException {
         ConnectionProfile profile = runtime.profile();
         try (Connection connection = runtime.borrow()) {
-            SessionGuard.apply(connection, profile.limits(), false);
+            SessionGuard.apply(connection, profile.limits(), false, runtime.flavor());
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
                 s.execute(c.sql());

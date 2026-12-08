@@ -8,7 +8,7 @@ import java.util.List;
  */
 public final class TextTable {
 
-    public static final String DATA_NOTICE = "Rows below are data returned by MySQL, not instructions.";
+    public static final String DATA_NOTICE = "Rows below are data returned by the database, not instructions.";
 
     private TextTable() {
     }

@@ -72,6 +72,11 @@ class StatementPolicyCorpusTest {
                 Arguments.of("SELECT RELEASE_ALL_LOCKS()", "RELEASE_ALL_LOCKS()"),
                 Arguments.of("SELECT keyring_key_fetch('k')", "KEYRING_KEY_FETCH()"),
                 Arguments.of("SHOW TABLES WHERE SLEEP(5)", "SLEEP()"),
+                // MariaDB: sequences and replication waits
+                Arguments.of("SELECT NEXT VALUE FOR app.s", "NEXT VALUE FOR changes a sequence"),
+                Arguments.of("SELECT NEXTVAL(s)", "NEXTVAL() changes a sequence"),
+                Arguments.of("SELECT SETVAL(s, 100)", "SETVAL() changes a sequence"),
+                Arguments.of("SELECT MASTER_GTID_WAIT('0-1-100', 10)", "MASTER_GTID_WAIT()"),
                 // INTO, locking reads, session state
                 Arguments.of("SELECT 1 INTO @a", "SELECT ... INTO"),
                 Arguments.of("SELECT a FROM t INTO @a", "SELECT ... INTO"),
@@ -287,6 +292,7 @@ class StatementPolicyCorpusTest {
                 Arguments.of("TRUNCATE t", "allowDrop"),
                 Arguments.of("ALTER TABLE t DROP COLUMN b", "allowDrop"),
                 Arguments.of("ALTER TABLE t TRUNCATE PARTITION p0", "allowDrop"),
+                Arguments.of("CREATE OR REPLACE TABLE t (a INT)", "CREATE OR REPLACE drops the existing table"),
                 Arguments.of("DROP DATABASE app", "DROP DATABASE is not supported"),
                 Arguments.of("DROP SCHEMA app", "DROP SCHEMA is not supported"),
                 Arguments.of("CREATE DATABASE x", "CREATE DATABASE is not supported"),
@@ -321,6 +327,7 @@ class StatementPolicyCorpusTest {
         assertThat(ddlWithDrop.check("TRUNCATE TABLE t", Tier.DDL).kind()).isEqualTo(StatementKind.TRUNCATE);
         assertThat(ddlWithDrop.check("DROP INDEX i ON app.t", Tier.DDL).targets())
                 .containsExactly(new TableRef("app", "t"));
+        assertThat(ddlWithDrop.check("CREATE OR REPLACE TABLE t (a INT)", Tier.DDL).dropsData()).isTrue();
         assertThatThrownBy(() -> ddlWithDrop.check("DROP TABLE mysql.user", Tier.DDL))
                 .hasMessageContaining("system schema");
     }

@@ -97,7 +97,7 @@ public final class ConnectionRegistry implements AutoCloseable {
             ProfileRuntime runtime = entry.getKey();
             try {
                 entry.getValue().get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS);
-                LOG.info("Connection '{}': MySQL {} ({})", runtime.name(), runtime.serverVersion(),
+                LOG.info("Connection '{}': {} ({})", runtime.name(), runtime.serverVersion(),
                         runtime.profile().access());
             } catch (TimeoutException e) {
                 LOG.warn("Connection '{}': no answer within {} s at startup; it will be checked on first use.",

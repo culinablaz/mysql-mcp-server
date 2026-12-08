@@ -65,8 +65,11 @@ public final class StatementClassifier {
             "GET_LOCK", "RELEASE_LOCK", "RELEASE_ALL_LOCKS", "IS_FREE_LOCK", "IS_USED_LOCK",
             "LOAD_FILE",
             "MASTER_POS_WAIT", "SOURCE_POS_WAIT", "WAIT_FOR_EXECUTED_GTID_SET", "WAIT_UNTIL_SQL_THREAD_AFTER_GTIDS",
+            "MASTER_GTID_WAIT", "WSREP_SYNC_WAIT_UPTO_GTID",
             "SERVICE_GET_READ_LOCKS", "SERVICE_GET_WRITE_LOCKS", "SERVICE_RELEASE_LOCKS",
             "FLUSH_REWRITE_RULES", "SYS_EXEC", "SYS_EVAL");
+    /** MariaDB sequence functions that advance or reset a sequence; fine in writes, not in reads. */
+    private static final Set<String> SEQUENCE_CHANGING_FUNCTIONS = Set.of("NEXTVAL", "SETVAL");
     private static final List<String> DENIED_FUNCTION_PREFIXES = List.of(
             "VERSION_TOKENS", "KEYRING_", "AUDIT_LOG_", "MYSQL_FIREWALL_", "SET_FIREWALL_",
             "GROUP_REPLICATION_", "ASYNCHRONOUS_CONNECTION_FAILOVER_", "MASKING_DICTIONARY", "GEN_DICTIONARY");
@@ -407,6 +410,9 @@ public final class StatementClassifier {
                     throw new SqlRejectedException(name + "() is not allowed: it sleeps, takes locks that outlive the "
                             + "statement, reads server files or changes server state.");
                 }
+                if (read && SEQUENCE_CHANGING_FUNCTIONS.contains(name)) {
+                    throw new SqlRejectedException(name + "() changes a sequence, so it is not allowed in reads.");
+                }
             }
             if (!t.is(TokenType.WORD)) {
                 continue;
@@ -439,6 +445,9 @@ public final class StatementClassifier {
                 if (word.equals("LOCK") && nextWordIn(tokens, i, "IN")) {
                     throw new SqlRejectedException("Locking reads (LOCK IN SHARE MODE) are not allowed in read "
                             + "queries.");
+                }
+                if (word.equals("NEXT") && nextWordIn(tokens, i, "VALUE")) {
+                    throw new SqlRejectedException("NEXT VALUE FOR changes a sequence, so it is not allowed in reads.");
                 }
             }
             if (ddl) {
@@ -547,7 +556,9 @@ public final class StatementClassifier {
         }
         Set<TableRef> tables = tables(statement, kind, tokens);
         Set<TableRef> targets = targets(statement, kind, tokens, tables);
-        boolean dropsData = kind.isDrop() || (kind == StatementKind.ALTER_TABLE && alterDropsSomething(tokens));
+        boolean dropsData = kind.isDrop()
+                || (kind == StatementKind.ALTER_TABLE && alterDropsSomething(tokens))
+                || ((kind == StatementKind.CREATE_TABLE || kind == StatementKind.CREATE_INDEX) && isOrReplace(tokens));
         return new Classification(kind, executable, tables, targets, identifiers, dropsData, null, false);
     }
 
@@ -782,6 +793,11 @@ public final class StatementClassifier {
             }
         }
         return null;
+    }
+
+    /** {@code CREATE OR REPLACE ...}: on MariaDB this drops an existing table or index first. */
+    private static boolean isOrReplace(List<Token> tokens) {
+        return tokens.size() > 2 && tokens.get(1).isWord("OR") && tokens.get(2).isWord("REPLACE");
     }
 
     private static boolean alterDropsSomething(List<Token> tokens) {

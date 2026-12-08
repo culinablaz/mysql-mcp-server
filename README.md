@@ -1,11 +1,12 @@
 # mysql-mcp-server
 
 An MCP server, packaged as one Java jar, that gives MCP clients (Cursor, Claude Code, Copilot CLI and others)
-access to MySQL while the credentials stay inside the server. Reads work out of the box. Writes and DDL are
+access to MySQL or MariaDB while the credentials stay inside the server. Reads work out of the box. Writes and DDL are
 separate tools that each connection has to enable.
 
 - **Protocol:** MCP 2025-11-25 over stdio, using the official MCP Java SDK (2.1.0). No Spring, no Quarkus.
-- **MySQL:** 8.0 and 8.4. MariaDB is out of scope for now.
+- **Servers:** MySQL 8.0 and 8.4, MariaDB 10.11 and 11.4. The server detects which one it is talking to;
+  there is nothing to configure.
 - **Java:** 21 or newer.
 
 Status: phases 0–2 of the build plan are done (skeleton, read path, writes and DDL). Remote mode (Streamable HTTP)
@@ -24,9 +25,9 @@ server stacks several independent layers, so a gap in one is caught by the next:
 | 2 | Grant self-check | At startup the server runs `SHOW GRANTS` (including active roles). A read-only profile whose account can write gets a warning, or is refused with `requireReadOnlyGrants: true`. |
 | 3 | Driver settings | The server builds the JDBC URL itself: `allowMultiQueries=false`, `allowLoadLocalInfile=false`, `allowUrlInLocalInfile=false`, `autoDeserialize=false`. No profile can turn them on. |
 | 4 | Statement policy | Exactly one statement, whose type must match the tool. See below. |
-| 5 | Transactions | Reads: read-only session, `START TRANSACTION READ ONLY`, always `ROLLBACK`. Writes: one transaction, rolled back when too many rows change or on `dry_run`. |
+| 5 | Transactions | Reads: `SET SESSION TRANSACTION READ ONLY` (the layer that stops DDL, which commits implicitly), `START TRANSACTION READ ONLY`, always `ROLLBACK`. Writes: one transaction, rolled back when too many rows change or on `dry_run`. |
 | 6 | Session reset | Every time a connection leaves the pool: leftover transactions are rolled back, and time limits, `sql_safe_updates` and the read-only flag are set again. |
-| 7 | Resource limits | `max_execution_time`, JDBC query timeout, short lock waits, row limit, cell size limit, response size limit. |
+| 7 | Resource limits | `max_execution_time` on MySQL or `max_statement_time` on MariaDB, JDBC query timeout, short lock waits, row limit, cell size limit, response size limit. |
 | 8 | Data reach | Per-profile `schemas` allowlist, `denyTables` patterns and `maskColumns` (best effort: views can get around them). |
 | 9 | Audit log | One JSON line per call. |
 
@@ -49,14 +50,15 @@ Every statement is read twice and both readings must agree:
 | --- | --- |
 | `run_query` | `SELECT` (including `WITH ... SELECT`), `TABLE`, `VALUES`, `SHOW`, `DESCRIBE`, `EXPLAIN` of a query |
 | `execute_write` | `INSERT`, `UPDATE`, `DELETE`, `REPLACE` (and `WITH ... UPDATE/DELETE`); `CALL` if the profile sets `allowCall` |
-| `execute_ddl` | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`RENAME` of tables, views and indexes; `DROP`, `TRUNCATE` and `ALTER ... DROP` need `allowDrop` |
+| `execute_ddl` | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`RENAME` of tables, views and indexes; `DROP`, `TRUNCATE`, `ALTER ... DROP` and `CREATE OR REPLACE TABLE` need `allowDrop` |
 
 Always rejected: `SET`, `USE`, transaction control, `LOCK`/`UNLOCK TABLES`, `GRANT`/`REVOKE`, user
 management, `LOAD DATA`, `HANDLER`, `PREPARE`/`EXECUTE`, `DO`, `KILL`, `SELECT ... INTO`
 (`OUTFILE`, `DUMPFILE` or variables), `DEFINER` clauses, temporary tables, `FEDERATED` connections,
 `DATA DIRECTORY`, and anything that changes the `mysql`, `sys`, `information_schema` or
-`performance_schema` schemas. Reads also reject `FOR UPDATE`, `FOR SHARE` and `LOCK IN SHARE MODE`.
-Writes to tables that cannot roll back (such as MyISAM) are rejected, because the affected-row limit
+`performance_schema` schemas. Reads also reject `FOR UPDATE`, `FOR SHARE`, `LOCK IN SHARE MODE` and
+MariaDB sequence changes (`NEXT VALUE FOR`, `NEXTVAL`, `SETVAL`). Writes to tables that cannot roll
+back (such as MyISAM or Aria) are rejected, because the affected-row limit
 and `dry_run` depend on rollback.
 
 Anything the parser does not understand is rejected. JSqlParser does not cover all MySQL syntax, so
@@ -71,7 +73,7 @@ as tests in `StatementPolicyCorpusTest`.
 | `search_objects` | read | `connection`, `type` (schema, table, view, column, index, routine), `pattern`, `schema?`, `detail` (names, summary, full), `limit` | Matching objects. Start with names and ask for more detail on the few that matter. |
 | `describe_table` | read | `connection`, `table`, `schema?` | Columns, types, nullability, defaults, keys, indexes, foreign keys, row estimate |
 | `run_query` | read | `connection`, `sql`, `max_rows?` | `{columns: [{name, type}], rows: [[...]], truncated, rowCount, elapsedMs}` |
-| `explain_query` | read | `connection`, `sql`, `format` (tree, json), `analyze?` | The plan. `analyze` runs the statement, so it only works for SELECT. |
+| `explain_query` | read | `connection`, `sql`, `format` (tree, json), `analyze?` | The plan. `analyze` runs the statement, so it only works for SELECT. MariaDB has no tree format: you get the classic `EXPLAIN` table, and `analyze` uses MariaDB's `ANALYZE`. |
 | `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back |
 | `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately |
 
@@ -91,7 +93,7 @@ mvn -q verify
 ```
 
 That builds `target/mysql-mcp-server.jar` and runs all tests. The integration tests start MySQL 8.0
-and 8.4 with Testcontainers and skip themselves when Docker is not available. To build without them:
+and 8.4 and MariaDB 10.11 and 11.4 with Testcontainers and skip themselves when Docker is not available. To build without them:
 
 ```bash
 mvn -q package -DskipITs
