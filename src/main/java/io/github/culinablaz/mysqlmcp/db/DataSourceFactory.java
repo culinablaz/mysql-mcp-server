@@ -41,6 +41,25 @@ public final class DataSourceFactory {
         return new HikariDataSource(config);
     }
 
+    /**
+     * One connection outside any pool, with the same forced settings. Used to test a profile: a
+     * pool retries a refused login until its timeout, while this reports it at once.
+     */
+    public static java.sql.Connection connectDirectly(ConnectionProfile profile, String password)
+            throws java.sql.SQLException {
+        java.util.Properties props = new java.util.Properties();
+        props.putAll(forcedProperties(profile));
+        props.setProperty("user", profile.user());
+        if (password != null) {
+            props.setProperty("password", password);
+        }
+        java.sql.Connection c = new com.mysql.cj.jdbc.Driver().connect(jdbcUrl(profile), props);
+        if (c == null) {
+            throw new java.sql.SQLException("the MySQL driver did not accept the connection URL");
+        }
+        return c;
+    }
+
     /** {@code jdbc:mysql://host:port/database}, with no URL parameters. */
     static String jdbcUrl(ConnectionProfile profile) {
         String host = profile.host().indexOf(':') >= 0 && !profile.host().startsWith("[")

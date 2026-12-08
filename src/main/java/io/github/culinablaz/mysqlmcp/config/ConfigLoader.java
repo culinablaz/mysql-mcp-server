@@ -129,7 +129,8 @@ public final class ConfigLoader {
         }
         if (password instanceof SecretRef.Plain) {
             warnings.accept(path + ".password is plain text in the config file. That is fine for a local "
-                    + "docker database; otherwise use ${env:NAME}, file:/path or cmd:<command>");
+                    + "docker database; otherwise move it to the OS password store with --ui, or use keyring:NAME, "
+                    + "${env:NAME}, file:/path or cmd:<command>");
         }
 
         AccessLevel access;

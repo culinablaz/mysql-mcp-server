@@ -32,6 +32,7 @@ import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
 import io.github.culinablaz.mysqlmcp.tools.ToolContext;
 import io.github.culinablaz.mysqlmcp.tools.Tools;
+import io.github.culinablaz.mysqlmcp.ui.SetupUi;
 import io.modelcontextprotocol.server.McpSyncServer;
 
 /** Entry point: reads the config, opens the pools, and serves MCP over stdio. */
@@ -75,6 +76,15 @@ public final class Main {
         if (cli.version()) {
             console.println("mysql-mcp-server " + Version.get());
             return OK;
+        }
+        if (cli.ui()) {
+            Path file = cli.config() != null ? Paths.expandHome(cli.config()) : Paths.defaultConfigFile();
+            try {
+                return SetupUi.run(file, cli.uiPort(), cli.openBrowser(), console);
+            } catch (IOException e) {
+                log.error("Cannot start the setup UI: {}", e.getMessage());
+                return CONFIG_ERROR;
+            }
         }
 
         Path configFile = cli.config() != null ? Paths.expandHome(cli.config()) : Paths.defaultConfigFile();

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>MySQL MCP setup</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="/favicon.svg" alt="" class="logo">
+      <span>MySQL MCP Server</span>
+      <span class="brand-sub">setup</span>
+    </div>
+    <div class="topbar-right">
+      <span class="pill" id="store-pill" hidden></span>
+      <button class="btn ghost" id="close-btn" type="button">Close</button>
+    </div>
+  </header>
+
+  <nav class="tabs" id="tabs" hidden>
+    <button class="tab active" data-view="connections" type="button">Connections</button>
+    <button class="tab" data-view="editor" type="button">Editor setup</button>
+    <button class="tab" data-view="settings" type="button">Settings</button>
+  </nav>
+
+  <main id="main">
+    <section class="view" id="view-loading">
+      <div class="center-card"><div class="spinner"></div><p>Signing in…</p></div>
+    </section>
+
+    <section class="view" id="view-signedout" hidden>
+      <div class="center-card">
+        <h2>This page is not signed in</h2>
+        <p>Each link from <code>--ui</code> works once. Start the UI again and open the new link:</p>
+        <pre class="code">java -jar mysql-mcp-server.jar --ui</pre>
+      </div>
+    </section>
+
+    <section class="view" id="view-stopped" hidden>
+      <div class="center-card">
+        <h2>Setup UI stopped</h2>
+        <p>You can close this tab. Restart the <code>mysql</code> server in your editor to use your changes.</p>
+      </div>
+    </section>
+
+    <section class="view" id="view-connections" hidden>
+      <div class="view-head">
+        <div>
+          <h1>Connections</h1>
+          <p class="muted">Each connection is a database the AI agent can use. It only ever sees the name.</p>
+        </div>
+        <button class="btn primary" id="add-btn" type="button">Add connection</button>
+      </div>
+      <div id="banners"></div>
+      <div id="empty" class="empty" hidden>
+        <div class="empty-icon">🗄️</div>
+        <h2>No connections yet</h2>
+        <p class="muted">Add your first database. The wizard tests the login and keeps the password in your system's password store.</p>
+        <button class="btn primary" id="empty-add-btn" type="button">Add a connection</button>
+      </div>
+      <div class="cards" id="cards"></div>
+      <p class="footnote muted" id="config-path"></p>
+    </section>
+
+    <section class="view" id="view-editor" hidden>
+      <div class="view-head">
+        <div>
+          <h1>Editor setup</h1>
+          <p class="muted">Point your AI editor at this server. After any change here, restart the <code>mysql</code> server in the editor.</p>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>Cursor</h2>
+          <span class="badge" id="cursor-status"></span>
+        </div>
+        <p class="muted">Adds a <code>mysql</code> entry to <code id="cursor-file"></code>, keeping your other servers. The old file is kept as <code>mcp.json.bak</code>.</p>
+        <div class="row-actions">
+          <button class="btn primary" id="cursor-btn" type="button">Add to Cursor</button>
+          <button class="btn" data-copy="cursor-snippet" type="button">Copy JSON</button>
+        </div>
+        <pre class="code" id="cursor-snippet"></pre>
+      </div>
+      <div class="panel">
+        <div class="panel-head"><h2>Claude Code</h2></div>
+        <p class="muted">Run this once in a terminal:</p>
+        <div class="row-actions">
+          <button class="btn" data-copy="claude-command" type="button">Copy command</button>
+        </div>
+        <pre class="code" id="claude-command"></pre>
+        <p class="muted small">Then allow the read tools (<code>mcp__mysql__run_query</code>, <code>mcp__mysql__search_objects</code>, <code>mcp__mysql__describe_table</code>, <code>mcp__mysql__explain_query</code>, <code>mcp__mysql__list_connections</code>) and keep the write tools on ask.</p>
+      </div>
+    </section>
+
+    <section class="view" id="view-settings" hidden>
+      <div class="view-head">
+        <div>
+          <h1>Settings</h1>
+          <p class="muted">Limits apply to every connection unless the connection sets its own.</p>
+        </div>
+      </div>
+      <form class="panel" id="settings-form" autocomplete="off">
+        <h2>Limits</h2>
+        <div class="grid">
+          <label>Max rows per query<input type="number" min="1" max="10000" name="maxRows"></label>
+          <label>Query timeout (seconds)<input type="number" min="1" max="3600" name="queryTimeoutSeconds"></label>
+          <label>Max text per cell (characters)<input type="number" min="10" name="maxCellChars"></label>
+          <label>Max response size (KB)<input type="number" min="1" max="10240" name="maxResponseKb"></label>
+          <label>Lock wait timeout (seconds)<input type="number" min="1" max="3600" name="lockWaitTimeoutSeconds"></label>
+          <label>Max rows a write may change<input type="number" min="1" name="maxAffectedRows"></label>
+        </div>
+        <h2>Audit log</h2>
+        <label class="check"><input type="checkbox" name="auditEnabled"> Write one line per tool call</label>
+        <label class="check"><input type="checkbox" name="logSql"> Include the SQL text</label>
+        <label>Log file<input type="text" name="auditFile" spellcheck="false"></label>
+        <div class="row-actions end"><button class="btn primary" type="submit">Save settings</button></div>
+      </form>
+    </section>
+  </main>
+
+  <dialog id="wizard" class="wizard">
+    <form method="dialog" id="wizard-form" autocomplete="off">
+      <header class="wizard-head">
+        <h2 id="wizard-title">Add connection</h2>
+        <button class="icon-btn" type="button" id="wizard-x" aria-label="Close">✕</button>
+      </header>
+      <ol class="stepper" id="stepper">
+        <li data-step="0">Server</li>
+        <li data-step="1">Sign-in</li>
+        <li data-step="2">Databases</li>
+        <li data-step="3">Access</li>
+        <li data-step="4">Review</li>
+      </ol>
+
+      <div class="step" data-step="0">
+        <label>Name<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_-]{0,63}" placeholder="staging" spellcheck="false">
+          <span class="hint">What the agent sees and asks for. Letters, digits, - and _.</span></label>
+        <label>Description<input name="description" placeholder="Staging replica, read only"></label>
+        <div class="grid two-one">
+          <label>Host<input name="host" required placeholder="127.0.0.1" spellcheck="false"></label>
+          <label>Port<input name="port" type="number" min="1" max="65535" value="3306"></label>
+        </div>
+        <label>Encryption (TLS)
+          <select name="sslMode">
+            <option value="PREFERRED">Preferred: use TLS when the server offers it</option>
+            <option value="REQUIRED">Required</option>
+            <option value="VERIFY_CA">Required, verify the certificate</option>
+            <option value="VERIFY_IDENTITY">Required, verify certificate and host name</option>
+            <option value="DISABLED">Off</option>
+          </select>
+        </label>
+        <label class="check"><input type="checkbox" name="allowPublicKeyRetrieval"> Allow public key retrieval <span class="hint inline">(only for local Docker databases without TLS)</span></label>
+      </div>
+
+      <div class="step" data-step="1" hidden>
+        <label>User<input name="user" required spellcheck="false" autocomplete="off"></label>
+        <label>Password<input name="password" type="password" autocomplete="new-password" spellcheck="false">
+          <span class="hint" id="password-hint"></span></label>
+        <fieldset class="choices" id="storage">
+          <legend>Where to keep the password</legend>
+          <label class="choice" data-mode="keyring"><input type="radio" name="storage" value="keyring"><span><b id="keyring-label">System password store</b><small>Encrypted by your operating system. Recommended.</small></span></label>
+          <label class="choice" data-mode="file"><input type="radio" name="storage" value="file"><span><b>Protected file</b><small>A file only your user account can read.</small></span></label>
+          <label class="choice" data-mode="env"><input type="radio" name="storage" value="env"><span><b>Environment variable</b><small>Your editor must start the server with it set.</small></span></label>
+          <label class="choice" data-mode="keep" hidden><input type="radio" name="storage" value="keep"><span><b>Keep the current setting</b><small id="keep-detail"></small></span></label>
+          <label class="choice" data-mode="none"><input type="radio" name="storage" value="none"><span><b>No password</b><small>For accounts without one.</small></span></label>
+        </fieldset>
+        <label id="env-name-row" hidden>Variable name<input name="envName" placeholder="MYSQL_STAGING_PASSWORD" spellcheck="false"></label>
+        <label class="check" id="ask-row" hidden><input type="checkbox" name="askEveryTime"> Ask me every time the password is read <span class="hint inline">(macOS asks before any program, including this server, can use it)</span></label>
+        <div class="row-actions"><button class="btn" type="button" id="test-btn">Test connection</button></div>
+        <div class="result" id="test-result" hidden></div>
+      </div>
+
+      <div class="step" data-step="2" hidden>
+        <label>Default database<input name="database" list="schema-list" placeholder="none: the agent writes schema.table" spellcheck="false">
+          <span class="hint">Used for table names without a schema. Leave empty to cover the whole server.</span></label>
+        <datalist id="schema-list"></datalist>
+        <fieldset class="choices compact">
+          <legend>Databases the agent may use</legend>
+          <p class="hint" id="schemas-hint">Run “Test connection” on the previous step to pick from a list, or type names below. Leave empty to allow everything the account can see.</p>
+          <div class="checks" id="schema-checks"></div>
+          <label>Other databases (one per line)<textarea name="schemasExtra" rows="2" spellcheck="false"></textarea></label>
+        </fieldset>
+      </div>
+
+      <div class="step" data-step="3" hidden>
+        <fieldset class="choices">
+          <legend>What the agent may do</legend>
+          <label class="choice"><input type="radio" name="access" value="read-only"><span><b>Read only</b><small>Queries, search and explain. Recommended.</small></span></label>
+          <label class="choice"><input type="radio" name="access" value="read-write"><span><b>Read and write</b><small>Also INSERT, UPDATE, DELETE in a transaction with a row limit.</small></span></label>
+          <label class="choice"><input type="radio" name="access" value="ddl"><span><b>Read, write and change the schema</b><small>Also CREATE, ALTER, RENAME. Best for local databases only.</small></span></label>
+        </fieldset>
+        <label class="check" id="require-row"><input type="checkbox" name="requireReadOnlyGrants"> Refuse this connection if its account can write</label>
+        <label class="check" id="drop-row" hidden><input type="checkbox" name="allowDrop"> Allow DROP and TRUNCATE</label>
+        <label class="check" id="call-row" hidden><input type="checkbox" name="allowCall"> Allow CALL of stored procedures</label>
+        <details class="advanced">
+          <summary>Privacy and limits</summary>
+          <label>Hide these tables (one per line, * allowed)<textarea name="denyTables" rows="2" placeholder="*.integration_tokens" spellcheck="false"></textarea></label>
+          <label>Mask these columns (one per line, * allowed)<textarea name="maskColumns" rows="2" placeholder="*password*&#10;email" spellcheck="false"></textarea></label>
+          <div class="grid">
+            <label>Max rows per query<input type="number" min="1" max="10000" name="limit_maxRows" placeholder="default"></label>
+            <label>Query timeout (s)<input type="number" min="1" max="3600" name="limit_queryTimeoutSeconds" placeholder="default"></label>
+            <label>Max rows a write may change<input type="number" min="1" name="limit_maxAffectedRows" placeholder="default"></label>
+          </div>
+          <p class="hint">Grants on the database account are the real protection; these are a second line.</p>
+        </details>
+      </div>
+
+      <div class="step" data-step="4" hidden>
+        <dl class="summary" id="summary"></dl>
+        <p class="hint">Saving writes <code id="summary-config"></code> (the previous version is kept as a .bak file). The password itself never goes into that file.</p>
+      </div>
+
+      <div class="wizard-error" id="wizard-error" hidden></div>
+      <footer class="wizard-foot">
+        <button class="btn ghost" type="button" id="back-btn">Back</button>
+        <div class="spacer"></div>
+        <button class="btn" type="button" id="next-btn">Next</button>
+        <button class="btn primary" type="button" id="save-btn" hidden>Save connection</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <div class="toasts" id="toasts" aria-live="polite"></div>
+</body>
+</html>

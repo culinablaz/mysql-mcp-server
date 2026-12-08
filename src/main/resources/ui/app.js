@@ -1,0 +1,701 @@
+'use strict';
+
+// Setup UI for mysql-mcp-server. Plain DOM, no libraries, no inline code (the page's CSP forbids it),
+// and text is only ever set with textContent, so nothing from the config can become markup.
+(() => {
+  const $ = (sel, root = document) => root.querySelector(sel);
+  const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+  const TOKEN_KEY = 'mysql-mcp-setup-token';
+  const STEPS = 5;
+  const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
+
+  let token = null;
+  let state = null;
+  let view = 'connections';
+  const wiz = { step: 0, original: null, existing: null, tested: null };
+
+  // ------------------------------------------------------------------ helpers
+
+  function el(tag, attrs = {}, ...children) {
+    const node = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs)) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k === 'class') node.className = v;
+      else if (k === 'text') node.textContent = v;
+      else if (k.startsWith('on')) node.addEventListener(k.slice(2), v);
+      else node.setAttribute(k, v === true ? '' : v);
+    }
+    for (const c of children.flat()) {
+      if (c !== null && c !== undefined && c !== false) node.append(c instanceof Node ? c : String(c));
+    }
+    return node;
+  }
+
+  function toast(message, kind) {
+    const t = el('div', { class: 'toast' + (kind === 'err' ? ' err' : ''), role: 'status', text: message });
+    $('#toasts').append(t);
+    setTimeout(() => t.remove(), kind === 'err' ? 7000 : 3500);
+  }
+
+  function storageGet(key) {
+    try { return sessionStorage.getItem(key); } catch { return null; }
+  }
+
+  function storageSet(key, value) {
+    try {
+      if (value === null) sessionStorage.removeItem(key);
+      else sessionStorage.setItem(key, value);
+    } catch { /* private mode: the page still works until it is reloaded */ }
+  }
+
+  function lines(text) {
+    return (text || '').split('\n').map(s => s.trim()).filter(Boolean);
+  }
+
+  function accessLabel(access) {
+    return { 'read-only': 'Read only', 'read-write': 'Read & write', ddl: 'Read, write & DDL' }[access] || access;
+  }
+
+  function accessClass(access) {
+    return { 'read-only': 'ro', 'read-write': 'rw', ddl: 'ddl' }[access] || '';
+  }
+
+  function storeName() {
+    return state && state.secretStore.available ? state.secretStore.name : null;
+  }
+
+  function passwordText(p, connName) {
+    switch (p.kind) {
+      case 'none': return 'none';
+      case 'keyring': return (storeName() || 'password store') + (p.name === connName ? '' : ' (' + p.name + ')');
+      case 'file': return p.managed ? 'protected file' : 'file ' + p.path;
+      case 'env': return 'environment variable ' + p.name;
+      case 'cmd': return 'from a command';
+      case 'plain': return 'plain text in config.yaml';
+      default: return 'invalid reference';
+    }
+  }
+
+  // ------------------------------------------------------------------ API
+
+  class SignedOut extends Error {}
+
+  async function api(method, path, body) {
+    const opts = { method, headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' };
+    if (method !== 'GET') {
+      opts.headers['Content-Type'] = 'application/json';
+      opts.body = JSON.stringify(body || {});
+    }
+    let res;
+    try {
+      res = await fetch(path, opts);
+    } catch {
+      throw new Error('The setup UI is not running any more. Start it again with --ui.');
+    }
+    let data = {};
+    try { data = await res.json(); } catch { /* empty body */ }
+    if (res.status === 401) {
+      storageSet(TOKEN_KEY, null);
+      showView('signedout');
+      throw new SignedOut(data.error || 'Not signed in.');
+    }
+    if (!res.ok) throw new Error(data.error || 'Request failed (' + res.status + ').');
+    return data;
+  }
+
+  async function signIn() {
+    const m = /(?:^#|&)code=([A-Za-z0-9_-]+)/.exec(location.hash);
+    if (m) {
+      // Drop the code from the address bar and history; it only works once anyway.
+      history.replaceState(null, '', location.pathname);
+      try {
+        const res = await fetch('/api/session', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ code: m[1] }),
+        });
+        if (res.ok) {
+          token = (await res.json()).token;
+          storageSet(TOKEN_KEY, token);
+          return true;
+        }
+      } catch { /* fall through */ }
+    }
+    token = storageGet(TOKEN_KEY);
+    return !!token;
+  }
+
+  async function refresh() {
+    state = await api('GET', '/api/state');
+    render();
+  }
+
+  // ------------------------------------------------------------------ views
+
+  function showView(name) {
+    for (const v of $$('.view')) v.hidden = v.id !== 'view-' + name;
+    const signedIn = ['connections', 'editor', 'settings'].includes(name);
+    $('#tabs').hidden = !signedIn;
+    $('#close-btn').hidden = !signedIn;
+    $('#store-pill').hidden = !signedIn;
+    if (signedIn) {
+      view = name;
+      for (const t of $$('.tab')) t.classList.toggle('active', t.dataset.view === name);
+    }
+  }
+
+  function render() {
+    renderStorePill();
+    renderConnections();
+    renderEditor();
+    renderSettings();
+  }
+
+  function renderStorePill() {
+    const pill = $('#store-pill');
+    if (state.secretStore.available) {
+      pill.className = 'pill';
+      pill.textContent = '🔒 ' + state.secretStore.name;
+      pill.title = 'New passwords are kept in the ' + state.secretStore.name + '.';
+    } else {
+      pill.className = 'pill warn';
+      pill.textContent = 'No OS password store';
+      pill.title = 'Passwords are kept in files only your user account can read.';
+    }
+  }
+
+  function renderConnections() {
+    const banners = $('#banners');
+    banners.replaceChildren();
+    if (state.loadError) {
+      banners.append(el('div', { class: 'banner err', text: state.loadError + ' The UI will not change the file until it is fixed.' }));
+    }
+    for (const w of state.warnings || []) {
+      if (/password is plain text/.test(w)) continue;
+      banners.append(el('div', { class: 'banner warn', text: w }));
+    }
+    const plain = state.connections.filter(c => c.password.kind === 'plain').map(c => c.name);
+    if (plain.length) {
+      banners.append(el('div', {
+        class: 'banner warn',
+        text: (plain.length === 1 ? 'Connection ' : 'Connections ') + plain.join(', ') + (plain.length === 1 ? ' has its' : ' have their')
+          + ' password in config.yaml as plain text. Edit ' + (plain.length === 1 ? 'it' : 'them')
+          + ' and choose "' + (storeName() || 'Protected file') + '" to move the password out of the file.',
+      }));
+    }
+
+    const cards = $('#cards');
+    cards.replaceChildren();
+    $('#empty').hidden = state.connections.length > 0;
+    $('#add-btn').hidden = state.connections.length === 0;
+    for (const c of state.connections) cards.append(card(c));
+    $('#config-path').textContent = 'Config: ' + state.configPath + (state.configExists ? '' : ' (created on first save)');
+  }
+
+  function card(c) {
+    const status = el('div', { class: 'card-status', hidden: true });
+    const meta = el('dl', { class: 'card-meta' });
+    const add = (k, v) => meta.append(el('dt', { text: k }), el('dd', { text: v }));
+    add('Server', c.host + ':' + (c.port || 3306));
+    add('User', c.user || '');
+    add('Database', c.database || '(whole server)');
+    if (c.schemas && c.schemas.length) add('Limited to', c.schemas.join(', '));
+    add('Password', passwordText(c.password, c.name));
+
+    const testBtn = el('button', { class: 'btn small', type: 'button', text: 'Test' });
+    testBtn.addEventListener('click', async () => {
+      testBtn.disabled = true;
+      status.hidden = false;
+      status.className = 'card-status';
+      status.textContent = 'Connecting…';
+      try {
+        const r = await api('POST', '/api/test', {
+          connection: connectionFromSaved(c), secret: { mode: 'keep' }, original: c.name,
+        });
+        status.className = 'card-status ' + (r.ok ? 'ok' : 'err');
+        status.textContent = r.ok ? '✓ ' + r.product + ' ' + r.version + '. ' + r.advice : '✕ ' + r.error;
+      } catch (e) {
+        if (e instanceof SignedOut) return;
+        status.className = 'card-status err';
+        status.textContent = '✕ ' + e.message;
+      } finally {
+        testBtn.disabled = false;
+      }
+    });
+    const editBtn = el('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: () => openWizard(c) });
+    const delBtn = el('button', { class: 'btn small danger', type: 'button', text: 'Delete' });
+    delBtn.addEventListener('click', async () => {
+      const extra = c.password.managed ? ' Its saved password is removed too.' : '';
+      if (!confirm('Delete the connection "' + c.name + '"?' + extra)) return;
+      try {
+        await api('DELETE', '/api/connections/' + encodeURIComponent(c.name));
+        toast('Deleted ' + c.name + '. Restart the mysql server in your editor.');
+        await refresh();
+      } catch (e) {
+        if (!(e instanceof SignedOut)) toast(e.message, 'err');
+      }
+    });
+
+    return el('article', { class: 'card' },
+      el('div', { class: 'card-head' },
+        el('div', { class: 'card-title', text: c.name }),
+        el('span', { class: 'badge ' + accessClass(c.access), text: accessLabel(c.access) })),
+      el('div', { class: 'card-desc', text: c.description || '' }),
+      meta,
+      status,
+      el('div', { class: 'card-actions' }, testBtn, editBtn, el('div', { class: 'spacer' }), delBtn));
+  }
+
+  function renderEditor() {
+    const cl = state.client;
+    const badge = $('#cursor-status');
+    badge.textContent = cl.cursorConfigured ? 'Configured' : 'Not configured';
+    badge.className = 'badge' + (cl.cursorConfigured ? ' good' : '');
+    $('#cursor-file').textContent = cl.cursorFile;
+    $('#cursor-btn').textContent = cl.cursorConfigured ? 'Update Cursor' : 'Add to Cursor';
+    $('#cursor-snippet').textContent = cl.cursorSnippet;
+    $('#claude-command').textContent = cl.claudeCommand;
+  }
+
+  function renderSettings() {
+    const f = $('#settings-form');
+    for (const [k, v] of Object.entries(state.defaults)) {
+      if (f.elements[k]) f.elements[k].value = v;
+    }
+    f.elements.auditEnabled.checked = !!state.audit.enabled;
+    f.elements.logSql.checked = !!state.audit.logSql;
+    f.elements.auditFile.value = state.audit.file || '';
+  }
+
+  // ------------------------------------------------------------------ wizard
+
+  const form = () => $('#wizard-form');
+
+  function connectionFromSaved(c) {
+    return {
+      name: c.name, description: c.description, host: c.host, port: c.port, database: c.database, user: c.user,
+      access: c.access, allowDrop: c.allowDrop, allowCall: c.allowCall, sslMode: c.sslMode,
+      allowPublicKeyRetrieval: c.allowPublicKeyRetrieval, requireReadOnlyGrants: c.requireReadOnlyGrants,
+      schemas: c.schemas, denyTables: c.denyTables, maskColumns: c.maskColumns, limits: c.limits,
+      poolSize: c.poolSize, connectTimeoutSeconds: c.connectTimeoutSeconds,
+    };
+  }
+
+  function openWizard(existing) {
+    const f = form();
+    f.reset();
+    wiz.step = 0;
+    wiz.original = existing ? existing.name : null;
+    wiz.existing = existing || null;
+    wiz.tested = null;
+    $('#wizard-title').textContent = existing ? 'Edit ' + existing.name : 'Add connection';
+    $('#test-result').hidden = true;
+    $('#wizard-error').hidden = true;
+    $('#schema-checks').replaceChildren();
+    $('#schema-list').replaceChildren();
+    $('#schemas-hint').hidden = false;
+
+    const c = existing || {};
+    f.elements.name.value = c.name || '';
+    f.elements.description.value = c.description || '';
+    f.elements.host.value = c.host || '';
+    f.elements.port.value = c.port || 3306;
+    f.elements.sslMode.value = (c.sslMode || 'PREFERRED').toUpperCase();
+    f.elements.allowPublicKeyRetrieval.checked = !!c.allowPublicKeyRetrieval;
+    f.elements.user.value = c.user || '';
+    f.elements.password.value = '';
+    f.elements.database.value = c.database || '';
+    f.elements.schemasExtra.value = (c.schemas || []).join('\n');
+    f.elements.access.value = c.access || 'read-only';
+    f.elements.requireReadOnlyGrants.checked = !!c.requireReadOnlyGrants;
+    f.elements.allowDrop.checked = !!c.allowDrop;
+    f.elements.allowCall.checked = !!c.allowCall;
+    f.elements.denyTables.value = (c.denyTables || []).join('\n');
+    f.elements.maskColumns.value = (c.maskColumns || []).join('\n');
+    const limits = c.limits || {};
+    for (const k of ['maxRows', 'queryTimeoutSeconds', 'maxAffectedRows']) {
+      f.elements['limit_' + k].value = limits[k] !== undefined ? limits[k] : '';
+    }
+
+    setupStorage(existing);
+    updateAccessRows();
+    showStep(0);
+    $('#wizard').showModal();
+    f.elements.name.focus();
+  }
+
+  function setupStorage(existing) {
+    const f = form();
+    const store = state.secretStore;
+    const keyring = $('.choice[data-mode="keyring"]');
+    $('#keyring-label').textContent = store.available ? store.name : 'System password store';
+    keyring.querySelector('small').textContent = store.available
+      ? 'Encrypted by your operating system. Recommended.'
+      : 'Not available on this computer.';
+    keyring.querySelector('input').disabled = !store.available;
+    keyring.classList.toggle('disabled', !store.available);
+
+    const p = existing ? existing.password : null;
+    const keep = $('.choice[data-mode="keep"]');
+    keep.hidden = true;
+    let mode = store.available ? 'keyring' : 'file';
+    let hint = '';
+    if (p) {
+      if (p.kind === 'none') {
+        mode = 'none';
+      } else if (p.kind === 'keyring' && p.managed) {
+        mode = 'keyring';
+        hint = 'Saved. Leave empty to keep it.';
+      } else if (p.kind === 'file' && p.managed) {
+        mode = 'file';
+        hint = 'Saved. Leave empty to keep it.';
+      } else if (p.kind === 'env') {
+        mode = 'env';
+        f.elements.envName.value = p.name;
+        hint = 'Only used for “Test connection”; the server reads ' + p.name + '.';
+      } else {
+        mode = 'keep';
+        keep.hidden = false;
+        $('#keep-detail').textContent = 'Currently: ' + passwordText(p, existing.name) + '.';
+        hint = p.kind === 'plain'
+          ? 'Choose another option to move the password out of config.yaml; you do not need to type it again.'
+          : 'Type a password only to test, or to save a new one.';
+      }
+    }
+    f.elements.storage.value = mode;
+    $('#password-hint').textContent = hint;
+    updateStorageRows();
+  }
+
+  function updateStorageRows() {
+    const f = form();
+    const mode = f.elements.storage.value;
+    $('#env-name-row').hidden = mode !== 'env';
+    $('#ask-row').hidden = !(mode === 'keyring' && state.secretStore.askEveryTime);
+    f.elements.password.disabled = mode === 'none';
+  }
+
+  function updateAccessRows() {
+    const f = form();
+    const access = f.elements.access.value;
+    $('#require-row').hidden = access !== 'read-only';
+    $('#drop-row').hidden = access !== 'ddl';
+    $('#call-row').hidden = access === 'read-only';
+    if (access !== 'read-only') f.elements.requireReadOnlyGrants.checked = false;
+    if (access !== 'ddl') f.elements.allowDrop.checked = false;
+    if (access === 'read-only') f.elements.allowCall.checked = false;
+  }
+
+  function showStep(n) {
+    wiz.step = n;
+    for (const s of $$('#wizard .step')) s.hidden = Number(s.dataset.step) !== n;
+    for (const li of $$('#stepper li')) {
+      const i = Number(li.dataset.step);
+      li.classList.toggle('active', i === n);
+      li.classList.toggle('done', i < n);
+    }
+    $('#back-btn').hidden = n === 0;
+    $('#next-btn').hidden = n === STEPS - 1;
+    $('#save-btn').hidden = n !== STEPS - 1;
+    $('#wizard-error').hidden = true;
+    if (n === STEPS - 1) renderSummary();
+  }
+
+  function wizardError(message) {
+    const box = $('#wizard-error');
+    box.textContent = message;
+    box.hidden = !message;
+  }
+
+  function selectedSchemas() {
+    const f = form();
+    const picked = $$('#schema-checks input:checked').map(i => i.value);
+    const all = [...new Set([...picked, ...lines(f.elements.schemasExtra.value)])];
+    const db = f.elements.database.value.trim();
+    if (db && all.length && !all.includes(db)) all.unshift(db);
+    return all;
+  }
+
+  function connectionFromForm() {
+    const f = form();
+    const base = wiz.existing ? connectionFromSaved(wiz.existing) : {};
+    const limits = Object.assign({}, base.limits || {});
+    for (const k of ['maxRows', 'queryTimeoutSeconds', 'maxAffectedRows']) {
+      const v = f.elements['limit_' + k].value.trim();
+      if (v) limits[k] = Number(v); else delete limits[k];
+    }
+    return Object.assign(base, {
+      name: f.elements.name.value.trim(),
+      description: f.elements.description.value.trim(),
+      host: f.elements.host.value.trim(),
+      port: f.elements.port.value ? Number(f.elements.port.value) : 3306,
+      sslMode: f.elements.sslMode.value,
+      allowPublicKeyRetrieval: f.elements.allowPublicKeyRetrieval.checked,
+      user: f.elements.user.value,
+      database: f.elements.database.value.trim(),
+      schemas: selectedSchemas(),
+      access: f.elements.access.value,
+      requireReadOnlyGrants: f.elements.requireReadOnlyGrants.checked,
+      allowDrop: f.elements.allowDrop.checked,
+      allowCall: f.elements.allowCall.checked,
+      denyTables: lines(f.elements.denyTables.value),
+      maskColumns: lines(f.elements.maskColumns.value),
+      limits,
+    });
+  }
+
+  function secretFromForm() {
+    const f = form();
+    return {
+      mode: f.elements.storage.value,
+      password: f.elements.storage.value === 'none' ? '' : f.elements.password.value,
+      envName: f.elements.envName.value.trim(),
+      askEveryTime: f.elements.askEveryTime.checked,
+    };
+  }
+
+  function validateStep(n) {
+    const f = form();
+    const step = $('#wizard .step[data-step="' + n + '"]');
+    for (const input of $$('input, select, textarea', step)) {
+      if (!input.disabled && !input.closest('[hidden]') && !input.checkValidity()) {
+        input.reportValidity();
+        return false;
+      }
+    }
+    if (n === 0) {
+      const name = f.elements.name.value.trim();
+      if (!NAME_RE.test(name)) {
+        wizardError('Use letters, digits, - and _ for the name, starting with a letter or digit.');
+        return false;
+      }
+      if (name !== wiz.original && state.connections.some(c => c.name === name)) {
+        wizardError('There is already a connection named "' + name + '".');
+        return false;
+      }
+    }
+    if (n === 1) {
+      const s = secretFromForm();
+      const p = wiz.existing ? wiz.existing.password : null;
+      const canMove = p && ['plain', 'keyring', 'file'].includes(p.kind);
+      if ((s.mode === 'keyring' || s.mode === 'file') && !s.password && !canMove) {
+        wizardError('Enter the password, or choose “No password”.');
+        return false;
+      }
+      if (s.mode === 'env' && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(s.envName)) {
+        wizardError('Enter the name of the environment variable, for example MYSQL_PASSWORD.');
+        return false;
+      }
+    }
+    return true;
+  }
+
+  async function testConnection() {
+    const btn = $('#test-btn');
+    const out = $('#test-result');
+    btn.disabled = true;
+    out.hidden = false;
+    out.className = 'result';
+    out.textContent = 'Connecting…';
+    try {
+      const r = await api('POST', '/api/test', {
+        connection: connectionFromForm(), secret: secretFromForm(), original: wiz.original,
+      });
+      out.replaceChildren();
+      if (r.ok) {
+        const risky = form().elements.access.value === 'read-only' && r.writePrivileges.length > 0;
+        out.className = 'result ' + (risky ? 'warn' : 'ok');
+        out.append(el('b', { text: '✓ Connected to ' + r.product + ' ' + r.version }), r.advice);
+        wiz.tested = r;
+        fillSchemas(r.schemas);
+      } else {
+        out.className = 'result err';
+        out.append(el('b', { text: '✕ Could not connect' }), r.error);
+      }
+    } catch (e) {
+      if (e instanceof SignedOut) return;
+      out.className = 'result err';
+      out.textContent = e.message;
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function fillSchemas(schemas) {
+    const f = form();
+    const current = new Set(selectedSchemas());
+    const checks = $('#schema-checks');
+    checks.replaceChildren();
+    const list = $('#schema-list');
+    list.replaceChildren();
+    for (const s of schemas) {
+      list.append(el('option', { value: s }));
+      checks.append(el('label', { class: 'check' },
+        el('input', { type: 'checkbox', value: s, checked: current.has(s) }), s));
+    }
+    const extra = lines(f.elements.schemasExtra.value).filter(s => !schemas.includes(s));
+    f.elements.schemasExtra.value = extra.join('\n');
+    $('#schemas-hint').hidden = schemas.length > 0;
+  }
+
+  function renderSummary() {
+    const c = connectionFromForm();
+    const s = secretFromForm();
+    const dl = $('#summary');
+    dl.replaceChildren();
+    const add = (k, v) => dl.append(el('dt', { text: k }), el('dd', { text: v }));
+    add('Name', c.name);
+    if (c.description) add('Description', c.description);
+    add('Server', c.host + ':' + c.port + (c.sslMode === 'PREFERRED' ? '' : ' (TLS ' + c.sslMode.toLowerCase().replace('_', ' ') + ')'));
+    add('User', c.user);
+    const where = {
+      keyring: storeName(),
+      file: 'protected file next to the config',
+      env: 'environment variable ' + s.envName,
+      keep: wiz.existing ? passwordText(wiz.existing.password, wiz.existing.name) : '',
+      none: 'no password',
+    }[s.mode];
+    add('Password', (s.password && s.mode !== 'env' && s.mode !== 'keep' ? 'new, kept in ' : '') + where
+      + (s.mode === 'keyring' && s.askEveryTime ? ' (asks every time)' : ''));
+    add('Database', c.database || '(whole server)');
+    add('Databases allowed', c.schemas.length ? c.schemas.join(', ') : 'all the account can see');
+    const extras = [];
+    if (c.allowDrop) extras.push('DROP/TRUNCATE');
+    if (c.allowCall) extras.push('CALL');
+    if (c.requireReadOnlyGrants) extras.push('refuses accounts that can write');
+    add('Access', accessLabel(c.access) + (extras.length ? ' · ' + extras.join(', ') : ''));
+    if (c.denyTables.length) add('Hidden tables', c.denyTables.join(', '));
+    if (c.maskColumns.length) add('Masked columns', c.maskColumns.join(', '));
+    $('#summary-config').textContent = state.configPath;
+  }
+
+  async function saveWizard() {
+    const btn = $('#save-btn');
+    btn.disabled = true;
+    wizardError('');
+    try {
+      const c = connectionFromForm();
+      await api('PUT', '/api/connections/' + encodeURIComponent(c.name), {
+        connection: c, secret: secretFromForm(), original: wiz.original,
+      });
+      form().elements.password.value = '';
+      $('#wizard').close();
+      toast('Saved ' + c.name + '. Restart the mysql server in your editor to use it.');
+      await refresh();
+    } catch (e) {
+      if (!(e instanceof SignedOut)) wizardError(e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function closeWizard() {
+    form().elements.password.value = '';
+    $('#wizard').close();
+  }
+
+  // ------------------------------------------------------------------ events
+
+  function wire() {
+    for (const t of $$('.tab')) t.addEventListener('click', () => showView(t.dataset.view));
+    $('#add-btn').addEventListener('click', () => openWizard(null));
+    $('#empty-add-btn').addEventListener('click', () => openWizard(null));
+
+    $('#close-btn').addEventListener('click', async () => {
+      try { await api('POST', '/api/shutdown', {}); } catch { /* already stopped */ }
+      storageSet(TOKEN_KEY, null);
+      showView('stopped');
+    });
+
+    $('#cursor-btn').addEventListener('click', async () => {
+      try {
+        const r = await api('POST', '/api/clients/cursor', {});
+        toast('Updated ' + r.written + '. Restart Cursor or toggle the mysql server.');
+        await refresh();
+      } catch (e) {
+        if (!(e instanceof SignedOut)) toast(e.message, 'err');
+      }
+    });
+    for (const b of $$('[data-copy]')) {
+      b.addEventListener('click', async () => {
+        const text = $('#' + b.dataset.copy).textContent;
+        try {
+          await navigator.clipboard.writeText(text);
+          toast('Copied.');
+        } catch {
+          const range = document.createRange();
+          range.selectNodeContents($('#' + b.dataset.copy));
+          getSelection().removeAllRanges();
+          getSelection().addRange(range);
+          toast('Press Ctrl+C (⌘C on a Mac) to copy.');
+        }
+      });
+    }
+
+    $('#settings-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const f = ev.target;
+      const defaults = {};
+      for (const k of Object.keys(state.defaults)) defaults[k] = f.elements[k].value;
+      try {
+        await api('PUT', '/api/settings', {
+          defaults,
+          audit: { enabled: f.elements.auditEnabled.checked, logSql: f.elements.logSql.checked, file: f.elements.auditFile.value },
+        });
+        toast('Settings saved. Restart the mysql server in your editor to use them.');
+        await refresh();
+      } catch (e) {
+        if (!(e instanceof SignedOut)) toast(e.message, 'err');
+      }
+    });
+
+    const f = form();
+    for (const r of $$('input[name="storage"]', f)) r.addEventListener('change', updateStorageRows);
+    for (const r of $$('input[name="access"]', f)) r.addEventListener('change', updateAccessRows);
+    f.elements.password.addEventListener('input', () => {
+      // A new password typed while "keep" is selected would be ignored on save; move to secure storage.
+      if (f.elements.storage.value === 'keep' && f.elements.password.value && wiz.existing
+          && wiz.existing.password.kind === 'plain') {
+        f.elements.storage.value = state.secretStore.available ? 'keyring' : 'file';
+        updateStorageRows();
+      }
+    });
+    f.addEventListener('submit', ev => ev.preventDefault());
+    $('#test-btn').addEventListener('click', testConnection);
+    $('#back-btn').addEventListener('click', () => showStep(Math.max(0, wiz.step - 1)));
+    $('#next-btn').addEventListener('click', () => {
+      wizardError('');
+      if (validateStep(wiz.step)) showStep(Math.min(STEPS - 1, wiz.step + 1));
+    });
+    $('#save-btn').addEventListener('click', saveWizard);
+    $('#wizard-x').addEventListener('click', closeWizard);
+    $('#wizard').addEventListener('cancel', () => { f.elements.password.value = ''; });
+    for (const li of $$('#stepper li')) {
+      li.addEventListener('click', () => {
+        const target = Number(li.dataset.step);
+        if (target < wiz.step) { showStep(target); return; }
+        for (let i = wiz.step; i < target; i++) {
+          if (!validateStep(i)) { showStep(i); return; }
+        }
+        showStep(target);
+      });
+    }
+  }
+
+  async function start() {
+    wire();
+    if (!(await signIn())) {
+      showView('signedout');
+      return;
+    }
+    try {
+      await refresh();
+      showView(view);
+    } catch (e) {
+      if (!(e instanceof SignedOut)) {
+        showView('signedout');
+        $('#view-signedout p').textContent = e.message;
+      }
+    }
+  }
+
+  start();
+})();
