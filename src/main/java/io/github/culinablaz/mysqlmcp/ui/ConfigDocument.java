@@ -42,6 +42,8 @@ final class ConfigDocument {
     private Map<String, Object> root;
     private String loadError;
     private List<String> warnings = List.of();
+    /** The text the tree was read from, or {@code null} when there was no file. */
+    private String loadedText;
 
     private ConfigDocument(Path path) {
         this.path = path;
@@ -50,30 +52,54 @@ final class ConfigDocument {
     /** Reads {@code path}; a missing file is an empty config. */
     static ConfigDocument load(Path path) {
         ConfigDocument doc = new ConfigDocument(path);
+        doc.read();
+        return doc;
+    }
+
+    /**
+     * Reads the file again if it changed since it was read or saved here: another setup page, a
+     * text editor, or the agent may have written it.
+     */
+    synchronized void refresh() {
         String text;
         try {
             text = Files.readString(path, StandardCharsets.UTF_8);
         } catch (NoSuchFileException e) {
-            doc.root = new LinkedHashMap<>();
-            return doc;
+            text = null;
         } catch (IOException e) {
-            doc.root = new LinkedHashMap<>();
-            doc.loadError = "Cannot read " + path + ": " + e.getMessage();
-            return doc;
+            text = "";
         }
+        if (!java.util.Objects.equals(text, loadedText)) {
+            read();
+        }
+    }
+
+    private void read() {
+        root = new LinkedHashMap<>();
+        loadError = null;
+        warnings = List.of();
+        String text;
+        try {
+            text = Files.readString(path, StandardCharsets.UTF_8);
+        } catch (NoSuchFileException e) {
+            loadedText = null;
+            return;
+        } catch (IOException e) {
+            loadedText = "";
+            loadError = "Cannot read " + path + ": " + e.getMessage();
+            return;
+        }
+        loadedText = text;
         try {
             Map<String, Object> tree = text.isBlank() ? new LinkedHashMap<>() : YAML.readValue(text, TREE);
-            doc.root = tree == null ? new LinkedHashMap<>() : tree;
-            if (!doc.connections().isEmpty()) {
-                doc.warnings = validate(doc.root, path).warnings();
-            }
+            root = tree == null ? new LinkedHashMap<>() : tree;
+            warnings = validate(root, path).warnings();
         } catch (JacksonException | ConfigException | ClassCastException e) {
-            doc.loadError = e instanceof ConfigException ? e.getMessage() : "config.yaml is not valid YAML";
+            loadError = e instanceof ConfigException ? e.getMessage() : "config.yaml is not valid YAML";
         }
-        if (doc.root == null) {
-            doc.root = new LinkedHashMap<>();
+        if (root == null) {
+            root = new LinkedHashMap<>();
         }
-        return doc;
     }
 
     Path path() {
@@ -136,6 +162,7 @@ final class ConfigDocument {
         }
         root = YAML.convertValue(newRoot, TREE);
         warnings = v.warnings();
+        loadedText = v.text();
         return v.config();
     }
 
@@ -158,12 +185,6 @@ final class ConfigDocument {
             throw new ConfigException("internal error writing YAML: " + e.getOriginalMessage());
         }
         List<String> warnings = new ArrayList<>();
-        Object connections = root.get("connections");
-        if (!(connections instanceof Map<?, ?> map) || map.isEmpty()) {
-            // Allowed while setting up or after deleting the last connection; the server itself
-            // will ask for a connection when it starts.
-            return new Validated(yaml, null, warnings);
-        }
         ServerConfig config = new ConfigLoader(warnings::add).parse(yaml, source);
         return new Validated(yaml, config, warnings);
     }

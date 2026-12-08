@@ -94,7 +94,7 @@ class StdioEndToEndIT {
             client.initialize();
             McpSchema.ListToolsResult tools = client.listTools();
             assertThat(tools.tools()).extracting(McpSchema.Tool::name).containsExactly(
-                    "list_connections", "search_objects", "describe_table", "run_query", "explain_query");
+                    "list_connections", "search_objects", "describe_table", "run_query", "explain_query", "open_setup");
             int bytes = JSON.writeValueAsString(tools).getBytes(StandardCharsets.UTF_8).length;
             System.out.printf("tools/list for the read tier: %d bytes, about %d tokens%n", bytes, bytes / 4);
             assertThat(bytes).isLessThanOrEqualTo(READ_TIER_TOOLS_LIST_MAX_BYTES);
@@ -171,6 +171,127 @@ class StdioEndToEndIT {
     }
 
     @Test
+    void firstRunWithoutAConfigFileOffersTheSetupPage() throws Exception {
+        Path missing = dir.resolve("not-there").resolve("config.yaml");
+        try (McpSyncClient client = client(missing, Map.of())) {
+            client.initialize();
+            assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name)
+                    .containsExactly("list_connections", "open_setup");
+            McpSchema.CallToolResult listed = client.callTool(McpSchema.CallToolRequest.builder("list_connections")
+                    .arguments(Map.of()).build());
+            assertThat(text(listed)).contains("open_setup");
+        }
+        assertThat(missing).doesNotExist();
+    }
+
+    /**
+     * The whole agent setup flow through the jar: the agent proposes a connection, the user (here,
+     * HTTP calls standing in for the browser) types the password and saves, and the agent uses the
+     * connection at once, without a restart.
+     */
+    @Test
+    void agentProposesAConnectionTheUserApprovesAndItWorksWithoutARestart() throws Exception {
+        MySqlServers.Server server = dockerServer();
+        if (server == null) {
+            return;
+        }
+        Path config = config("setup: {agentProposals: true}\n");
+        Path opened = dir.resolve("opened.txt");
+        Path browser = dir.resolve("browser.sh");
+        Files.writeString(browser, "#!/bin/sh\necho \"$1\" >> '" + opened + "'\n");
+        Files.setPosixFilePermissions(browser, PosixFilePermissions.fromString("rwx------"));
+
+        List<List<McpSchema.Tool>> changes = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try (McpSyncClient client = client(config, Map.of("BROWSER", browser.toString()), changes::add)) {
+            client.initialize();
+            assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name)
+                    .containsExactly("list_connections", "open_setup", "propose_connection");
+
+            java.util.concurrent.CompletableFuture<McpSchema.CallToolResult> proposed =
+                    java.util.concurrent.CompletableFuture.supplyAsync(() -> client.callTool(McpSchema.CallToolRequest
+                            .builder("propose_connection").arguments(Map.of(
+                                    "name", "staging", "reason", "To answer your question about customers.",
+                                    "host", server.host(), "port", server.port(), "user", "mcp_ro", "database", "app",
+                                    "allowPublicKeyRetrieval", true)).build()));
+
+            // The user's browser: the link was handed to $BROWSER, never to the agent.
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            while (!(Files.exists(opened) && !Files.readString(opened).isBlank()) && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            java.util.regex.Matcher link = java.util.regex.Pattern
+                    .compile("http://127\\.0\\.0\\.1:(\\d+)/#code=([A-Za-z0-9_-]+)&proposal=([0-9a-f]+)")
+                    .matcher(Files.readString(opened));
+            assertThat(link.find()).as("the setup page was opened with the proposal").isTrue();
+            String base = "http://127.0.0.1:" + link.group(1);
+            JsonNode session = post(base + "/api/session", null, Map.of("code", link.group(2)));
+            String token = session.get("token").asString();
+            JsonNode state = get(base + "/api/state", token);
+            assertThat(state.get("proposal").get("reason").asString()).isEqualTo("To answer your question about customers.");
+            assertThat(state.get("proposal").get("needsConfirmation").asBoolean()).as("public key retrieval").isTrue();
+
+            Map<String, Object> connection = new java.util.LinkedHashMap<>();
+            connection.put("name", "staging");
+            connection.put("host", server.host());
+            connection.put("port", server.port());
+            connection.put("user", "mcp_ro");
+            connection.put("database", "app");
+            connection.put("access", "read-only");
+            connection.put("allowPublicKeyRetrieval", true);
+            JsonNode saved = put(base + "/api/connections/staging", token, Map.of("connection", connection,
+                    "secret", Map.of("mode", "file", "password", "ro_pw"), "proposal", link.group(3),
+                    "confirmEscalation", true));
+            assertThat(saved.get("problems").size()).isZero();
+
+            McpSchema.CallToolResult answer = proposed.get(30, TimeUnit.SECONDS);
+            assertThat(answer.isError()).as(text(answer)).isFalse();
+            assertThat(text(answer)).contains("approved", "ready to use").doesNotContain("ro_pw", server.host() + ":");
+
+            List<String> names = client.listTools().tools().stream().map(McpSchema.Tool::name).toList();
+            assertThat(names).contains("run_query", "search_objects", "open_setup");
+            assertThat(changes).as("the client was told the tool list changed").isNotEmpty();
+            McpSchema.CallToolResult rows = client.callTool(McpSchema.CallToolRequest.builder("run_query")
+                    .arguments(Map.of("connection", "staging", "sql", "SELECT name FROM customers ORDER BY id LIMIT 1"))
+                    .build());
+            assertThat(rows.isError()).as(text(rows)).isFalse();
+            assertThat(text(rows)).contains("Ana");
+            assertThat(Files.readString(config)).doesNotContain("ro_pw");
+        }
+    }
+
+    @Test
+    void editsToTheConfigFileApplyWhileTheServerRuns() throws Exception {
+        Path config = config("""
+                connections:
+                  ro: {host: 127.0.0.1, port: 1, user: u, connectTimeoutSeconds: 1}
+                """);
+        List<List<McpSchema.Tool>> changes = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try (McpSyncClient client = client(config, Map.of(), changes::add)) {
+            client.initialize();
+            assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name).doesNotContain("execute_write");
+
+            Files.writeString(config, Files.readString(config)
+                    + "  rw: {host: 127.0.0.1, port: 1, user: u, access: read-write, connectTimeoutSeconds: 1}\n");
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+            while (changes.isEmpty() && System.nanoTime() < deadline) {
+                Thread.sleep(100);
+            }
+            assertThat(changes).as("tools/list_changed after the edit").isNotEmpty();
+            McpSchema.Tool write = client.listTools().tools().stream().filter(t -> t.name().equals("execute_write"))
+                    .findFirst().orElseThrow();
+            assertThat(connectionEnum(write)).containsExactly("rw");
+            assertThat(text(client.callTool(McpSchema.CallToolRequest.builder("list_connections").arguments(Map.of())
+                    .build()))).contains("rw [read-write]");
+
+            // A broken edit is ignored; the server keeps the last good config.
+            Files.writeString(config, Files.readString(config) + "  bad: {host: 127.0.0.1, usr: typo}\n");
+            Thread.sleep(3000);
+            assertThat(text(client.callTool(McpSchema.CallToolRequest.builder("list_connections").arguments(Map.of())
+                    .build()))).contains("rw [read-write]", "ro [read-only]");
+        }
+    }
+
+    @Test
     void versionHelpAndConfigErrors() throws Exception {
         Process version = new ProcessBuilder(java(), "-jar", jar.toString(), "--version").start();
         assertThat(version.waitFor(20, TimeUnit.SECONDS)).isTrue();
@@ -208,14 +329,54 @@ class StdioEndToEndIT {
     }
 
     private static McpSyncClient client(Path config) {
+        return client(config, Map.of());
+    }
+
+    private static McpSyncClient client(Path config, Map<String, String> env) {
+        return client(config, env, tools -> { });
+    }
+
+    private static McpSyncClient client(Path config, Map<String, String> env,
+            java.util.function.Consumer<List<McpSchema.Tool>> toolsChanged) {
         ServerParameters params = ServerParameters.builder(java())
                 .args("-jar", jar.toString(), "--config", config.toString())
+                .env(env)
                 .build();
         StdioClientTransport transport = new StdioClientTransport(params, io.github.culinablaz.mysqlmcp.mcp.McpServerFactory
                 .jsonMapper());
         transport.setStdErrorHandler(line -> { });
         return McpClient.sync(transport).requestTimeout(Duration.ofSeconds(60))
-                .initializationTimeout(Duration.ofSeconds(60)).build();
+                .initializationTimeout(Duration.ofSeconds(60)).toolsChangeConsumer(toolsChanged).build();
+    }
+
+    private static final java.net.http.HttpClient HTTP = java.net.http.HttpClient.newHttpClient();
+
+    private static JsonNode get(String url, String token) throws Exception {
+        return send(java.net.http.HttpRequest.newBuilder(java.net.URI.create(url)).header("Authorization", "Bearer " + token)
+                .GET());
+    }
+
+    private static JsonNode post(String url, String token, Object body) throws Exception {
+        return send(json(url, token, body).POST(java.net.http.HttpRequest.BodyPublishers.ofString(
+                JSON.writeValueAsString(body))));
+    }
+
+    private static JsonNode put(String url, String token, Object body) throws Exception {
+        return send(json(url, token, body).PUT(java.net.http.HttpRequest.BodyPublishers.ofString(
+                JSON.writeValueAsString(body))));
+    }
+
+    private static java.net.http.HttpRequest.Builder json(String url, String token, Object body) {
+        java.net.http.HttpRequest.Builder b = java.net.http.HttpRequest.newBuilder(java.net.URI.create(url))
+                .header("Content-Type", "application/json");
+        return token == null ? b : b.header("Authorization", "Bearer " + token);
+    }
+
+    private static JsonNode send(java.net.http.HttpRequest.Builder request) throws Exception {
+        java.net.http.HttpResponse<String> r = HTTP.send(request.timeout(Duration.ofSeconds(30)).build(),
+                java.net.http.HttpResponse.BodyHandlers.ofString());
+        assertThat(r.statusCode()).as(r.body()).isEqualTo(200);
+        return JSON.readTree(r.body());
     }
 
     private static void send(OutputStream in, Map<String, Object> message) throws IOException {

@@ -38,8 +38,8 @@ import tools.jackson.databind.json.JsonMapper;
  * <ul>
  *   <li>It listens on 127.0.0.1 only, so nothing on the network can connect.</li>
  *   <li>Every API call needs a random token. The browser gets it by trading a one-time launch code
- *       from the URL printed in your terminal, so other user accounts on the same machine cannot
- *       use the UI.</li>
+ *       from the link printed in your terminal (or opened for you), so other user accounts on the
+ *       same machine cannot use the UI.</li>
  *   <li>The Host header must name 127.0.0.1 or localhost with this port, which defeats DNS
  *       rebinding, and a foreign Origin is refused, which stops other websites from calling it.</li>
  *   <li>A strict Content-Security-Policy allows only this server's own scripts and styles.</li>
@@ -76,8 +76,9 @@ public final class UiServer implements AutoCloseable {
     private final Set<String> allowedHosts;
     private final Set<String> allowedOrigins;
     private final String sessionToken;
-    private volatile String launchCode;
-    private final Instant launchCodeExpires;
+    /** Unused launch codes and when each expires. */
+    private final Map<String, Instant> launchCodes = new LinkedHashMap<>();
+    private final String firstUrl;
     private final AtomicLong lastActivity = new AtomicLong(System.nanoTime());
     private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
     private final Runnable onClose;
@@ -91,8 +92,7 @@ public final class UiServer implements AutoCloseable {
         this.allowedHosts = Set.of("127.0.0.1:" + port, "localhost:" + port);
         this.allowedOrigins = Set.of("http://127.0.0.1:" + port, "http://localhost:" + port);
         this.sessionToken = randomToken(32);
-        this.launchCode = randomToken(24);
-        this.launchCodeExpires = Instant.now().plus(CODE_LIFETIME);
+        this.firstUrl = newLaunchUrl(null);
         this.idleWatch = Executors.newSingleThreadScheduledExecutor(daemon("ui-idle"));
         long idleNanos = idleTimeout.toNanos();
         idleWatch.scheduleAtFixedRate(() -> {
@@ -117,7 +117,28 @@ public final class UiServer implements AutoCloseable {
 
     /** The address to open: the launch code is in the fragment, which browsers never send to servers. */
     public String url() {
-        return "http://127.0.0.1:" + port + "/#code=" + launchCode;
+        return firstUrl;
+    }
+
+    /**
+     * A new one-time link, for opening the page again while it runs.
+     *
+     * @param extra more fragment parameters, such as {@code proposal=ID}, or {@code null}
+     */
+    public synchronized String newLaunchUrl(String extra) {
+        Instant now = Instant.now();
+        launchCodes.values().removeIf(expires -> now.isAfter(expires));
+        String code = randomToken(24);
+        launchCodes.put(code, now.plus(CODE_LIFETIME));
+        return "http://127.0.0.1:" + port + "/#code=" + code + (extra == null ? "" : "&" + extra);
+    }
+
+    public boolean isClosed() {
+        return closed.get();
+    }
+
+    UiApi api() {
+        return api;
     }
 
     public int port() {
@@ -177,8 +198,8 @@ public final class UiServer implements AutoCloseable {
                 return;
             }
             if (!authorized(ex)) {
-                sendJson(ex, 401, Map.of("error", "This page is not signed in. Start the UI again with --ui and "
-                        + "open the link it prints."));
+                sendJson(ex, 401, Map.of("error", "This page is not signed in. Open the setup page again: run "
+                        + "--ui, or ask your agent to open it."));
                 return;
             }
             route(ex, method, path);
@@ -205,6 +226,8 @@ public final class UiServer implements AutoCloseable {
                 result = api.deleteConnection(name(path));
             } else if (method.equals("PUT") && path.equals("/api/settings")) {
                 result = api.saveSettings(body(ex));
+            } else if (method.equals("POST") && path.startsWith("/api/proposals/") && path.endsWith("/reject")) {
+                result = api.rejectProposal(path.substring("/api/proposals/".length(), path.length() - "/reject".length()));
             } else if (method.equals("POST") && path.equals("/api/clients/cursor")) {
                 result = api.writeCursor();
             } else if (method.equals("POST") && path.equals("/api/shutdown")) {
@@ -235,14 +258,22 @@ public final class UiServer implements AutoCloseable {
             return;
         }
         String code = body.get("code") == null ? "" : String.valueOf(body.get("code"));
+        boolean valid = false;
         synchronized (this) {
-            String expected = launchCode;
-            if (expected == null || Instant.now().isAfter(launchCodeExpires) || !constantTimeEquals(expected, code)) {
-                sendJson(ex, 401, Map.of("error", "This link was already used or has expired. Start the UI again "
-                        + "with --ui and open the new link."));
-                return;
+            Instant now = Instant.now();
+            for (var it = launchCodes.entrySet().iterator(); it.hasNext();) {
+                var entry = it.next();
+                // Compare against every code, so the time taken does not depend on which one matched.
+                if (constantTimeEquals(entry.getKey(), code) && !now.isAfter(entry.getValue())) {
+                    valid = true;
+                    it.remove();
+                }
             }
-            launchCode = null;
+        }
+        if (!valid) {
+            sendJson(ex, 401, Map.of("error", "This link was already used or has expired. Open the setup page "
+                    + "again: run --ui, or ask your agent to open it."));
+            return;
         }
         sendJson(ex, 200, Map.of("token", sessionToken));
     }

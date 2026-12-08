@@ -12,7 +12,18 @@
   let token = null;
   let state = null;
   let view = 'connections';
-  const wiz = { step: 0, original: null, existing: null, tested: null };
+  let openedFor = null; // the proposal this tab was opened to review
+  const wiz = { step: 0, original: null, existing: null, tested: null, proposal: null };
+  const ESCALATION_NOTES = {
+    access: 'Lets the agent change more than before.',
+    schemas: 'Lets the agent reach more databases.',
+    sslMode: 'Less encryption: the login and data are easier to intercept on the network.',
+    allowPublicKeyRetrieval: 'Without TLS, a fake server could ask for the password in a form it can read. Only for local databases.',
+  };
+  const FIELD_LABELS = {
+    description: 'Description', host: 'Host', port: 'Port', user: 'User', database: 'Default database',
+    access: 'Access', schemas: 'Databases allowed', sslMode: 'Encryption (TLS)', allowPublicKeyRetrieval: 'Public key retrieval',
+  };
 
   // ------------------------------------------------------------------ helpers
 
@@ -85,7 +96,7 @@
     try {
       res = await fetch(path, opts);
     } catch {
-      throw new Error('The setup UI is not running any more. Start it again with --ui.');
+      throw new Error('The setup page is not running any more. Ask your agent to open it again, or run --ui.');
     }
     let data = {};
     try { data = await res.json(); } catch { /* empty body */ }
@@ -100,6 +111,8 @@
 
   async function signIn() {
     const m = /(?:^#|&)code=([A-Za-z0-9_-]+)/.exec(location.hash);
+    const p = /(?:^#|&)proposal=([0-9a-f]+)/.exec(location.hash);
+    if (p) openedFor = p[1];
     if (m) {
       // Drop the code from the address bar and history; it only works once anyway.
       history.replaceState(null, '', location.pathname);
@@ -121,6 +134,16 @@
   async function refresh() {
     state = await api('GET', '/api/state');
     render();
+  }
+
+  /** "Saved x." plus what happens next, and any problem the running server had with it. */
+  function savedMessage(what, r) {
+    const problems = Object.entries((r && r.problems) || {});
+    if (problems.length) {
+      toast('Saved, but the server could not load ' + problems.map(([k, v]) => k + ': ' + v).join('; '), 'err');
+      return;
+    }
+    toast(what + (state && state.hosted ? ' The agent can use it now.' : ' A running server picks it up within a few seconds.'));
   }
 
   // ------------------------------------------------------------------ views
@@ -160,6 +183,14 @@
           + ' password in config.yaml as plain text. Edit ' + (plain.length === 1 ? 'it' : 'them')
           + ' and choose "Save it on this computer" to move the password into its own file.',
       }));
+    }
+
+    const pb = $('#proposal-banner');
+    pb.hidden = !state.proposal;
+    if (state.proposal) {
+      $('#proposal-banner-text').textContent = state.proposal.edit
+        ? 'Your agent proposes changes to “' + state.proposal.name + '”.'
+        : 'Your agent proposes a new connection, “' + state.proposal.name + '”.';
     }
 
     const cards = $('#cards');
@@ -206,8 +237,8 @@
       const extra = c.password.managed ? ' Its saved password is removed too.' : '';
       if (!confirm('Delete the connection "' + c.name + '"?' + extra)) return;
       try {
-        await api('DELETE', '/api/connections/' + encodeURIComponent(c.name));
-        toast('Deleted ' + c.name + '. Restart the mysql server in your editor.');
+        const r = await api('DELETE', '/api/connections/' + encodeURIComponent(c.name));
+        savedMessage('Deleted ' + c.name + '.', r);
         await refresh();
       } catch (e) {
         if (!(e instanceof SignedOut)) toast(e.message, 'err');
@@ -243,6 +274,7 @@
     f.elements.auditEnabled.checked = !!state.audit.enabled;
     f.elements.logSql.checked = !!state.audit.logSql;
     f.elements.auditFile.value = state.audit.file || '';
+    f.elements.agentProposals.checked = !!state.agentProposals;
   }
 
   // ------------------------------------------------------------------ wizard
@@ -259,21 +291,54 @@
     };
   }
 
-  function openWizard(existing) {
+  /** Opens the wizard on the agent's proposal: its settings filled in, its message and changes on top. */
+  function reviewProposal(p) {
+    const saved = p.edit ? state.connections.find(c => c.name === p.name) : null;
+    openWizard(saved, p);
+  }
+
+  function renderProposal(p) {
+    $('#proposal-box').hidden = !p;
+    $('#reject-btn').hidden = !p;
+    $('#proposal-confirm-row').hidden = !(p && p.needsConfirmation);
+    $('#proposal-confirm').checked = false;
+    if (!p) return;
+    $('#proposal-title').textContent = p.edit
+      ? 'Your agent proposes changes to “' + p.name + '”. Nothing is saved until you save.'
+      : 'Your agent proposes this connection. Nothing is saved until you save.';
+    $('#proposal-reason').textContent = p.reason;
+    const list = $('#proposal-changes');
+    list.replaceChildren();
+    for (const ch of p.changes) {
+      const show = v => (v === null || v === undefined || v === '' ? '(none)'
+        : Array.isArray(v) ? (v.length ? v.join(', ') : '(all)') : String(v));
+      const item = el('li', { class: ch.flag ? 'flag-' + ch.flag : '' },
+        el('b', { text: (FIELD_LABELS[ch.field] || ch.field) + ': ' }),
+        p.edit ? show(ch.from) + ' → ' : '',
+        el('span', { class: 'to', text: show(ch.to) }));
+      if (ch.flag === 'escalation') item.append(el('small', { text: ESCALATION_NOTES[ch.field] || 'Gives the agent more than before.' }));
+      if (ch.flag === 'address') item.append(el('small', { text: 'A different server or account: you will type the password again.' }));
+      list.append(item);
+    }
+  }
+
+  function openWizard(existing, proposal) {
     const f = form();
     f.reset();
     wiz.step = 0;
     wiz.original = existing ? existing.name : null;
     wiz.existing = existing || null;
     wiz.tested = null;
-    $('#wizard-title').textContent = existing ? 'Edit ' + existing.name : 'Add connection';
+    wiz.proposal = proposal || null;
+    renderProposal(wiz.proposal);
+    $('#wizard-title').textContent = proposal ? 'Review proposal' : existing ? 'Edit ' + existing.name : 'Add connection';
     $('#test-result').hidden = true;
     $('#wizard-error').hidden = true;
     $('#schema-checks').replaceChildren();
     $('#schema-list').replaceChildren();
     $('#schemas-hint').hidden = false;
 
-    const c = existing || {};
+    const c = proposal ? proposal.connection : existing || {};
     f.elements.name.value = c.name || '';
     f.elements.description.value = c.description || '';
     f.elements.host.value = c.host || '';
@@ -300,6 +365,33 @@
     showStep(0);
     $('#wizard').showModal();
     f.elements.name.focus();
+  }
+
+  /** Whether host, port or user differ from the saved connection: then its password is not reused. */
+  function addressChanged() {
+    const e = wiz.existing;
+    if (!e) return false;
+    const f = form();
+    return f.elements.host.value.trim().toLowerCase() !== String(e.host || '').trim().toLowerCase()
+      || Number(f.elements.port.value || 3306) !== Number(e.port || 3306)
+      || f.elements.user.value !== (e.user || '');
+  }
+
+  /** On the password step: when the address changed, the saved password must be typed again. */
+  function refreshPasswordStep() {
+    const f = form();
+    const keep = $('.choice[data-mode="keep"]');
+    if (!addressChanged()) {
+      if (wiz.addressNote) setupStorage(wiz.existing);
+      wiz.addressNote = false;
+      return;
+    }
+    wiz.addressNote = true;
+    if (!keep.hidden && f.elements.storage.value === 'keep') f.elements.storage.value = 'file';
+    keep.hidden = true;
+    if (wiz.proposal && f.elements.storage.value === 'env') f.elements.storage.value = 'file';
+    $('#password-hint').textContent = 'The server or user changed, so the saved password is not used for it. Enter the password.';
+    updateStorageRows();
   }
 
   function setupStorage(existing) {
@@ -363,6 +455,7 @@
     $('#next-btn').hidden = n === STEPS - 1;
     $('#save-btn').hidden = n !== STEPS - 1;
     $('#wizard-error').hidden = true;
+    if (n === 1) refreshPasswordStep();
     if (n === STEPS - 1) renderSummary();
   }
 
@@ -441,9 +534,10 @@
     if (n === 1) {
       const s = secretFromForm();
       const p = wiz.existing ? wiz.existing.password : null;
-      const canMove = p && ['plain', 'file'].includes(p.kind);
+      const canMove = p && ['plain', 'file'].includes(p.kind) && !addressChanged();
       if (s.mode === 'file' && !s.password && !canMove) {
-        wizardError('Enter the password, or choose “No password”.');
+        wizardError(addressChanged() ? 'The server or user changed: enter the password.'
+          : 'Enter the password, or choose “No password”.');
         return false;
       }
       if (s.mode === 'env' && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(s.envName)) {
@@ -537,12 +631,20 @@
     wizardError('');
     try {
       const c = connectionFromForm();
-      await api('PUT', '/api/connections/' + encodeURIComponent(c.name), {
-        connection: c, secret: secretFromForm(), original: wiz.original,
-      });
+      const body = { connection: c, secret: secretFromForm(), original: wiz.original };
+      if (wiz.proposal && wiz.proposal.needsConfirmation && !$('#proposal-confirm').checked) {
+        wizardError('Tick the box to confirm the highlighted changes first.');
+        $('#proposal-box').scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (wiz.proposal) {
+        body.proposal = wiz.proposal.id;
+        body.confirmEscalation = $('#proposal-confirm').checked;
+      }
+      const r = await api('PUT', '/api/connections/' + encodeURIComponent(c.name), body);
       form().elements.password.value = '';
       $('#wizard').close();
-      toast('Saved ' + c.name + '. Restart the mysql server in your editor to use it.');
+      savedMessage('Saved ' + c.name + '.', r);
       await refresh();
     } catch (e) {
       if (!(e instanceof SignedOut)) wizardError(e.message);
@@ -554,6 +656,19 @@
   function closeWizard() {
     form().elements.password.value = '';
     $('#wizard').close();
+  }
+
+  async function rejectProposal() {
+    if (!wiz.proposal) return;
+    try {
+      await api('POST', '/api/proposals/' + encodeURIComponent(wiz.proposal.id) + '/reject', {});
+      toast('Rejected. The agent has been told.');
+    } catch (e) {
+      if (e instanceof SignedOut) return;
+      toast(e.message, 'err');
+    }
+    closeWizard();
+    await refresh().catch(() => {});
   }
 
   // ------------------------------------------------------------------ events
@@ -600,11 +715,12 @@
       const defaults = {};
       for (const k of Object.keys(state.defaults)) defaults[k] = f.elements[k].value;
       try {
-        await api('PUT', '/api/settings', {
+        const r = await api('PUT', '/api/settings', {
           defaults,
           audit: { enabled: f.elements.auditEnabled.checked, logSql: f.elements.logSql.checked, file: f.elements.auditFile.value },
+          agentProposals: f.elements.agentProposals.checked,
         });
-        toast('Settings saved. Restart the mysql server in your editor to use them.');
+        savedMessage('Settings saved.', r);
         await refresh();
       } catch (e) {
         if (!(e instanceof SignedOut)) toast(e.message, 'err');
@@ -630,6 +746,8 @@
       if (validateStep(wiz.step)) showStep(Math.min(STEPS - 1, wiz.step + 1));
     });
     $('#save-btn').addEventListener('click', saveWizard);
+    $('#reject-btn').addEventListener('click', rejectProposal);
+    $('#proposal-review-btn').addEventListener('click', () => { if (state.proposal) reviewProposal(state.proposal); });
     $('#wizard-x').addEventListener('click', closeWizard);
     $('#wizard').addEventListener('cancel', () => { f.elements.password.value = ''; });
     for (const li of $$('#stepper li')) {
@@ -653,6 +771,8 @@
     try {
       await refresh();
       showView(view);
+      if (openedFor && state.proposal && state.proposal.id === openedFor) reviewProposal(state.proposal);
+      else if (openedFor) toast('That proposal is no longer open: it was answered, replaced or expired.', 'err');
     } catch (e) {
       if (!(e instanceof SignedOut)) {
         showView('signedout');

@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
@@ -32,6 +33,8 @@ import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
 import io.github.culinablaz.mysqlmcp.tools.ToolContext;
 import io.github.culinablaz.mysqlmcp.tools.Tools;
+import io.github.culinablaz.mysqlmcp.ui.Browser;
+import io.github.culinablaz.mysqlmcp.ui.SetupService;
 import io.github.culinablaz.mysqlmcp.ui.SetupUi;
 import io.modelcontextprotocol.server.McpSyncServer;
 
@@ -45,6 +48,9 @@ public final class Main {
     static final int GRANT_CHECK_FAILED = 77;
 
     private static final Duration STARTUP_PROBE_WAIT = Duration.ofSeconds(3);
+    /** How long propose_connection waits for the user before it answers "pending". */
+    private static final Duration PROPOSAL_WAIT = Duration.ofMinutes(3);
+    private static final Duration CONFIG_POLL = Duration.ofSeconds(2);
 
     private Main() {
     }
@@ -90,9 +96,18 @@ public final class Main {
         Path configFile = cli.config() != null ? Paths.expandHome(cli.config()) : Paths.defaultConfigFile();
         ServerConfig config;
         ConnectionRegistry registry;
+        SecretResolver secrets = new SecretResolver();
+        StatementClassifier classifier = new StatementClassifier();
         try {
-            config = new ConfigLoader().load(configFile);
-            registry = ConnectionRegistry.open(config, new SecretResolver(), new StatementClassifier());
+            if (!cli.check() && Files.notExists(configFile)) {
+                // First run: start anyway, so the agent can open the setup page with open_setup.
+                log.info("No config file at {} yet; starting without connections. Add one with --ui, or ask the "
+                        + "agent to open the setup page.", configFile);
+                config = ServerConfig.empty(configFile);
+            } else {
+                config = new ConfigLoader().load(configFile);
+            }
+            registry = ConnectionRegistry.open(config, secrets, classifier);
         } catch (ConfigException e) {
             log.error("Config error: {}", e.getMessage());
             return CONFIG_ERROR;
@@ -121,10 +136,16 @@ public final class Main {
             return CONFIG_ERROR;
         }
 
-        List<AbstractTool> tools = Tools.create(new ToolContext(registry, new QueryExecutor(), audit));
+        SetupService setup = new SetupService(configFile, secrets, Browser.system(), PROPOSAL_WAIT);
+        setup.proposalsEnabled(config.setup().agentProposals());
+        ToolContext context = new ToolContext(registry, new QueryExecutor(), audit, setup);
+        List<AbstractTool> tools = Tools.create(context);
         CountDownLatch inputClosed = new CountDownLatch(1);
         McpSyncServer server = McpServerFactory.stdio(new EofSignal(in, inputClosed), protocolOut, tools,
                 Version.get());
+        LiveConfig live = new LiveConfig(configFile, registry, secrets, classifier, context, setup, server, tools);
+        setup.onSaved(live::reload);
+        live.watch(CONFIG_POLL);
         log.info("mysql-mcp-server {} ready on stdio: {} connection(s), tools: {}{}", Version.get(),
                 config.connections().size(), tools.stream().map(t -> t.definition().name()).toList(),
                 config.audit().enabled() ? ", audit log " + config.audit().file() : "");
@@ -132,6 +153,8 @@ public final class Main {
         AtomicBoolean stopped = new AtomicBoolean();
         Runnable shutdown = () -> {
             if (stopped.compareAndSet(false, true)) {
+                live.close();
+                setup.close();
                 try {
                     server.closeGracefully();
                 } catch (RuntimeException e) {
@@ -153,6 +176,11 @@ public final class Main {
     }
 
     private static int check(ServerConfig config, ConnectionRegistry registry, Logger log) {
+        if (config.connections().isEmpty()) {
+            log.error("Config {} has no connections yet. Add one with --ui.", config.source());
+            registry.close();
+            return CONFIG_ERROR;
+        }
         boolean allGood = true;
         for (ProfileRuntime runtime : registry.all()) {
             ConnectionProfile p = runtime.profile();

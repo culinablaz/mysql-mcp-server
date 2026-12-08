@@ -35,7 +35,7 @@
     <section class="view" id="view-signedout" hidden>
       <div class="center-card">
         <h2>This page is not signed in</h2>
-        <p>Each link from <code>--ui</code> works once. Start the UI again and open the new link:</p>
+        <p>Each link to this page works once. Ask your agent to open the setup page again, or run:</p>
         <pre class="code">java -jar mysql-mcp-server.jar --ui</pre>
       </div>
     </section>
@@ -43,7 +43,7 @@
     <section class="view" id="view-stopped" hidden>
       <div class="center-card">
         <h2>Setup UI stopped</h2>
-        <p>You can close this tab. Restart the <code>mysql</code> server in your editor to use your changes.</p>
+        <p>You can close this tab. A running <code>mysql</code> server picks up your changes on its own.</p>
       </div>
     </section>
 
@@ -56,6 +56,10 @@
         <button class="btn primary" id="add-btn" type="button">Add connection</button>
       </div>
       <div id="banners"></div>
+      <div id="proposal-banner" class="banner agent" hidden>
+        <span id="proposal-banner-text"></span>
+        <button class="btn small" id="proposal-review-btn" type="button">Review</button>
+      </div>
       <div id="empty" class="empty" hidden>
         <div class="empty-icon">🗄️</div>
         <h2>No connections yet</h2>
@@ -70,7 +74,7 @@
       <div class="view-head">
         <div>
           <h1>Editor setup</h1>
-          <p class="muted">Point your AI editor at this server. After any change here, restart the <code>mysql</code> server in the editor.</p>
+          <p class="muted">Point your AI editor at this server. After changing the editor's settings, restart the <code>mysql</code> server in the editor.</p>
         </div>
       </div>
       <div class="panel">
@@ -92,7 +96,7 @@
           <button class="btn" data-copy="claude-command" type="button">Copy command</button>
         </div>
         <pre class="code" id="claude-command"></pre>
-        <p class="muted small">Then allow the read tools (<code>mcp__mysql__run_query</code>, <code>mcp__mysql__search_objects</code>, <code>mcp__mysql__describe_table</code>, <code>mcp__mysql__explain_query</code>, <code>mcp__mysql__list_connections</code>) and keep the write tools on ask.</p>
+        <p class="muted small">Then allow the read tools (<code>mcp__mysql__run_query</code>, <code>mcp__mysql__search_objects</code>, <code>mcp__mysql__describe_table</code>, <code>mcp__mysql__explain_query</code>, <code>mcp__mysql__list_connections</code>, <code>mcp__mysql__open_setup</code>) and keep the write tools on ask.</p>
       </div>
     </section>
 
@@ -117,6 +121,9 @@
         <label class="check"><input type="checkbox" name="auditEnabled"> Write one line per tool call</label>
         <label class="check"><input type="checkbox" name="logSql"> Include the SQL text</label>
         <label>Log file<input type="text" name="auditFile" spellcheck="false"></label>
+        <h2>Agent</h2>
+        <label class="check"><input type="checkbox" name="agentProposals"> Let the agent propose connections</label>
+        <p class="hint">The agent can always open this page. With this on, it can also fill in a connection for you: the page opens with its suggestion, and nothing is saved until you check it, type the password and save. The agent never sees passwords.</p>
         <div class="row-actions end"><button class="btn primary" type="submit">Save settings</button></div>
       </form>
     </section>
@@ -128,6 +135,13 @@
         <h2 id="wizard-title">Add connection</h2>
         <button class="icon-btn" type="button" id="wizard-x" aria-label="Close">✕</button>
       </header>
+      <section class="proposal" id="proposal-box" hidden>
+        <p class="proposal-title" id="proposal-title"></p>
+        <p class="hint">Message from the agent. It is not checked; read it as a suggestion.</p>
+        <blockquote class="agent-note" id="proposal-reason"></blockquote>
+        <ul class="changes" id="proposal-changes"></ul>
+        <label class="check confirm" id="proposal-confirm-row" hidden><input type="checkbox" id="proposal-confirm"> I checked the highlighted changes</label>
+      </section>
       <ol class="stepper" id="stepper">
         <li data-step="0">Server</li>
         <li data-step="1">Sign-in</li>
@@ -215,6 +229,7 @@
       <div class="wizard-error" id="wizard-error" hidden></div>
       <footer class="wizard-foot">
         <button class="btn ghost" type="button" id="back-btn">Back</button>
+        <button class="btn danger" type="button" id="reject-btn" hidden>Reject proposal</button>
         <div class="spacer"></div>
         <button class="btn" type="button" id="next-btn">Next</button>
         <button class="btn primary" type="button" id="save-btn" hidden>Save connection</button>

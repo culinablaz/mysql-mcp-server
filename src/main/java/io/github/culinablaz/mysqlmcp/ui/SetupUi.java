@@ -2,11 +2,8 @@ package io.github.culinablaz.mysqlmcp.ui;
 
 import java.io.IOException;
 import java.io.PrintStream;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.List;
-import java.util.Locale;
 import java.util.concurrent.CountDownLatch;
 
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
@@ -36,7 +33,8 @@ public final class SetupUi {
         console.println();
         console.println("Close the page with the Close button, or press Ctrl+C here.");
         if (openBrowser) {
-            open(server.url());
+            // The link is printed; opening the browser is only a convenience.
+            Browser.system().open(server.url());
         }
         try {
             closed.await();
@@ -45,28 +43,5 @@ public final class SetupUi {
         }
         console.println("Setup UI stopped.");
         return 0;
-    }
-
-    /** Opens the default browser without touching AWT, which would add a Dock icon on macOS. */
-    private static void open(String url) {
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        List<String> command;
-        if (os.startsWith("mac")) {
-            command = List.of("/usr/bin/open", url);
-        } else if (os.startsWith("windows")) {
-            command = List.of("rundll32", "url.dll,FileProtocolHandler", url);
-        } else if (Files.isExecutable(Path.of("/usr/bin/xdg-open"))) {
-            command = List.of("/usr/bin/xdg-open", url);
-        } else {
-            return;
-        }
-        try {
-            new ProcessBuilder(command)
-                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                    .redirectError(ProcessBuilder.Redirect.DISCARD)
-                    .start();
-        } catch (IOException e) {
-            // The link is printed; opening the browser is only a convenience.
-        }
     }
 }

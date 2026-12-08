@@ -84,10 +84,16 @@ table completely, leave it out of the account's grants; MySQL then leaves it out
 | `explain_query` | read | `connection`, `sql`, `format` (tree, json), `analyze?` | The plan. `analyze` runs the statement, so it only works for SELECT. MariaDB has no tree format: you get the classic `EXPLAIN` table, and `analyze` uses MariaDB's `ANALYZE`. |
 | `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back |
 | `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately |
+| `open_setup` | setup | none | Opens the setup page in the user's browser. The agent never gets the link. |
+| `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Only with `setup.agentProposals: true`. |
 
 `execute_write` and `execute_ddl` are only registered when at least one connection allows them, and
-their `connection` argument only lists those connections. Read tools are annotated `readOnlyHint`,
-write tools `destructiveHint`, so clients can run reads without asking and ask before writes.
+their `connection` argument only lists those connections. The other read tools appear once there is
+a connection. Read tools are annotated `readOnlyHint`, write tools `destructiveHint`, so clients can
+run reads without asking and ask before writes.
+
+The tool list follows the config file while the server runs (see below), and the server sends
+`notifications/tools/list_changed` when it changes.
 
 Values: integers up to `INT` are JSON numbers; `BIGINT` and `DECIMAL` are strings so no precision is
 lost; dates and times are ISO 8601; binary values become `<binary N bytes>`; text longer than
@@ -141,8 +147,41 @@ choosing "Save it on this computer" for a plain-text password moves it without r
 - A strict Content-Security-Policy allows only the page's own script and styles.
 - It stops when you click Close, press Ctrl+C, or leave it idle for 30 minutes.
 
-`--ui-port <n>` picks the port, `--no-browser` only prints the link. Restart the `mysql` server in
-your editor after changes.
+`--ui-port <n>` picks the port, `--no-browser` only prints the link.
+
+**Changes apply without a restart.** A running server checks `config.yaml` every two seconds and
+applies a changed file: new connections can be used at once, changed ones get a new pool (calls
+already running finish on the old one), and the tool list is updated. A file that does not load is
+ignored and the server keeps the last good config. Audit settings still need a restart. Clients
+that do not handle `tools/list_changed` keep showing the old tool list until they reconnect, though
+calls with the new connection names already work.
+
+### Let the agent help
+
+The agent can bring the setup page up itself, so you do not have to find the right command:
+
+- `open_setup` opens the page in your browser. It is always available, also before there is a
+  config file: the server starts without connections, offers only `list_connections` and
+  `open_setup`, and gains the other tools as soon as you save a connection.
+- With `setup.agentProposals: true` (a checkbox under Settings), `propose_connection` lets the agent
+  fill in a connection for you: host, port, user, database, access, schemas, TLS. The page opens
+  with its suggestion, the agent's message in a box marked as unchecked, and a list of what changes.
+  Changes that give the agent more (higher access, more schemas, weaker TLS, public key retrieval)
+  are highlighted and need a tick before you can save. Nothing is saved until you type the password
+  and save; Reject tells the agent no. The tool waits up to three minutes for your answer, then
+  tells the agent to check `list_connections` later; the proposal stays open for 15 minutes. A new
+  proposal replaces the previous one.
+
+The agent never sees the page's link or anything typed there: the server opens the browser itself
+(through `BROWSER` when set) with a fresh one-time code, so the agent cannot sign in and approve its
+own proposal. A saved password is only used for the address it was saved for: when the host, port or
+user of a connection changes, in a proposal or by hand, the password must be typed again, so a
+proposal cannot redirect a saved password to another server.
+
+This protects you from an agent that can only use this server's tools. An agent that can run shell
+commands as you can edit `config.yaml` directly; approval in the browser is no boundary against it.
+On a machine without a browser (Linux without a graphical session), both tools say so and the agent
+asks you to run `--ui`.
 
 ## Configure
 
@@ -161,6 +200,8 @@ defaults:
 audit:
   file: ~/.local/state/mysql-mcp-server/audit.jsonl
   logSql: true
+setup:
+  agentProposals: false     # let the agent propose connections for you to approve in the browser
 connections:
   local:
     description: Local dev database (docker)

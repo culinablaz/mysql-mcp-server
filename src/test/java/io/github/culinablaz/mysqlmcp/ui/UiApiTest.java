@@ -172,7 +172,10 @@ class UiApiTest {
                     poolSize: 4
                 """);
 
-        api().saveConnection("local", body(connection("local"), "file", "", "local"));
+        Map<String, Object> same = connection("local");
+        same.put("host", "127.0.0.1");
+        same.put("user", "root");
+        api().saveConnection("local", body(same, "file", "", "local"));
 
         assertThat(configText()).doesNotContain("plain-text-pw");
         assertThat(resolvedPassword("local")).isEqualTo("plain-text-pw");

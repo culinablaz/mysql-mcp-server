@@ -2,6 +2,7 @@ package io.github.culinablaz.mysqlmcp.tools;
 
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -59,6 +60,8 @@ public abstract class AbstractTool {
     public CallToolResult call(McpSyncServerExchange exchange, McpSchema.CallToolRequest request) {
         long start = System.nanoTime();
         Invocation call = new Invocation(request.arguments() == null ? Map.of() : request.arguments());
+        call.exchange = exchange;
+        call.progressToken = request.progressToken();
         CallToolResult result;
         String outcome = "ok";
         String error = null;
@@ -130,6 +133,9 @@ public abstract class AbstractTool {
     /** Arguments of one call, plus what the audit line should record about it. */
     protected final class Invocation {
         private final Map<String, Object> args;
+        private McpSyncServerExchange exchange;
+        private Object progressToken;
+        private int progressCount;
         String connectionName;
         ProfileRuntime runtime;
         String statementType;
@@ -195,6 +201,41 @@ public abstract class AbstractTool {
 
         void recordSql(String text) {
             this.sql = text;
+        }
+
+        boolean has(String name) {
+            return args.get(name) != null;
+        }
+
+        List<String> stringList(String name) throws InvalidArgumentException {
+            Object value = args.get(name);
+            if (value == null) {
+                return List.of();
+            }
+            if (!(value instanceof List<?> list)) {
+                throw new InvalidArgumentException("'" + name + "' must be a list of strings.");
+            }
+            List<String> out = new ArrayList<>();
+            for (Object item : list) {
+                if (!(item instanceof String s)) {
+                    throw new InvalidArgumentException("'" + name + "' must be a list of strings.");
+                }
+                out.add(s);
+            }
+            return out;
+        }
+
+        /** Sends a progress notification when the client asked for them; otherwise does nothing. */
+        void progress(String message) {
+            if (exchange == null || progressToken == null) {
+                return;
+            }
+            try {
+                exchange.progressNotification(new McpSchema.ProgressNotification(progressToken,
+                        (double) ++progressCount, null, message, null));
+            } catch (RuntimeException e) {
+                LOG.debug("Could not send a progress notification: {}", e.toString());
+            }
         }
     }
 }

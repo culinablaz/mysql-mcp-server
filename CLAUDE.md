@@ -18,7 +18,7 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 
 | Package | Holds |
 | --- | --- |
-| `app` | `Main`, CLI flags |
+| `app` | `Main`, CLI flags, `LiveConfig` (applies config file changes to the running server) |
 | `config` | Config model, YAML loader and validation, secret resolvers, file permission checks |
 | `db` | Connection registry, HikariCP pools, forced driver settings, session guard, grant check, error scrubbing |
 | `sql` | MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, per-profile policy |
@@ -26,7 +26,7 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 | `tools` | One class per MCP tool, with its schemas |
 | `audit` | JSON-lines audit writer |
 | `mcp` | SDK wiring for the 2025-11-25 stdio server |
-| `ui` | `--ui` setup page: loopback-only HTTP server, config editing, test connection, editor setup |
+| `ui` | Setup page (`--ui`, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, editor setup, agent proposals |
 
 ## Rules every change must keep
 
@@ -52,4 +52,10 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 - **The setup UI stays local and private.** It binds to 127.0.0.1 only; every API call needs the session
   token from the one-time link; Host, Origin and JSON content type are checked; no response ever contains a
   password; page text is set with `textContent` only (the CSP forbids inline code). `UiServerTest` covers this.
+- **The agent never gets the setup page's link** (nor the launch code, nor the session token): `SetupService` hands
+  it to the browser only, and never logs it. Otherwise the agent could approve its own proposals.
+- **A saved password only goes to the address it was saved for.** When host, port or user change, saving and testing
+  need the password typed again (`UiApi.addressChanged`). Do not add a way around this for proposals.
+- **Proposals never carry secrets or access beyond the form's fields** (`ProposeConnectionTool`, `UiApi.propose`).
+  Changes that widen access are flagged and need the user's confirmation.
 - Keep tool descriptions short: `StdioEndToEndIT` caps the read-tier `tools/list` size (about 2k tokens).

@@ -72,6 +72,10 @@ public final class ListConnectionsTool extends AbstractTool {
             }
             text.append('\n');
         }
+        if (connections.isEmpty()) {
+            text.append(context.setup() == SetupHost.NONE ? "No connections are configured."
+                    : "No connections yet. Call open_setup so the user can add one.");
+        }
         return success(text.toString().strip(), Map.of("connections", connections));
     }
 }

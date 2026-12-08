@@ -7,7 +7,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 import io.github.culinablaz.mysqlmcp.config.ConfigException;
@@ -16,12 +18,17 @@ import io.github.culinablaz.mysqlmcp.config.FilePermissions;
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
+import io.github.culinablaz.mysqlmcp.config.SslMode;
 
 /**
  * What the setup UI can do. Passwords only ever travel from the browser to here: no response
  * contains one. A saved password goes into its own file next to the config, readable only by the
  * owner (the way ~/.pgpass or ~/.aws/credentials work), and config.yaml refers to it with
  * {@code file:}, so the config stays safe to show or share.
+ *
+ * <p>A saved password is only ever sent to the address it was saved for: when the host, port or
+ * user of a connection changes, the password must be typed again. That keeps a proposal from the
+ * agent (or a slip in the form) from sending it to another server.
  */
 final class UiApi {
 
@@ -41,22 +48,50 @@ final class UiApi {
         }
     }
 
+    /** Told after every change to the config file. */
+    @FunctionalInterface
+    interface Listener {
+        /** @return connections the running server could not load, with the reason */
+        Map<String, String> saved();
+    }
+
+    private static final String ADDRESS_CHANGED = "The server address or user changed, so the saved password is not "
+            + "used for it. Enter the password.";
+
     private final ConfigDocument doc;
     private final SecretResolver resolver;
     private final ClientSetup client;
     private final Path secretsDir;
+    private final Proposals proposals;
+    private final Listener listener;
+    private final boolean hosted;
 
+    /** The UI of {@code --ui}: no proposals, and servers pick changes up from the file. */
     UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client) {
+        this(doc, resolver, client, null, Map::of, false);
+    }
+
+    /**
+     * @param proposals the agent's proposals, or {@code null} when there is no agent
+     * @param hosted whether this page runs inside an MCP server, which applies saves at once
+     */
+    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Proposals proposals, Listener listener,
+            boolean hosted) {
         this.doc = doc;
         this.resolver = resolver;
         this.client = client;
         this.secretsDir = doc.path().toAbsolutePath().getParent().resolve("secrets");
+        this.proposals = proposals;
+        this.listener = listener;
+        this.hosted = hosted;
     }
 
     // ---------------------------------------------------------------- state
 
     synchronized Map<String, Object> state() {
+        doc.refresh();
         Map<String, Object> out = new LinkedHashMap<>();
+        out.put("hosted", hosted);
         out.put("configPath", doc.path().toAbsolutePath().toString());
         out.put("configExists", doc.exists());
         out.put("loadError", doc.loadError());
@@ -83,6 +118,20 @@ final class UiApi {
         }
         out.put("connections", connections);
         out.put("client", client.describe());
+        out.put("agentProposals", Boolean.TRUE.equals(doc.section("setup").get("agentProposals")));
+        Proposals.Pending p = proposals == null ? null : proposals.current();
+        if (p != null) {
+            Map<String, Object> proposal = new LinkedHashMap<>();
+            proposal.put("id", p.id());
+            proposal.put("name", p.name());
+            proposal.put("edit", p.edit());
+            proposal.put("reason", p.reason());
+            proposal.put("connection", p.connection());
+            proposal.put("changes", p.changes());
+            proposal.put("addressChanged", p.addressChanged());
+            proposal.put("needsConfirmation", p.needsConfirmation());
+            out.put("proposal", proposal);
+        }
         return out;
     }
 
@@ -138,11 +187,17 @@ final class UiApi {
         Map<String, Object> secret = asMap(body.get("secret"));
         String name = str(form.get("name"));
         ConnectionProfile profile = toProfile(name == null || name.isBlank() ? "test" : name, profileMap(form, null));
-        String password = passwordForTest(secret, str(body.get("original")));
+        String password;
+        synchronized (this) {
+            doc.refresh();
+            password = passwordForTest(secret, str(body.get("original")), form);
+        }
+        // Outside the lock: connecting can take a while.
         return ConnectionTester.test(profile, password);
     }
 
-    private String passwordForTest(Map<String, Object> secret, String original) throws ApiException {
+    private String passwordForTest(Map<String, Object> secret, String original, Map<String, Object> form)
+            throws ApiException {
         String typed = str(secret.get("password"));
         if (typed != null && !typed.isEmpty()) {
             return typed;
@@ -160,9 +215,13 @@ final class UiApi {
         if ("none".equals(mode)) {
             return "";
         }
-        Object existing = original == null ? null : asMap(doc.connections().get(original)).get("password");
+        Map<String, Object> saved = original == null ? Map.of() : asMap(doc.connections().get(original));
+        Object existing = saved.get("password");
         if (existing == null) {
             return "";
+        }
+        if (addressChanged(saved, form)) {
+            throw new ApiException(400, ADDRESS_CHANGED);
         }
         try {
             return resolver.resolve(SecretRef.parse(String.valueOf(existing)), "the saved password");
@@ -174,6 +233,18 @@ final class UiApi {
     // ---------------------------------------------------------------- save / delete
 
     synchronized Map<String, Object> saveConnection(String name, Map<String, Object> body) throws ApiException {
+        doc.refresh();
+        Proposals.Pending proposal = null;
+        String proposalId = str(body.get("proposal"));
+        if (proposalId != null) {
+            proposal = proposals == null ? null : proposals.current();
+            if (proposal == null || !proposal.id().equals(proposalId)) {
+                throw new ApiException(409, "This proposal is no longer open: it expired, or the agent replaced it.");
+            }
+            if (proposal.needsConfirmation() && !Boolean.TRUE.equals(body.get("confirmEscalation"))) {
+                throw new ApiException(409, "Tick the box to confirm the highlighted changes first.");
+            }
+        }
         if (name == null || !NAME.matcher(name).matches()) {
             throw new ApiException(400, "Connection names may use letters, digits, '-' and '_' (at most 64 "
                     + "characters, starting with a letter or digit).");
@@ -190,6 +261,8 @@ final class UiApi {
         String typed = str(secret.get("password"));
         boolean newPassword = typed != null && !typed.isEmpty();
         String previousRef = previous.get("password") == null ? null : String.valueOf(previous.get("password"));
+        Map<String, Object> form = asMap(body.get("connection"));
+        boolean addressChanged = previousRef != null && addressChanged(previous, form);
 
         String ref;
         switch (mode == null ? "keep" : mode) {
@@ -202,11 +275,19 @@ final class UiApi {
                 }
                 ref = "${env:" + envName + "}";
             }
-            case "keep" -> ref = previousRef;
+            case "keep" -> {
+                if (addressChanged) {
+                    throw new ApiException(400, ADDRESS_CHANGED);
+                }
+                ref = previousRef;
+            }
             case "none" -> ref = null;
             default -> throw new ApiException(400, "Unknown password storage '" + mode + "'.");
         }
         boolean stored = "file".equals(mode);
+        if (stored && !newPassword && addressChanged) {
+            throw new ApiException(400, ADDRESS_CHANGED);
+        }
         if (stored && !newPassword && !ref.equals(previousRef)) {
             // Renamed, or moved out of config.yaml: carry the saved password over.
             typed = movablePassword(previousRef);
@@ -221,7 +302,7 @@ final class UiApi {
             }
         }
 
-        Map<String, Object> profile = profileMap(asMap(body.get("connection")), ref);
+        Map<String, Object> profile = profileMap(form, ref);
         if (original != null && !original.equals(name)) {
             connections.remove(original);
         }
@@ -238,13 +319,33 @@ final class UiApi {
         if (previousRef != null && !previousRef.equals(ref)) {
             forgetIfUnused(previousRef);
         }
+        Map<String, String> problems = listener.saved();
+        if (proposal != null) {
+            proposals.finish(proposal.id(), new Proposals.Decision("approved", name, str(profile.get("access")),
+                    problems.get(name)));
+        }
+        return saved(name, problems);
+    }
+
+    /** The answer to a save: whether the running server could use the change. */
+    private Map<String, Object> saved(String name, Map<String, String> problems) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("saved", name);
-        out.put("restartHint", "Restart the mysql server in your editor (or the editor) to use the change.");
+        out.put("hosted", hosted);
+        out.put("problems", problems);
         return out;
     }
 
+    /** The user said no to the agent's proposal {@code id}. */
+    synchronized Map<String, Object> rejectProposal(String id) throws ApiException {
+        if (proposals == null || !proposals.finish(id, Proposals.Decision.of("rejected"))) {
+            throw new ApiException(409, "This proposal is no longer open: it expired, or the agent replaced it.");
+        }
+        return Map.of("rejected", true);
+    }
+
     synchronized Map<String, Object> deleteConnection(String name) throws ApiException {
+        doc.refresh();
         Map<String, Object> root = doc.copy();
         Map<String, Object> connections = asMutableMap(root, "connections");
         Object removed = connections.remove(name);
@@ -256,10 +357,12 @@ final class UiApi {
         if (ref != null) {
             forgetIfUnused(String.valueOf(ref));
         }
+        listener.saved();
         return Map.of("deleted", name);
     }
 
     synchronized Map<String, Object> saveSettings(Map<String, Object> body) throws ApiException {
+        doc.refresh();
         Map<String, Object> root = doc.copy();
         Map<String, Object> defaultsIn = asMap(body.get("defaults"));
         Map<String, Object> defaults = new LinkedHashMap<>();
@@ -283,7 +386,21 @@ final class UiApi {
         }
         audit.put("logSql", !Boolean.FALSE.equals(auditIn.get("logSql")));
         root.put("audit", audit);
+        if (body.containsKey("agentProposals")) {
+            Map<String, Object> setup = new LinkedHashMap<>(asMap(root.get("setup")));
+            if (Boolean.TRUE.equals(body.get("agentProposals"))) {
+                setup.put("agentProposals", true);
+            } else {
+                setup.remove("agentProposals");
+            }
+            if (setup.isEmpty()) {
+                root.remove("setup");
+            } else {
+                root.put("setup", setup);
+            }
+        }
         save(root);
+        listener.saved();
         return Map.of("saved", "settings");
     }
 
@@ -293,6 +410,135 @@ final class UiApi {
         } catch (IOException e) {
             throw new ApiException(500, e.getMessage());
         }
+    }
+
+    // ---------------------------------------------------------------- proposals
+
+    private static final List<String> PROPOSAL_KEYS = List.of("description", "host", "port", "user", "database",
+            "access", "schemas", "sslMode", "allowPublicKeyRetrieval");
+
+    /**
+     * Records the agent's proposal for the user to review. Checks it the way a save would, so the
+     * agent hears about mistakes at once rather than the user.
+     */
+    synchronized Proposals.Pending propose(String name, String reason, Map<String, Object> fields) throws ApiException {
+        if (proposals == null) {
+            throw new ApiException(409, "Proposals are not available here.");
+        }
+        doc.refresh();
+        if (doc.loadError() != null) {
+            // Not the error itself: it may quote the file.
+            throw new ApiException(409, "The config file has a problem the user must fix first. Call open_setup so "
+                    + "they can see it.");
+        }
+        if (name == null || !NAME.matcher(name).matches()) {
+            throw new ApiException(400, "Connection names may use letters, digits, '-' and '_' (at most 64 "
+                    + "characters, starting with a letter or digit).");
+        }
+        Map<String, Object> saved = asMap(doc.connections().get(name));
+        boolean edit = doc.connections().containsKey(name);
+        Map<String, Object> before = edit ? describeConnection(name, saved) : new LinkedHashMap<>(Map.of("name", name));
+        Map<String, Object> after = new LinkedHashMap<>(before);
+        for (String key : PROPOSAL_KEYS) {
+            if (fields.containsKey(key)) {
+                after.put(key, fields.get(key));
+            }
+        }
+        // Flags that the proposed access level does not allow go, as they do in the form.
+        String access = Objects.toString(after.get("access"), "read-only");
+        if (!"ddl".equals(access)) {
+            after.remove("allowDrop");
+        }
+        if ("read-only".equals(access)) {
+            after.remove("allowCall");
+        } else {
+            after.remove("requireReadOnlyGrants");
+        }
+        if (!edit) {
+            after.put("password", describeSecret(null));
+        }
+        String ref = saved.get("password") == null ? null : String.valueOf(saved.get("password"));
+        ConnectionProfile proposed = toProfile(name, profileMap(after, ref));
+        ConnectionProfile current = edit ? toProfile(name, saved) : null;
+
+        List<Map<String, Object>> changes = new ArrayList<>();
+        boolean addressChanged = false;
+        boolean escalates = false;
+        for (String key : PROPOSAL_KEYS) {
+            Object from = current == null ? null : value(current, key);
+            Object to = value(proposed, key);
+            if (current != null && Objects.equals(from, to) || current == null && !fields.containsKey(key)) {
+                continue;
+            }
+            String flag = null;
+            if (edit && List.of("host", "port", "user").contains(key)) {
+                flag = "address";
+                addressChanged = true;
+            } else if (escalates(key, current, proposed)) {
+                flag = "escalation";
+                escalates = true;
+            }
+            Map<String, Object> change = new LinkedHashMap<>();
+            change.put("field", key);
+            change.put("from", from);
+            change.put("to", to);
+            change.put("flag", flag);
+            changes.add(change);
+        }
+        if (edit && changes.isEmpty()) {
+            throw new ApiException(400, "That is how connection '" + name + "' is set up already.");
+        }
+        return proposals.add(name, edit, after, reason, changes, addressChanged, escalates);
+    }
+
+    /** A setting as the review shows it. */
+    private static Object value(ConnectionProfile p, String key) {
+        return switch (key) {
+            case "description" -> p.description();
+            case "host" -> p.host();
+            case "port" -> p.port();
+            case "user" -> p.user();
+            case "database" -> p.database();
+            case "access" -> p.access().configName();
+            case "schemas" -> p.schemas();
+            case "sslMode" -> p.sslMode().name();
+            case "allowPublicKeyRetrieval" -> p.allowPublicKeyRetrieval();
+            default -> throw new IllegalArgumentException(key);
+        };
+    }
+
+    /** Whether the change gives the agent more than it had, or makes the login easier to intercept. */
+    private static boolean escalates(String key, ConnectionProfile before, ConnectionProfile after) {
+        return switch (key) {
+            case "access" -> before == null ? after.access() != io.github.culinablaz.mysqlmcp.config.AccessLevel.READ_ONLY
+                    : after.access().ordinal() > before.access().ordinal();
+            case "schemas" -> before != null && !before.schemas().isEmpty()
+                    && (after.schemas().isEmpty() || !lower(before.schemas()).containsAll(lower(after.schemas())));
+            case "sslMode" -> before == null ? after.sslMode() == SslMode.DISABLED
+                    : after.sslMode().ordinal() < before.sslMode().ordinal();
+            case "allowPublicKeyRetrieval" -> after.allowPublicKeyRetrieval();
+            default -> false;
+        };
+    }
+
+    private static List<String> lower(List<String> items) {
+        return items.stream().map(s -> s.toLowerCase(Locale.ROOT)).toList();
+    }
+
+    /** Whether host, port or user in {@code form} differ from the saved connection. */
+    private static boolean addressChanged(Map<String, Object> saved, Map<String, Object> form) {
+        String savedHost = Objects.toString(saved.get("host"), "").strip();
+        String formHost = Objects.toString(form.get("host"), "").strip();
+        Integer savedPort;
+        Integer formPort;
+        try {
+            savedPort = Objects.requireNonNullElse(integer(saved.get("port"), "port"), 3306);
+            formPort = Objects.requireNonNullElse(integer(form.get("port"), "port"), 3306);
+        } catch (ApiException e) {
+            return true;
+        }
+        return !savedHost.equalsIgnoreCase(formHost) || !savedPort.equals(formPort)
+                || !Objects.equals(Objects.toString(saved.get("user"), ""), Objects.toString(form.get("user"), ""));
     }
 
     // ---------------------------------------------------------------- helpers

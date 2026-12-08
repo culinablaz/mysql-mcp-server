@@ -1,0 +1,42 @@
+package io.github.culinablaz.mysqlmcp.tools;
+
+import java.util.Map;
+
+import io.modelcontextprotocol.spec.McpSchema;
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+
+/**
+ * {@code open_setup}: opens the setup page in the user's browser, where they add or change
+ * connections and type passwords. The agent gets neither the link nor anything typed there.
+ */
+public final class OpenSetupTool extends AbstractTool {
+
+    public static final String NAME = "open_setup";
+
+    private static final McpSchema.ToolAnnotations ANNOTATIONS = McpSchema.ToolAnnotations.builder()
+            .readOnlyHint(true).destructiveHint(false).idempotentHint(false).openWorldHint(false).build();
+
+    public OpenSetupTool(ToolContext context) {
+        super(context);
+    }
+
+    @Override
+    public McpSchema.Tool definition() {
+        return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props()))
+                .title("Open setup page")
+                .description("Open the setup page in the user's browser so they can add or change connections and "
+                        + "passwords. You never see what they type; saved changes apply without a restart.")
+                .outputSchema(Schemas.output(Schemas.props("opened", Schemas.type("boolean")), "opened"))
+                .annotations(ANNOTATIONS)
+                .build();
+    }
+
+    @Override
+    protected CallToolResult execute(Invocation call) {
+        try {
+            return success(context.setup().open(), Map.of("opened", true));
+        } catch (SetupHost.UnavailableException e) {
+            return error(e.getMessage());
+        }
+    }
+}

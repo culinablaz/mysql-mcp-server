@@ -127,10 +127,20 @@ class ConfigLoaderTest {
         assertError("connections: {a: {host: db, user: u, sslMode: sometimes}}", "must be one of DISABLED");
         assertError("connections: {a: {host: db, user: u, password: '${env:}'}}", "${env:NAME}");
         assertError("connections: {'bad name': {host: db, user: u}}", "connection names");
-        assertError("connections: {}", "at least one connection");
         assertError("defaults: {maxRows: 0}\nconnections: {a: {host: db, user: u}}", "between 1 and 10000");
         assertError("connections: {a: {host: db, user: u}}\nconnections: {b: {host: db, user: u}}", "not valid YAML");
-        assertError("", "empty");
+        assertError("setup: {agentProposal: true}", "unknown key 'agentProposal'");
+        assertError("setup: {agentProposals: yes please}", "agentProposals");
+    }
+
+    @Test
+    void aConfigWithoutConnectionsIsValidUntilTheFirstOneIsAdded() throws Exception {
+        for (String yaml : new String[] {"", "connections: {}", "audit: {enabled: false}"}) {
+            ServerConfig config = loader.parse(yaml, Path.of("config.yaml"));
+            assertThat(config.connections()).as(yaml).isEmpty();
+            assertThat(config.setup().agentProposals()).as(yaml).isFalse();
+        }
+        assertThat(loader.parse("setup: {agentProposals: true}", Path.of("c")).setup().agentProposals()).isTrue();
     }
 
     @Test

@@ -210,6 +210,27 @@ class UiServerTest {
     }
 
     @Test
+    void everyNewLinkHasItsOwnOneTimeCode() throws IOException {
+        String again = server.newLaunchUrl("proposal=0a1b");
+        Matcher m = Pattern.compile("#code=([A-Za-z0-9_-]+)&proposal=0a1b$").matcher(again);
+        assertThat(m.find()).isTrue();
+        assertThat(m.group(1)).isNotEqualTo(launchCode());
+
+        assertThat(postJson("/api/session", Map.of(), "{\"code\":\"" + m.group(1) + "\"}").status()).isEqualTo(200);
+        assertThat(postJson("/api/session", Map.of(), "{\"code\":\"" + m.group(1) + "\"}").status()).isEqualTo(401);
+        // The first link still works, once.
+        assertThat(postJson("/api/session", Map.of(), "{\"code\":\"" + launchCode() + "\"}").status()).isEqualTo(200);
+    }
+
+    @Test
+    void proposalsCanOnlyBeRejectedWhenOpen() throws IOException {
+        String token = signIn();
+        Response r = postJson("/api/proposals/abc/reject", bearer(token), "{}");
+        assertThat(r.status()).isEqualTo(409);
+        assertThat(postJson("/api/proposals/abc/reject", Map.of(), "{}").status()).isEqualTo(401);
+    }
+
+    @Test
     void otherSitesCannotCallTheApi() throws IOException {
         String token = signIn();
         Map<String, String> foreign = new LinkedHashMap<>(bearer(token));
