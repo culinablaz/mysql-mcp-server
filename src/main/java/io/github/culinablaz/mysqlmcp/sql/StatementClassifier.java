@@ -537,7 +537,7 @@ public final class StatementClassifier {
                     + "of " + inner.label() + ", use explain_query.");
         }
         return new Classification(StatementKind.EXPLAIN, executable, inner.tables(), Set.of(), inner.identifiers(),
-                false, inner, analyze);
+                false, inner, analyze, inner.cteNames());
     }
 
     // ---------------------------------------------------------------- JSqlParser
@@ -554,12 +554,15 @@ public final class StatementClassifier {
             throw new SqlRejectedException("The statement reads as " + kind.label() + " from its keywords but parses as "
                     + parsedKind.label() + ", so it was rejected to be safe.");
         }
-        Set<TableRef> tables = tables(statement, kind, tokens);
-        Set<TableRef> targets = targets(statement, kind, tokens, tables);
+        Set<TableRef> parsed = tables(statement, kind, tokens);
+        Set<TableRef> targets = targets(statement, kind, tokens, parsed);
+        TableScan.Result scan = TableScan.scan(tokens);
+        Set<TableRef> tables = union(parsed, scan);
         boolean dropsData = kind.isDrop()
                 || (kind == StatementKind.ALTER_TABLE && alterDropsSomething(tokens))
                 || ((kind == StatementKind.CREATE_TABLE || kind == StatementKind.CREATE_INDEX) && isOrReplace(tokens));
-        return new Classification(kind, executable, tables, targets, identifiers, dropsData, null, false);
+        return new Classification(kind, executable, tables, targets, identifiers, dropsData, null, false,
+                scan.cteNames());
     }
 
     /**
@@ -700,6 +703,25 @@ public final class StatementClassifier {
             return null;
         }
         return toRefs(names);
+    }
+
+    /**
+     * JSqlParser's tables plus the ones {@link TableScan} finds in the tokens, so a place either
+     * one misses is still checked. Unqualified names of the statement's own CTEs are left out;
+     * the policy checks CTE names against {@code denyTables} separately.
+     */
+    private static Set<TableRef> union(Set<TableRef> parsed, TableScan.Result scan) {
+        if (parsed == null) {
+            return null;
+        }
+        Set<TableRef> all = new LinkedHashSet<>(parsed);
+        for (TableRef ref : scan.tables()) {
+            if (ref.schema() == null && scan.cteNames().contains(ref.name().toLowerCase(java.util.Locale.ROOT))) {
+                continue;
+            }
+            all.add(ref);
+        }
+        return all;
     }
 
     private static Set<TableRef> toRefs(Collection<String> names) {

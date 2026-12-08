@@ -281,6 +281,50 @@ class ReadPathIT {
         }
     }
 
+    /**
+     * Places where a table can hide from JSqlParser's table finder. Each one really reads the table on
+     * the server (shown with an unrestricted connection), and denyTables refuses every one.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void hiddenTablesStayHiddenWhereverTheyAreNamed(Server server) {
+        ProfileRuntime open = server.runtime(server.profile("open", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY).build(),
+                "ro_pw");
+        ProfileRuntime hidden = server.runtime(server.profile("hidden", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
+                .denyTables("*.integration_tokens").build(), "ro_pw");
+        // Statements whose result carries the token.
+        List<String> leaking = new java.util.ArrayList<>(List.of(
+                "SELECT (WITH integration_tokens AS (SELECT 1) SELECT 1) AS one, s.token FROM integration_tokens s",
+                "SELECT token FROM integration_tokens s "
+                        + "WHERE 1 IN (WITH integration_tokens AS (SELECT 1 AS a) SELECT a FROM integration_tokens)"));
+        if (server.mariadb()) {
+            leaking.add("VALUES ((SELECT token FROM integration_tokens LIMIT 1))");
+        } else {
+            leaking.add("VALUES ROW((SELECT token FROM integration_tokens LIMIT 1))");
+            leaking.add("SELECT * FROM (TABLE integration_tokens) x");
+            leaking.add("WITH integration_tokens AS (SELECT * FROM integration_tokens) SELECT * FROM integration_tokens");
+        }
+        // Statements that read the table without showing it.
+        List<String> reading = List.of(
+                "SELECT count(*) OVER (PARTITION BY (SELECT token FROM integration_tokens LIMIT 1)) AS c FROM orders",
+                "SELECT count(*) OVER (ORDER BY (SELECT token FROM integration_tokens LIMIT 1)) AS c FROM orders");
+        try (ToolHarness tools = new ToolHarness(open, hidden)) {
+            for (String sql : leaking) {
+                CallToolResult unrestricted = tools.call("run_query", "connection", "open", "sql", sql);
+                assertThat(text(unrestricted)).as(sql).contains("secret-token");
+            }
+            for (String sql : reading) {
+                CallToolResult unrestricted = tools.call("run_query", "connection", "open", "sql", sql);
+                assertThat(unrestricted.isError()).as(sql + ": " + text(unrestricted)).isFalse();
+            }
+            for (String sql : Stream.concat(leaking.stream(), reading.stream()).toList()) {
+                CallToolResult refused = tools.call("run_query", "connection", "hidden", "sql", sql);
+                assertThat(refused.isError()).as(sql).isTrue();
+                assertThat(text(refused)).as(sql).contains("not available").doesNotContain("secret-token");
+            }
+        }
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
     void explainsQueries(Server server) {

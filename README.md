@@ -44,7 +44,10 @@ Every statement is read twice and both readings must agree:
    `NO_BACKSLASH_ESCAPES` mode is rejected.
 2. JSqlParser parses a copy with every comment removed and every string replaced by a placeholder,
    so it sees exactly the code MySQL will run. Its statement type must match the tokenizer's, and its
-   syntax tree supplies the table names for the data-reach checks.
+   syntax tree supplies the table names for the data-reach checks. A scan of the tokens adds the
+   names in places JSqlParser's table finder skips (a subquery in a window's `OVER (...)`,
+   `VALUES ROW((SELECT ...))`, `(TABLE t)`), and both sets are checked. A CTE may not take the name
+   of a denied table, because outside its own scope that name still means the real table.
 
 | Tool | Accepts |
 | --- | --- |
@@ -64,6 +67,11 @@ and `dry_run` depend on rollback.
 Anything the parser does not understand is rejected. JSqlParser does not cover all MySQL syntax, so
 some valid statements are refused (for example `SELECT HIGH_PRIORITY 1`); the known cases are listed
 as tests in `StatementPolicyCorpusTest`.
+
+`schemas` and `denyTables` decide which tables a statement may read or change and what
+`search_objects` and `describe_table` show. They do not hide names: `SHOW TABLES`, `SHOW TABLE STATUS`
+and `information_schema` still list a denied table and its columns, though never its rows. To hide a
+table completely, leave it out of the account's grants; MySQL then leaves it out of the metadata too.
 
 ## Tools
 

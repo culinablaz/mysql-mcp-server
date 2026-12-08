@@ -123,6 +123,15 @@ public final class SqlPolicy {
     }
 
     private void checkReach(Classification c) throws SqlRejectedException {
+        for (String cte : c.cteNames()) {
+            for (TablePattern pattern : denyTables) {
+                if (pattern.matchesTableName(cte)) {
+                    // Inside its own definition (and outside its scope) the name means the real table.
+                    throw new SqlRejectedException("The CTE name `" + cte + "` matches a table that is not available "
+                            + "on connection '" + connection + "'. Use another name for the CTE.");
+                }
+            }
+        }
         Set<TableRef> tables = c.tables();
         if (tables == null) {
             if (restrictsReach()) {

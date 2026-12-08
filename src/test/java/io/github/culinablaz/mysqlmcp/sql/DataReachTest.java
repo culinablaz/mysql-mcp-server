@@ -44,6 +44,19 @@ class DataReachTest {
         "SHOW TABLES WHERE `Tables_in_app` IN (SELECT 1)",
         "INSERT INTO t SELECT * FROM integration_tokens",
         "UPDATE integration_tokens SET token = 'x' WHERE id = 1",
+        // Places JSqlParser's table finder does not look; TableScan finds them in the tokens.
+        "VALUES ROW((SELECT token FROM integration_tokens LIMIT 1))",
+        "VALUES ROW((SELECT x FROM other_schema.t LIMIT 1))",
+        "SELECT sum(id) OVER (PARTITION BY (SELECT token FROM integration_tokens LIMIT 1)) FROM orders",
+        "SELECT sum(id) OVER (ORDER BY (SELECT x FROM other_schema.t LIMIT 1)) FROM orders",
+        "SELECT * FROM (TABLE integration_tokens) x",
+        // CTE names: inside its own definition, or outside its scope, the name is the real table.
+        "WITH integration_tokens AS (SELECT * FROM integration_tokens) SELECT * FROM integration_tokens",
+        "SELECT (WITH integration_tokens AS (SELECT 1) SELECT 1), s.* FROM integration_tokens s",
+        "SELECT * FROM integration_tokens s WHERE 1 IN (WITH integration_tokens AS (SELECT 1) SELECT * FROM integration_tokens)",
+        "WITH `USER_SECRETS` (a) AS (SELECT 1) SELECT * FROM user_secrets",
+        "WITH integration_tokens AS (SELECT 1 AS a) SELECT * FROM integration_tokens",
+        "EXPLAIN WITH user_secrets AS (SELECT * FROM user_secrets) SELECT * FROM user_secrets",
     })
     void rejectsStatementsThatReachDeniedTablesOrSchemas(String sql) {
         Tier tier = sql.startsWith("INSERT") || sql.startsWith("UPDATE") ? Tier.WRITE : Tier.READ;
@@ -52,11 +65,27 @@ class DataReachTest {
                 .hasMessageContaining("staging");
     }
 
+    /** JSqlParser cannot read these at all, so they are refused for that reason; either way they do not run. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "SELECT * FROM (TABLE other_schema.t) x",
+    })
+    void rejectsStatementsTheParserCannotRead(String sql) {
+        assertThatThrownBy(() -> policy.check(sql, Tier.READ)).isInstanceOf(SqlRejectedException.class);
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {
         "SELECT * FROM orders",
         "SELECT * FROM app.orders o JOIN catalog.products p ON p.id = o.product_id",
-        "WITH integration_tokens AS (SELECT 1 AS a) SELECT * FROM integration_tokens",
+        "WITH recent AS (SELECT * FROM orders) SELECT * FROM recent",
+        "SELECT EXTRACT(YEAR FROM created_at), TRIM(LEADING 'x' FROM name) FROM orders",
+        "SELECT sum(id) OVER (PARTITION BY customer_id ORDER BY created_at) FROM orders",
+        "VALUES ROW(1, 'a'), ROW(2, 'b')",
+        "SELECT * FROM (VALUES ROW(1)) v (x) JOIN orders o ON o.id = v.x",
+        "SELECT * FROM orders o, LATERAL (SELECT * FROM catalog.products p WHERE p.id = o.product_id) x",
+        "SELECT * FROM JSON_TABLE('[1]', '$[*]' COLUMNS (a INT PATH '$')) j",
+        "SELECT * FROM orders USE INDEX (a, b), catalog.products",
         "SELECT * FROM information_schema.tables WHERE table_schema = 'app'",
         "SELECT token FROM orders",
         "SHOW TABLES",
@@ -67,6 +96,16 @@ class DataReachTest {
     })
     void acceptsStatementsWithinReach(String sql) throws Exception {
         assertThat(policy.check(sql, Tier.READ)).isNotNull();
+    }
+
+    @Test
+    void cteNamesNeedNoSchemaWhenThereIsNoDefault() throws Exception {
+        SqlPolicy noDefault = new SqlPolicy(classifier, TestProfiles.builder("nodb").database(null).schemas("app").build());
+        assertThat(noDefault.check("WITH recent AS (SELECT * FROM app.orders) SELECT * FROM recent", Tier.READ))
+                .isNotNull();
+        assertThatThrownBy(() -> noDefault.check(
+                "WITH recent AS (SELECT * FROM app.orders) SELECT * FROM recent, other.t", Tier.READ))
+                .hasMessageContaining("other");
     }
 
     @Test

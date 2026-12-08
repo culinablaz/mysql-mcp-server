@@ -21,7 +21,7 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 | `app` | `Main`, CLI flags |
 | `config` | Config model, YAML loader and validation, secret resolvers, file permission checks |
 | `db` | Connection registry, HikariCP pools, forced driver settings, session guard, grant check, error scrubbing |
-| `sql` | MySQL-faithful lexer, statement classifier (lexer + JSqlParser), per-profile policy |
+| `sql` | MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, per-profile policy |
 | `exec` | Query executor (transaction wrappers, limits), value formatting, text tables |
 | `tools` | One class per MCP tool, with its schemas |
 | `audit` | JSON-lines audit writer |
@@ -33,7 +33,10 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 - **stdout belongs to the protocol.** Never write to `System.out` (Main redirects it to stderr, but do not rely on
   that). Log through SLF4J; logs go to stderr. `StdioEndToEndIT` fails if stdout carries anything but JSON-RPC.
 - **Every new statement type or SQL rule comes with tests** in `StatementPolicyCorpusTest` (accepted and rejected
-  cases), and in `ReadPathIT`/`WritePathIT` when it touches the database.
+  cases), and in `ReadPathIT`/`WritePathIT` when it touches the database. Changes to `schemas`/`denyTables`
+  handling come with cases in `DataReachTest`.
+- **Table names are the union** of JSqlParser's finder and `TableScan`. Never drop the scan to make a statement
+  pass: it covers the places the finder skips.
 - **Fail closed.** If the lexer and JSqlParser disagree, or either cannot read a statement, reject it.
 - **The lexer follows MySQL, not JSqlParser.** Comments, quotes and escapes are decided by `SqlLexer`; JSqlParser
   only ever sees comment-free SQL with string literals replaced by placeholders.
