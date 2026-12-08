@@ -231,6 +231,16 @@ class UiServerTest {
     }
 
     @Test
+    void theLauncherIsChangedOnlyWithTheToken() throws IOException {
+        assertThat(postJson("/api/launcher", Map.of(), "{\"add\":true}").status()).isEqualTo(401);
+        String token = signIn();
+        assertThat(get("/api/state", bearer(token)).body()).contains("\"launcher\":{\"supported\":false");
+        Response r = postJson("/api/launcher", bearer(token), "{\"add\":true}");
+        assertThat(r.status()).isEqualTo(409);
+        assertThat(r.body()).contains("Not available on this system");
+    }
+
+    @Test
     void otherSitesCannotCallTheApi() throws IOException {
         String token = signIn();
         Map<String, String> foreign = new LinkedHashMap<>(bearer(token));

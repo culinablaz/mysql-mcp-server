@@ -149,6 +149,20 @@ choosing "Save it on this computer" for a plain-text password moves it without r
 
 `--ui-port <n>` picks the port, `--no-browser` only prints the link.
 
+**Find it again.** "Add to app launcher" on the Editor setup tab adds a *MySQL MCP Setup* entry that
+opens this page for the same config, with the setup page's icon:
+
+| System | Where it shows up | What is written |
+| --- | --- | --- |
+| Linux and BSD desktops | the app menu | `~/.local/share/applications/mysql-mcp-setup.desktop` and its icon (follows `XDG_DATA_HOME`) |
+| macOS | Launchpad and Spotlight | `~/Applications/MySQL MCP Setup.app`, a small app that runs the jar (no Dock icon) |
+| Windows | the Start menu | a shortcut in your Start menu folder, made by Windows' own shell, with `javaw` (no console window) |
+
+It runs the same `java` and jar as the page you added it from, so after moving or upgrading the jar
+the page shows the entry as out of date; click Update. Remove takes it out again. Everything goes
+into your own folders and nothing needs admin rights. The page it opens stops like any `--ui` run
+(Close, or 30 idle minutes).
+
 **Changes apply without a restart.** A running server checks `config.yaml` every two seconds and
 applies a changed file: new connections can be used at once, changed ones get a new pool (calls
 already running finish on the old one), and the tool list is updated. A file that does not load is

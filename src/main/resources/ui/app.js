@@ -264,6 +264,32 @@
     $('#cursor-btn').textContent = cl.cursorConfigured ? 'Update Cursor' : 'Add to Cursor';
     $('#cursor-snippet').textContent = cl.cursorSnippet;
     $('#claude-command').textContent = cl.claudeCommand;
+    renderLauncher();
+  }
+
+  function renderLauncher() {
+    const l = state.launcher;
+    const badge = $('#launcher-status');
+    const add = $('#launcher-add');
+    const drop = $('#launcher-remove');
+    if (!l.supported) {
+      badge.textContent = 'Not available';
+      badge.className = 'badge';
+      $('#launcher-text').textContent = l.reason;
+      add.disabled = true;
+      drop.hidden = true;
+      $('#launcher-location').textContent = '';
+      return;
+    }
+    const stale = l.installed && l.current === false;
+    badge.textContent = !l.installed ? 'Not added' : stale ? 'Out of date' : 'Added';
+    badge.className = 'badge' + (l.installed && !stale ? ' good' : '');
+    $('#launcher-text').textContent = 'Open this setup page from ' + l.where + ' instead of a terminal. '
+      + 'It opens for this config file.' + (stale ? ' The launcher points at another jar or config; update it.' : '');
+    add.disabled = false;
+    add.textContent = l.installed ? 'Update launcher' : 'Add to app launcher';
+    drop.hidden = !l.installed;
+    $('#launcher-location').textContent = l.installed ? 'Saved as ' + l.location : '';
   }
 
   function renderSettings() {
@@ -693,6 +719,17 @@
         if (!(e instanceof SignedOut)) toast(e.message, 'err');
       }
     });
+    for (const [id, add] of [['#launcher-add', true], ['#launcher-remove', false]]) {
+      $(id).addEventListener('click', async () => {
+        try {
+          const r = await api('POST', '/api/launcher', { add });
+          toast(add ? 'Added. Look for "MySQL MCP Setup" in ' + r.where + '.' : 'Removed the launcher.');
+          await refresh();
+        } catch (e) {
+          if (!(e instanceof SignedOut)) toast(e.message, 'err');
+        }
+      });
+    }
     for (const b of $$('[data-copy]')) {
       b.addEventListener('click', async () => {
         const text = $('#' + b.dataset.copy).textContent;

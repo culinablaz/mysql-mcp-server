@@ -25,6 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
 final class ClientSetup {
 
     static final String SERVER_NAME = "mysql";
+    static final String PLACEHOLDER_JAR = "/path/to/mysql-mcp-server.jar";
     private static final List<String> JVM_FLAGS = List.of("-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1");
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
@@ -44,7 +45,7 @@ final class ClientSetup {
 
     static ClientSetup detect(Path config) {
         String java = ProcessHandle.current().info().command().orElse("java");
-        String jar = "/path/to/mysql-mcp-server.jar";
+        String jar = PLACEHOLDER_JAR;
         try {
             Path location = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
             if (location.toString().endsWith(".jar")) {
@@ -61,6 +62,22 @@ final class ClientSetup {
         List<String> args = new ArrayList<>(JVM_FLAGS);
         args.addAll(List.of("-jar", jar, "--config", config.toString()));
         return args;
+    }
+
+    /** The arguments that open the setup page for the same config, as an app launcher runs them. */
+    List<String> uiArgs() {
+        List<String> args = new ArrayList<>(JVM_FLAGS);
+        args.addAll(List.of("-jar", jar, "--ui", "--config", config.toString()));
+        return args;
+    }
+
+    String java() {
+        return java;
+    }
+
+    /** Whether the server runs from its jar, so there is a command to point a launcher at. */
+    boolean fromJar() {
+        return jar.endsWith(".jar") && !jar.equals(PLACEHOLDER_JAR);
     }
 
     Map<String, Object> describe() {

@@ -21,7 +21,8 @@ public final class SetupUi {
      * and blocks until the UI stops.
      */
     public static int run(Path configFile, int port, boolean openBrowser, PrintStream console) throws IOException {
-        UiApi api = new UiApi(ConfigDocument.load(configFile), new SecretResolver(), ClientSetup.detect(configFile));
+        ClientSetup client = ClientSetup.detect(configFile);
+        UiApi api = new UiApi(ConfigDocument.load(configFile), new SecretResolver(), client, Launcher.detect(client));
         CountDownLatch closed = new CountDownLatch(1);
         UiServer server = UiServer.start(api, port, IDLE_TIMEOUT, closed::countDown);
         Runtime.getRuntime().addShutdownHook(new Thread(server::close, "ui-shutdown"));

@@ -172,8 +172,9 @@ public final class SetupService implements SetupHost, AutoCloseable {
 
     private synchronized UiServer server() {
         if (server == null || server.isClosed()) {
-            UiApi api = new UiApi(ConfigDocument.load(configFile), resolver, ClientSetup.detect(configFile), proposals,
-                    () -> listener.get(), true);
+            ClientSetup client = ClientSetup.detect(configFile);
+            UiApi api = new UiApi(ConfigDocument.load(configFile), resolver, client, Launcher.detect(client),
+                    proposals, () -> listener.get(), true);
             try {
                 server = UiServer.start(api, 0, IDLE_TIMEOUT, () -> { });
             } catch (IOException e) {

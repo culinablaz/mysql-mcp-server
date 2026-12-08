@@ -61,25 +61,32 @@ final class UiApi {
     private final ConfigDocument doc;
     private final SecretResolver resolver;
     private final ClientSetup client;
+    private final Launcher launcher;
     private final Path secretsDir;
     private final Proposals proposals;
     private final Listener listener;
     private final boolean hosted;
 
-    /** The UI of {@code --ui}: no proposals, and servers pick changes up from the file. */
+    /** Without an app launcher (tests). */
     UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client) {
-        this(doc, resolver, client, null, Map::of, false);
+        this(doc, resolver, client, Launcher.none());
+    }
+
+    /** The UI of {@code --ui}: no proposals, and servers pick changes up from the file. */
+    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Launcher launcher) {
+        this(doc, resolver, client, launcher, null, Map::of, false);
     }
 
     /**
      * @param proposals the agent's proposals, or {@code null} when there is no agent
      * @param hosted whether this page runs inside an MCP server, which applies saves at once
      */
-    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Proposals proposals, Listener listener,
-            boolean hosted) {
+    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Launcher launcher, Proposals proposals,
+            Listener listener, boolean hosted) {
         this.doc = doc;
         this.resolver = resolver;
         this.client = client;
+        this.launcher = launcher;
         this.secretsDir = doc.path().toAbsolutePath().getParent().resolve("secrets");
         this.proposals = proposals;
         this.listener = listener;
@@ -118,6 +125,7 @@ final class UiApi {
         }
         out.put("connections", connections);
         out.put("client", client.describe());
+        out.put("launcher", launcher.describe());
         out.put("agentProposals", Boolean.TRUE.equals(doc.section("setup").get("agentProposals")));
         Proposals.Pending p = proposals == null ? null : proposals.current();
         if (p != null) {
@@ -402,6 +410,28 @@ final class UiApi {
         save(root);
         listener.saved();
         return Map.of("saved", "settings");
+    }
+
+    /** Adds ({@code add: true}) or removes the app launcher entry for this setup page. */
+    synchronized Map<String, Object> launcher(Map<String, Object> body) throws ApiException {
+        if (!(body.get("add") instanceof Boolean add)) {
+            throw new ApiException(400, "Say whether to add or remove the launcher.");
+        }
+        String unavailable = launcher.unavailableReason();
+        if (unavailable != null) {
+            throw new ApiException(409, unavailable);
+        }
+        try {
+            if (add) {
+                launcher.install();
+            } else {
+                launcher.uninstall();
+            }
+        } catch (IOException | RuntimeException e) {
+            throw new ApiException(500, (add ? "Could not add the launcher: " : "Could not remove the launcher: ")
+                    + e.getMessage());
+        }
+        return launcher.describe();
     }
 
     Map<String, Object> writeCursor() throws ApiException {

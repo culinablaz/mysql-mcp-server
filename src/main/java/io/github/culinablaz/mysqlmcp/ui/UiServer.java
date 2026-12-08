@@ -228,6 +228,8 @@ public final class UiServer implements AutoCloseable {
                 result = api.saveSettings(body(ex));
             } else if (method.equals("POST") && path.startsWith("/api/proposals/") && path.endsWith("/reject")) {
                 result = api.rejectProposal(path.substring("/api/proposals/".length(), path.length() - "/reject".length()));
+            } else if (method.equals("POST") && path.equals("/api/launcher")) {
+                result = api.launcher(body(ex));
             } else if (method.equals("POST") && path.equals("/api/clients/cursor")) {
                 result = api.writeCursor();
             } else if (method.equals("POST") && path.equals("/api/shutdown")) {

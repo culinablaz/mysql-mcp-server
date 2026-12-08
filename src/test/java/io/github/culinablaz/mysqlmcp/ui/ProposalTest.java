@@ -33,7 +33,7 @@ class ProposalTest {
         config = dir.resolve("config.yaml");
         proposals = new Proposals();
         api = new UiApi(ConfigDocument.load(config), new SecretResolver(Map.of(), Duration.ofSeconds(5), w -> { }),
-                new ClientSetup("java", "/x.jar", config, dir.resolve("mcp.json")), proposals, () -> {
+                new ClientSetup("java", "/x.jar", config, dir.resolve("mcp.json")), Launcher.none(), proposals, () -> {
                     saves.incrementAndGet();
                     return Map.of();
                 }, true);

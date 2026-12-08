@@ -98,6 +98,18 @@
         <pre class="code" id="claude-command"></pre>
         <p class="muted small">Then allow the read tools (<code>mcp__mysql__run_query</code>, <code>mcp__mysql__search_objects</code>, <code>mcp__mysql__describe_table</code>, <code>mcp__mysql__explain_query</code>, <code>mcp__mysql__list_connections</code>, <code>mcp__mysql__open_setup</code>) and keep the write tools on ask.</p>
       </div>
+      <div class="panel" id="launcher-panel">
+        <div class="panel-head">
+          <h2>App launcher</h2>
+          <span class="badge" id="launcher-status"></span>
+        </div>
+        <p class="muted" id="launcher-text"></p>
+        <div class="row-actions">
+          <button class="btn primary" id="launcher-add" type="button">Add to app launcher</button>
+          <button class="btn" id="launcher-remove" type="button">Remove</button>
+        </div>
+        <p class="muted small" id="launcher-location"></p>
+      </div>
     </section>
 
     <section class="view" id="view-settings" hidden>

@@ -26,7 +26,7 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 | `tools` | One class per MCP tool, with its schemas |
 | `audit` | JSON-lines audit writer |
 | `mcp` | SDK wiring for the 2025-11-25 stdio server |
-| `ui` | Setup page (`--ui`, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, editor setup, agent proposals |
+| `ui` | Setup page (`--ui`, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, editor setup, app launcher entry, agent proposals |
 
 ## Rules every change must keep
 
