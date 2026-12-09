@@ -122,11 +122,16 @@ enough.
 java -jar mysql-mcp-server.jar --ui
 ```
 
-This opens a local setup page in your browser: a wizard to add, test, edit and delete connections,
-the default limits and audit settings, and a button that adds the server to Cursor (or the command
-for Claude Code). It writes the same `config.yaml` described below, so you can switch between the UI
-and editing by hand. Every save is checked by the server's own config loader first, and the previous
-file is kept as `config.yaml.bak` (comments are not kept).
+This opens a local setup page: a wizard to add, test, edit and delete connections, the default
+limits and audit settings, and a button that adds the server to Cursor (or the command for Claude
+Code). It writes the same `config.yaml` described below, so you can switch between the UI and editing
+by hand. Every save is checked by the server's own config loader first, and the previous file is kept
+as `config.yaml.bak` (comments are not kept).
+
+**Its own window.** When Chrome, Edge, Chromium or Brave is installed (Edge comes with Windows), the
+page opens in that browser's app mode: a small window of its own without tabs or an address bar, like
+a dialog. Otherwise it opens in a tab of your default browser. Set `BROWSER` to choose the command
+yourself. Close (top right) stops the page and closes the window.
 
 **Passwords.** "Save it on this computer" puts each password in its own file,
 `~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account, and the config
@@ -184,7 +189,8 @@ The agent can bring the setup page up itself, so you do not have to find the rig
   are highlighted and need a tick before you can save. Nothing is saved until you type the password
   and save; Reject tells the agent no. The tool waits up to three minutes for your answer, then
   tells the agent to check `list_connections` later; the proposal stays open for 15 minutes. A new
-  proposal replaces the previous one.
+  proposal replaces the previous one. The window opened for a proposal closes itself once you have
+  saved or rejected it.
 
 The agent never sees the page's link or anything typed there: the server opens the browser itself
 (through `BROWSER` when set) with a fresh one-time code, so the agent cannot sign in and approve its

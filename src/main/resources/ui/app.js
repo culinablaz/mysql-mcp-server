@@ -667,11 +667,13 @@
         body.proposal = wiz.proposal.id;
         body.confirmEscalation = $('#proposal-confirm').checked;
       }
+      const answered = wiz.proposal && wiz.proposal.id === openedFor;
       const r = await api('PUT', '/api/connections/' + encodeURIComponent(c.name), body);
       form().elements.password.value = '';
       $('#wizard').close();
       savedMessage('Saved ' + c.name + '.', r);
       await refresh();
+      if (answered && !Object.keys((r && r.problems) || {}).length) closeSoon();
     } catch (e) {
       if (!(e instanceof SignedOut)) wizardError(e.message);
     } finally {
@@ -686,15 +688,28 @@
 
   async function rejectProposal() {
     if (!wiz.proposal) return;
+    let answered = false;
     try {
       await api('POST', '/api/proposals/' + encodeURIComponent(wiz.proposal.id) + '/reject', {});
       toast('Rejected. The agent has been told.');
+      answered = wiz.proposal.id === openedFor;
     } catch (e) {
       if (e instanceof SignedOut) return;
       toast(e.message, 'err');
     }
     closeWizard();
     await refresh().catch(() => {});
+    if (answered) closeSoon();
+  }
+
+  /**
+   * A window opened for one proposal is done once it is answered: close it like a dialog, after
+   * the message has been read. Browsers only let a page close a window that opened on it directly;
+   * elsewhere this does nothing and the page stays.
+   */
+  function closeSoon() {
+    openedFor = null;
+    setTimeout(() => window.close(), 1800);
   }
 
   // ------------------------------------------------------------------ events
@@ -708,6 +723,7 @@
       try { await api('POST', '/api/shutdown', {}); } catch { /* already stopped */ }
       storageSet(TOKEN_KEY, null);
       showView('stopped');
+      window.close();
     });
 
     $('#cursor-btn').addEventListener('click', async () => {
