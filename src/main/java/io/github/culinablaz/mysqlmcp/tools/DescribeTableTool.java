@@ -132,7 +132,8 @@ public final class DescribeTableTool extends AbstractTool {
             String name = String.valueOf(c.get("name"));
             if (policy.isMasked(name)) {
                 c.put("masked", true);
-                c.computeIfPresent("default", (k, v) -> "***");
+                // MariaDB reports "no default" as the text NULL, which reveals nothing.
+                c.computeIfPresent("default", (k, v) -> "NULL".equals(v) ? v : "***");
                 names.add(name);
             }
         }

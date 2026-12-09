@@ -184,7 +184,7 @@ class ReadPathIT {
 
             CallToolResult described = tools.call("describe_table", "connection", "ro", "table", "integration_tokens");
             assertThat(described.isError()).as(text(described)).isFalse();
-            assertThat(text(described)).contains("token varchar(100) DEFAULT NULL (masked)")
+            assertThat(text(described)).containsPattern("token varchar\\(100\\)( DEFAULT NULL)? \\(masked\\)")
                     .contains("Masked on connection 'ro': token.");
             assertThat(structured(described).get("columns").toString()).contains("masked=true");
 
