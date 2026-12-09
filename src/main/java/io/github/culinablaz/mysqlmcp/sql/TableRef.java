@@ -15,10 +15,6 @@ public record TableRef(String schema, String name) {
         return schema != null ? schema : defaultSchema;
     }
 
-    public TableRef withDefaultSchema(String defaultSchema) {
-        return schema != null || defaultSchema == null ? this : new TableRef(defaultSchema, name);
-    }
-
     /**
      * Parses a name such as {@code t}, {@code db.t} or {@code `my db`.`t`} as printed by
      * JSqlParser. Returns {@code null} when the text is not a one- or two-part name.

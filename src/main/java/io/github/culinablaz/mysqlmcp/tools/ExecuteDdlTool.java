@@ -42,14 +42,6 @@ public final class ExecuteDdlTool extends AbstractTool {
                 .title("Execute DDL")
                 .description("Create, alter, drop, truncate or rename a table, view or index. " + NOTE
                         + " If the user expects to undo it, tell them before running it.")
-                .outputSchema(Schemas.output(Schemas.props(
-                        "success", Schemas.type("boolean"),
-                        "statementType", Schemas.type("string"),
-                        "warnings", Schemas.arrayOf(Schemas.type("string")),
-                        "note", Schemas.type("string"),
-                        "elapsedMs", Schemas.type("integer"),
-                        "approval", Schemas.type("string"),
-                        "userNote", Schemas.type("string")), "success", "note"))
                 .annotations(DESTRUCTIVE)
                 .build();
     }
@@ -79,7 +71,7 @@ public final class ExecuteDdlTool extends AbstractTool {
                 structured.put("statementType", c.label());
                 structured.put("note", message);
                 structured.putAll(UserApproval.refusedStructured(approval));
-                return success(message, structured);
+                return success(structured);
             }
             call.statementType = c.label() + " (approved)";
         }
@@ -94,19 +86,13 @@ public final class ExecuteDdlTool extends AbstractTool {
                 + "which connection '" + runtime.name() + "' does not allow.";
         structured.put("note", note);
         structured.put("elapsedMs", elapsedMs);
-        StringBuilder text = new StringBuilder();
         if (approval != null) {
             structured.put("approval", "approved");
             if (approval.note() != null) {
                 structured.put("userNote", approval.note());
             }
-            text.append(UserApproval.approvedLine(approval));
         }
-        text.append(c.label()).append(" done in ").append(elapsedMs).append(" ms. ").append(note);
-        for (String w : warnings) {
-            text.append("\nWarning: ").append(w);
-        }
-        return success(text.toString(), structured);
+        return success(structured);
     }
 
     /** "Tables it changes: app.orders (about 1200 rows)." from the server's row estimates. */

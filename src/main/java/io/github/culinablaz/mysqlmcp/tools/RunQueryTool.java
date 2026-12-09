@@ -6,7 +6,6 @@ import java.util.List;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.exec.QueryResult;
-import io.github.culinablaz.mysqlmcp.exec.TextTable;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.Tier;
@@ -36,7 +35,6 @@ public final class RunQueryTool extends AbstractTool {
                 .title("Run read-only query")
                 .description("Run one read-only SQL statement. Always add LIMIT. Rows come back as arrays in "
                         + "column order; BIGINT and DECIMAL as strings.")
-                .outputSchema(Outputs.ROWS)
                 .annotations(READ_ONLY)
                 .build();
     }
@@ -53,6 +51,6 @@ public final class RunQueryTool extends AbstractTool {
         call.statementType = c.label();
         QueryResult result = context.executor().query(runtime, c, maxRows);
         call.rows = (long) result.rowCount();
-        return success(TextTable.render(result), result.toStructured());
+        return data(result.toStructured());
     }
 }

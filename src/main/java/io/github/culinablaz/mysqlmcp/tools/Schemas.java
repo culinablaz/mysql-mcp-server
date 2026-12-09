@@ -36,17 +36,6 @@ final class Schemas {
         return out;
     }
 
-    /** An output object schema; extra properties are allowed so the server can add fields later. */
-    static Map<String, Object> output(Map<String, Object> properties, String... required) {
-        Map<String, Object> s = new LinkedHashMap<>();
-        s.put("type", "object");
-        s.put("properties", properties);
-        if (required.length > 0) {
-            s.put("required", List.of(required));
-        }
-        return s;
-    }
-
     static Map<String, Object> props(Object... keyValues) {
         Map<String, Object> m = new LinkedHashMap<>();
         for (int i = 0; i < keyValues.length; i += 2) {
@@ -73,14 +62,6 @@ final class Schemas {
 
     static Map<String, Object> bool(String description) {
         return withDescription(Map.of("type", "boolean"), description);
-    }
-
-    static Map<String, Object> type(String type) {
-        return Map.of("type", type);
-    }
-
-    static Map<String, Object> arrayOf(Map<String, Object> items) {
-        return Map.of("type", "array", "items", items);
     }
 
     private static Map<String, Object> withDescription(Map<String, Object> base, String description) {

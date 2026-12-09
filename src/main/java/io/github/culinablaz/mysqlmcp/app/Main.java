@@ -55,8 +55,6 @@ public final class Main {
     static final int GRANT_CHECK_FAILED = 77;
 
     private static final Duration STARTUP_PROBE_WAIT = Duration.ofSeconds(3);
-    /** How long propose_connection waits for the user before it answers "pending". */
-    private static final Duration PROPOSAL_WAIT = Duration.ofMinutes(3);
     /** How often the config file is checked; a change applies after two equal checks (about a second). */
     private static final Duration CONFIG_POLL = Duration.ofMillis(500);
 
@@ -104,7 +102,7 @@ public final class Main {
         Path configFile = cli.config() != null ? Paths.expandHome(cli.config()) : Paths.defaultConfigFile();
         ServerConfig config;
         ConnectionRegistry registry;
-        ServerNotices notices = ServerNotices.forRunningJar();
+        ServerNotices notices = new ServerNotices();
         SecretResolver secrets = new SecretResolver();
         StatementClassifier classifier = new StatementClassifier();
         try {
@@ -149,8 +147,7 @@ public final class Main {
             return CONFIG_ERROR;
         }
 
-        SetupService setup = new SetupService(configFile, secrets, Browser.system(), PROPOSAL_WAIT);
-        setup.proposalsEnabled(config.setup().agentProposals());
+        SetupService setup = new SetupService(configFile, secrets, Browser.system());
         ToolContext context = new ToolContext(registry, new QueryExecutor(), audit, setup, notices);
         List<AbstractTool> tools = Tools.create(context);
         CountDownLatch inputClosed = new CountDownLatch(1);

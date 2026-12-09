@@ -25,10 +25,6 @@ public final class GlobPattern {
         return value != null && regex.matcher(value).matches();
     }
 
-    public boolean matchesEverything() {
-        return source.chars().allMatch(c -> c == '*');
-    }
-
     @Override
     public String toString() {
         return source;

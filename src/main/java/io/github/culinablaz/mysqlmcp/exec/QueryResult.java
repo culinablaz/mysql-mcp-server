@@ -52,9 +52,13 @@ public record QueryResult(List<ColumnInfo> columns, List<List<Object>> rows, boo
                 + (n + 1) + ", " + n + "), SUBSTRING(" + col + ", " + (2 * n + 1) + ", " + n + "), and so on.";
     }
 
-    /** The notes that go with the rows: masked values, then cut text. */
+    /** The notes that go with the rows: truncation, masked values, then cut text. */
     public List<String> notes() {
-        List<String> notes = new ArrayList<>(2);
+        List<String> notes = new ArrayList<>(3);
+        if (truncated) {
+            notes.add("More rows exist: the " + ("size".equals(truncatedBy) ? "response size" : "row")
+                    + " limit cut the result. Add LIMIT or narrow the query.");
+        }
         if (maskNote() != null) {
             notes.add(maskNote());
         }
@@ -66,7 +70,7 @@ public record QueryResult(List<ColumnInfo> columns, List<List<Object>> rows, boo
 
     private static final java.util.regex.Pattern SIMPLE_NAME = java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
 
-    /** Structured content shaped as {@code {columns, rows, truncated, rowCount, elapsedMs}}. */
+    /** The result as a map shaped as {@code {columns, rows, truncated, rowCount, elapsedMs}}. */
     public Map<String, Object> toStructured() {
         Map<String, Object> out = new LinkedHashMap<>();
         List<Map<String, Object>> cols = new ArrayList<>();

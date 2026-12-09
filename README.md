@@ -20,7 +20,7 @@ every statement before it runs, and asks you before anything changes.
   side by side, and say yes or no.
 - **Secrets stay out of the chat.** Block a table's rows while its structure stays visible, and mask
   columns like `password` or `api_key`. Your agent can review the schema for you (names and types
-  only, never rows) and propose what to protect; you approve.
+  only, never rows) and suggest what to protect; you add it.
 - **Tunnels built in.** Reach a database through `kubectl port-forward`, `ssh -L` or
   `cloud-sql-proxy`; the server starts the tunnel when needed and stops it when idle.
 - **MySQL 8.0 and 8.4, MariaDB 10.11 and 11.4**, detected automatically.
@@ -59,7 +59,7 @@ You need Java 21 or newer (and Maven 3.9 to build the jar).
 
 4. **Ask your agent** something like *"What tables are in the shop database?"* While nothing on a
    connection is masked or blocked, the agent offers to review its schema for columns that may hold
-   secrets, and proposes what to protect.
+   secrets, and suggests what to protect.
 
 ## Coming back later
 
@@ -69,10 +69,6 @@ You need Java 21 or newer (and Maven 3.9 to build the jar).
   editor again.
 - **Use another editor:** open the setup page and click **Add** next to it. All your editors share
   the same jar and the same connections.
-- **Or let the agent fill in the form:** tell it what you know ("add staging through kubectl, ns
-  db-proxy, user dev-user-1"). It suggests the connection, tunnel included; the page opens with that
-  suggestion, and nothing is saved until you check it, type the password and save. To turn this off,
-  untick *Let the agent propose connections* under **Settings**.
 - **Upgraded or moved the jar?** Open the setup page from the new jar. The Editors tab marks your
   editors "update it"; click **Update**.
 
@@ -84,14 +80,12 @@ You need Java 21 or newer (and Maven 3.9 to build the jar).
 | `search_objects` | Finds databases, tables, columns, indexes and routines |
 | `describe_table` | Columns, keys, indexes and foreign keys of one table |
 | `run_query` | Runs one `SELECT`, `SHOW`, `DESCRIBE` or `EXPLAIN`, always rolled back |
-| `explain_query` | The query plan |
 | `execute_write` | `INSERT`, `UPDATE`, `DELETE`, only on connections that allow writes; you approve each change |
 | `execute_ddl` | Schema changes, only on connections that allow them |
 | `open_setup` | Opens the setup page on your screen (the agent never gets its link) |
-| `propose_connection` | Suggests a connection, blocked tables or masks, for you to approve |
 
 Plus the `review_privacy` prompt: the agent looks through a connection's schema for secrets and
-proposes masks. Details in [docs/tools.md](docs/tools.md).
+suggests masks. Details in [docs/tools.md](docs/tools.md).
 
 ## How it keeps your data safe
 
@@ -107,7 +101,7 @@ the design choices behind them, and where the protection ends.
 
 ## Documentation
 
-- [Setup](docs/setup.md): the setup page, each editor, setting it up by hand, agent proposals
+- [Setup](docs/setup.md): the setup page, each editor, setting it up by hand
 - [Configuration](docs/configuration.md): the config file, tunnels, password references, MySQL accounts,
   audit log, command-line flags
 - [Tools](docs/tools.md): every tool's inputs and results

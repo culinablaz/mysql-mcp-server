@@ -48,11 +48,6 @@ public enum StatementKind {
         return this == SELECT || this == TABLE || this == VALUES;
     }
 
-    /** INSERT, REPLACE, UPDATE and DELETE. */
-    public boolean isDml() {
-        return this == INSERT || this == REPLACE || this == UPDATE || this == DELETE;
-    }
-
     /** Statements that destroy data or objects and therefore need {@code allowDrop}. */
     public boolean isDrop() {
         return this == DROP_TABLE || this == DROP_VIEW || this == DROP_INDEX || this == TRUNCATE;

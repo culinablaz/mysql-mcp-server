@@ -223,14 +223,6 @@ class UiServerTest {
     }
 
     @Test
-    void proposalsCanOnlyBeRejectedWhenOpen() throws IOException {
-        String token = signIn();
-        Response r = postJson("/api/proposals/abc/reject", bearer(token), "{}");
-        assertThat(r.status()).isEqualTo(409);
-        assertThat(postJson("/api/proposals/abc/reject", Map.of(), "{}").status()).isEqualTo(401);
-    }
-
-    @Test
     void editorsAreChangedOnlyWithTheToken() throws IOException {
         assertThat(postJson("/api/editors/cursor", Map.of(), "{\"action\":\"add\"}").status()).isEqualTo(401);
         assertThat(dir.resolve("home/.cursor/mcp.json")).doesNotExist();

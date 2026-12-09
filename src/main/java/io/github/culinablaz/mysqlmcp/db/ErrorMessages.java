@@ -44,7 +44,7 @@ public final class ErrorMessages {
         String message;
         if (e instanceof SQLTimeoutException || code == 3024 || code == 1969) { // 1969: MariaDB max_statement_time
             message = "The statement ran longer than " + profile.limits().queryTimeoutSeconds()
-                    + " seconds and was stopped. Narrow it with WHERE or LIMIT, or check the plan with explain_query.";
+                    + " seconds and was stopped. Narrow it with WHERE or LIMIT, or check the plan with EXPLAIN in run_query.";
         } else if (code == 1175) {
             message = "sql_safe_updates refused an UPDATE or DELETE whose WHERE clause does not use a key column. "
                     + "Add a WHERE condition on a key column, or a LIMIT.";

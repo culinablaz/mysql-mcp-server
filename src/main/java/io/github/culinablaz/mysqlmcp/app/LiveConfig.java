@@ -148,7 +148,6 @@ final class LiveConfig implements AutoCloseable {
         running = config;
         seen = observe(text);
         ConnectionRegistry.Update update = registry.update(config, secrets, classifier);
-        setup.proposalsEnabled(config.setup().agentProposals());
         int toolChanges = applyTools(Tools.create(context));
         if (update.changed() || toolChanges > 0) {
             LOG.info("Config reloaded: {} connection(s){}{}", registry.all().size(),

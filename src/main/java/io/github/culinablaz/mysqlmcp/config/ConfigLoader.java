@@ -35,7 +35,6 @@ public final class ConfigLoader {
     private static final Pattern HOST = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,252}|\\[?[0-9A-Fa-f:.]{2,45}]?");
 
     private static final Set<String> ROOT_KEYS = Set.of("defaults", "audit", "setup", "connections");
-    private static final Set<String> SETUP_KEYS = Set.of("agentProposals");
     private static final Set<String> LIMIT_KEYS = Set.of("maxRows", "maxCellChars", "maxResponseKb",
             "queryTimeoutSeconds", "lockWaitTimeoutSeconds", "maxAffectedRows");
     private static final Set<String> AUDIT_KEYS = Set.of("enabled", "file", "logSql");
@@ -89,12 +88,15 @@ public final class ConfigLoader {
 
         Limits defaults = limits(root.get("defaults"), "defaults", Limits.BUILT_IN);
         AuditConfig audit = audit(root.get("audit"));
-        SetupConfig setup = setup(root.get("setup"));
+        if (root.has("setup")) {
+            // setup.agentProposals was its only key: the agent no longer proposes connections.
+            warnings.accept("setup is no longer used: the agent cannot propose connections any more. Remove it.");
+        }
 
         JsonNode connections = root.get("connections");
         Map<String, ConnectionProfile> profiles = new LinkedHashMap<>();
         if (connections == null || connections.isNull()) {
-            return new ServerConfig(source, defaults, audit, setup, profiles);
+            return new ServerConfig(source, defaults, audit, profiles);
         }
         requireObject(connections, "connections");
         for (Map.Entry<String, JsonNode> entry : connections.properties()) {
@@ -106,7 +108,7 @@ public final class ConfigLoader {
             }
             profiles.put(name, profile(name, entry.getValue(), path, defaults));
         }
-        return new ServerConfig(source, defaults, audit, setup, profiles);
+        return new ServerConfig(source, defaults, audit, profiles);
     }
 
     private ConnectionProfile profile(String name, JsonNode node, String path, Limits defaults)
@@ -273,15 +275,6 @@ public final class ConfigLoader {
     }
 
     // ---- small typed accessors with path-aware messages ----
-
-    private static SetupConfig setup(JsonNode node) throws ConfigException {
-        if (node == null || node.isNull()) {
-            return SetupConfig.defaults();
-        }
-        requireObject(node, "setup");
-        checkKeys(node, "setup", SETUP_KEYS);
-        return new SetupConfig(optBool(node, "agentProposals", "setup", true));
-    }
 
     private static void requireObject(JsonNode node, String path) throws ConfigException {
         if (!node.isObject()) {

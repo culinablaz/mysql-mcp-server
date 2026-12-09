@@ -40,7 +40,7 @@ final class ClientSetup {
     private static final List<String> JVM_FLAGS = List.of("-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1");
     /** Tools Claude Code may run without asking: they read, or open the setup page where the user decides. */
     static final List<String> CLAUDE_ALLOWED = List.of("list_connections", "search_objects", "describe_table",
-            "run_query", "explain_query", "open_setup", "propose_connection");
+            "run_query", "open_setup");
     private static final JsonMapper JSON = JsonMapper.builder()
             .enable(JsonReadFeature.ALLOW_JAVA_COMMENTS, JsonReadFeature.ALLOW_TRAILING_COMMA).build();
     private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {

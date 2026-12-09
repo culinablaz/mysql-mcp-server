@@ -51,7 +51,9 @@ public final class QueryExecutor {
     /** Runs a classified read and returns its rows. */
     public QueryResult query(ProfileRuntime runtime, Classification c, int maxRows)
             throws SQLException, ConnectionUnavailableException {
-        ResultReader reader = reader(runtime.profile(), maxRows);
+        // A plan is one long text cell (FORMAT=TREE or JSON): only the response size limit cuts it.
+        ResultReader reader = c.kind() == StatementKind.EXPLAIN ? reader(runtime.profile(), maxRows,
+                runtime.profile().limits().maxResponseBytes()) : reader(runtime.profile(), maxRows);
         return inReadTransaction(runtime, connection -> {
             try (Statement s = connection.createStatement()) {
                 prepare(s, runtime.profile().limits());
@@ -97,15 +99,10 @@ public final class QueryExecutor {
      */
     public <T> T inReadTransaction(ProfileRuntime runtime, ReadWork<T> work)
             throws SQLException, ConnectionUnavailableException {
-        return inRolledBackTransaction(runtime, true, work);
-    }
-
-    private <T> T inRolledBackTransaction(ProfileRuntime runtime, boolean readOnly, ReadWork<T> work)
-            throws SQLException, ConnectionUnavailableException {
         try (Connection connection = runtime.borrow()) {
-            SessionGuard.apply(connection, runtime.profile().limits(), readOnly, runtime.flavor());
+            SessionGuard.apply(connection, runtime.profile().limits(), true, runtime.flavor());
             try (Statement s = connection.createStatement()) {
-                s.execute(readOnly ? "START TRANSACTION READ ONLY" : "START TRANSACTION");
+                s.execute("START TRANSACTION READ ONLY");
             }
             try {
                 return work.run(connection);
@@ -113,36 +110,6 @@ public final class QueryExecutor {
                 rollback(runtime, connection);
             }
         }
-    }
-
-    /**
-     * Runs EXPLAIN text built by explain_query and joins the plan rows into one string. MySQL
-     * refuses EXPLAIN of INSERT, UPDATE or DELETE inside a read-only transaction, so those run in
-     * a read-write transaction that is always rolled back ({@code readOnly = false}).
-     */
-    public String explain(ProfileRuntime runtime, String explainSql, boolean readOnly)
-            throws SQLException, ConnectionUnavailableException {
-        return inRolledBackTransaction(runtime, readOnly, connection -> {
-            try (Statement s = connection.createStatement()) {
-                prepare(s, runtime.profile().limits());
-                StringBuilder plan = new StringBuilder();
-                try (ResultSet rs = s.executeQuery(explainSql)) {
-                    int columns = rs.getMetaData().getColumnCount();
-                    while (rs.next()) {
-                        if (columns == 1) {
-                            plan.append(rs.getString(1)).append('\n');
-                        } else {
-                            for (int i = 1; i <= columns; i++) {
-                                plan.append(i > 1 ? " | " : "").append(rs.getMetaData().getColumnLabel(i)).append('=')
-                                        .append(rs.getString(i));
-                            }
-                            plan.append('\n');
-                        }
-                    }
-                }
-                return plan.toString().strip();
-            }
-        });
     }
 
     /**
@@ -289,14 +256,12 @@ public final class QueryExecutor {
     }
 
     private static ResultReader reader(ConnectionProfile profile, int maxRows) {
-        Limits limits = profile.limits();
-        List<GlobPattern> mask = profile.maskColumns().stream().map(GlobPattern::new).toList();
-        // Rows appear twice in a tool result (structured and as text), so each copy gets half.
-        return new ResultReader(maxRows, limits.maxCellChars(), limits.maxResponseBytes() / 2, mask);
+        return reader(profile, maxRows, profile.limits().maxCellChars());
     }
 
-    /** A reader with the profile's limits, for callers that run several queries in one transaction. */
-    public static ResultReader readerFor(ConnectionProfile profile, int maxRows) {
-        return reader(profile, maxRows);
+    private static ResultReader reader(ConnectionProfile profile, int maxRows, int maxCellChars) {
+        Limits limits = profile.limits();
+        List<GlobPattern> mask = profile.maskColumns().stream().map(GlobPattern::new).toList();
+        return new ResultReader(maxRows, maxCellChars, limits.maxResponseBytes(), mask);
     }
 }

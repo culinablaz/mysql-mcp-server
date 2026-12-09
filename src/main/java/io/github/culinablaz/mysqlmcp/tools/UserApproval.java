@@ -99,12 +99,7 @@ final class UserApproval {
         };
     }
 
-    /** How an approved change's result starts: the agent reads the user's note, quoted as theirs. */
-    static String approvedLine(Outcome o) {
-        return o.note() == null ? "The user approved it. " : "The user approved it. Their note: \"" + o.note() + "\" ";
-    }
-
-    /** Fields for the structured result of a change that did not run. */
+    /** Fields for the result of a change that did not run. */
     static Map<String, Object> refusedStructured(Outcome o) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("approval", o.status());

@@ -220,7 +220,7 @@ class ClientSetupTest {
         Map<?, ?> written = json(settings);
         Map<?, ?> perms = (Map<?, ?>) written.get("permissions");
         assertThat(written.get("theme")).isEqualTo("dark");
-        assertThat(strings(perms.get("allow"))).contains("Bash(ls)", "mcp__mysql__run_query", "mcp__mysql__propose_connection")
+        assertThat(strings(perms.get("allow"))).contains("Bash(ls)", "mcp__mysql__run_query", "mcp__mysql__open_setup")
                 .doesNotContain("mcp__mysql__execute_write", "mcp__mysql__execute_ddl");
         assertThat(strings(perms.get("deny"))).containsExactly("Read(~/.config/mysql-mcp-server/secrets/**)");
 

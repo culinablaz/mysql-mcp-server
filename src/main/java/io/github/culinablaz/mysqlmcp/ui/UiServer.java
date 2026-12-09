@@ -123,7 +123,7 @@ public final class UiServer implements AutoCloseable {
     /**
      * A new one-time link, for opening the page again while it runs.
      *
-     * @param extra more fragment parameters, such as {@code proposal=ID}, or {@code null}
+     * @param extra more fragment parameters, such as {@code change=ID}, or {@code null}
      */
     public synchronized String newLaunchUrl(String extra) {
         Instant now = Instant.now();
@@ -135,10 +135,6 @@ public final class UiServer implements AutoCloseable {
 
     public boolean isClosed() {
         return closed.get();
-    }
-
-    UiApi api() {
-        return api;
     }
 
     public int port() {
@@ -230,8 +226,6 @@ public final class UiServer implements AutoCloseable {
                 result = api.confirmConfig(String.valueOf(body(ex).get("id")));
             } else if (method.equals("POST") && path.equals("/api/config/undo")) {
                 result = api.undoConfig();
-            } else if (method.equals("POST") && path.startsWith("/api/proposals/") && path.endsWith("/reject")) {
-                result = api.rejectProposal(path.substring("/api/proposals/".length(), path.length() - "/reject".length()));
             } else if (method.equals("GET") && path.startsWith("/api/changes/")) {
                 result = api.change(path.substring("/api/changes/".length()));
             } else if (method.equals("POST") && path.startsWith("/api/changes/") && path.endsWith("/approve")) {
