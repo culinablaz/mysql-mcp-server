@@ -20,6 +20,7 @@ import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.db.SessionGuard;
+import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
@@ -146,10 +147,20 @@ public final class QueryExecutor {
 
     /**
      * Runs a classified write in its own transaction. It is rolled back when it changes more than
-     * {@code maxAffectedRows} rows, and always on a dry run.
+     * {@code maxAffectedRows} rows, and always on a dry run, which also shows what it would change.
      */
     public WriteResult write(ProfileRuntime runtime, Classification c, int maxAffectedRows, boolean dryRun)
             throws SQLException, ConnectionUnavailableException, SqlRejectedException {
+        return write(runtime, c, maxAffectedRows, dryRun, -1);
+    }
+
+    /**
+     * Like {@link #write(ProfileRuntime, Classification, int, boolean)}; with {@code expectedAffected}
+     * of 0 or more, the change is also rolled back unless it changes exactly that many rows (the
+     * number the user approved after a dry run).
+     */
+    public WriteResult write(ProfileRuntime runtime, Classification c, int maxAffectedRows, boolean dryRun,
+            long expectedAffected) throws SQLException, ConnectionUnavailableException, SqlRejectedException {
         ConnectionProfile profile = runtime.profile();
         try (Connection connection = runtime.borrow()) {
             SessionGuard.apply(connection, profile.limits(), false, runtime.flavor());
@@ -159,6 +170,10 @@ public final class QueryExecutor {
                 s.execute("START TRANSACTION");
                 boolean finished = false;
                 try {
+                    PreviewCapture preview = dryRun ? new PreviewCapture(connection, profile, ChangeShape.of(c)) : null;
+                    if (preview != null) {
+                        preview.before();
+                    }
                     long start = System.nanoTime();
                     long affected;
                     List<String> keys = new ArrayList<>();
@@ -183,10 +198,19 @@ public final class QueryExecutor {
                                 + profile.limits().maxAffectedRows() + ").", elapsedMs);
                     }
                     if (dryRun) {
+                        ChangePreview shown = preview.after(affected, keys);
                         s.execute("ROLLBACK");
                         finished = true;
                         return new WriteResult(affected, keys, false, true, "Dry run: " + affected
-                                + (affected == 1 ? " row" : " rows") + " would change. Rolled back.", elapsedMs);
+                                + (affected == 1 ? " row" : " rows") + " would change. Rolled back.", elapsedMs, shown);
+                    }
+                    if (expectedAffected >= 0 && affected != expectedAffected) {
+                        s.execute("ROLLBACK");
+                        finished = true;
+                        return new WriteResult(affected, List.of(), false, false, "Rolled back: it now changes "
+                                + affected + (affected == 1 ? " row" : " rows") + ", but the user approved "
+                                + expectedAffected + ". The data changed in between, so nothing was changed. Run it "
+                                + "again to ask the user again.", elapsedMs);
                     }
                     s.execute("COMMIT");
                     finished = true;

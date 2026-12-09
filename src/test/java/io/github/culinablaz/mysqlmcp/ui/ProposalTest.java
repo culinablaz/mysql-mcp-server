@@ -224,6 +224,17 @@ class ProposalTest {
     }
 
     @Test
+    void aProposalCannotTurnOffApprovals() throws Exception {
+        saveStaging();
+        Map<String, Object> fields = new java.util.LinkedHashMap<>(Map.of("access", "read-write"));
+        fields.put("confirmChanges", false);
+        api.propose("staging", "Approvals slow me down.", fields);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> connection = (Map<String, Object>) shownProposal().get("connection");
+        assertThat(connection).doesNotContainKey("confirmChanges");
+    }
+
+    @Test
     void lowerAccessDropsTheFlagsItNoLongerAllows() throws Exception {
         Map<String, Object> f = form("admin", "db.internal", "root");
         f.put("access", "ddl");

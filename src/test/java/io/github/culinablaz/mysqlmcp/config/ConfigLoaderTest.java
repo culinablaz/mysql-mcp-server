@@ -149,6 +149,23 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void changesWaitForTheUserUnlessTurnedOff() throws Exception {
+        ServerConfig config = loader.parse("""
+                connections:
+                  r: {host: db, user: u}
+                  w: {host: db, user: u, access: read-write}
+                  d: {host: db, user: u, access: ddl}
+                  off: {host: db, user: u, access: read-write, confirmChanges: false}
+                """, Path.of("c"));
+        assertThat(config.connections().get("r").confirmChanges()).isFalse();
+        assertThat(config.connections().get("w").confirmChanges()).isTrue();
+        assertThat(config.connections().get("d").confirmChanges()).isTrue();
+        assertThat(config.connections().get("off").confirmChanges()).isFalse();
+        assertError("connections: {a: {host: db, user: u, access: read-write, confirmChanges: maybe}}",
+                "confirmChanges");
+    }
+
+    @Test
     void acceptsIpv6AndAllAccessLevels() throws Exception {
         ServerConfig config = loader.parse("""
                 connections:

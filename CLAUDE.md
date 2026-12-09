@@ -58,4 +58,8 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
   need the password typed again (`UiApi.addressChanged`). Do not add a way around this for proposals.
 - **Proposals never carry secrets or access beyond the form's fields** (`ProposeConnectionTool`, `UiApi.propose`).
   Changes that widen access are flagged and need the user's confirmation.
+- **A change that waits for approval never runs unseen.** With `confirmChanges`, nothing runs without the user's
+  answer (setup window, else MCP elicitation, else refuse). A change the agent stopped waiting for (cancelled call,
+  timeout) is withdrawn and cannot be approved late, and an approved write rolls back if its row count differs from
+  the one the user saw. The agent never gets the approval link; proposals cannot turn `confirmChanges` off.
 - Keep tool descriptions short: `StdioEndToEndIT` caps the read-tier `tools/list` size (about 2k tokens).

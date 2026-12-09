@@ -94,8 +94,8 @@ values from a hidden table.
 | `describe_table` | read | `connection`, `table`, `schema?` | Columns, types, nullability, defaults, keys, indexes, foreign keys, row estimate |
 | `run_query` | read | `connection`, `sql`, `max_rows?` | `{columns: [{name, type}], rows: [[...]], truncated, rowCount, elapsedMs}` |
 | `explain_query` | read | `connection`, `sql`, `format` (tree, json), `analyze?` | The plan. `analyze` runs the statement, so it only works for SELECT. MariaDB has no tree format: you get the classic `EXPLAIN` table, and `analyze` uses MariaDB's `ANALYZE`. |
-| `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back. Each call is its own transaction. |
-| `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately (and, without `allowDrop`, that this connection cannot undo it) |
+| `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back. Each call is its own transaction. A dry run also shows the rows it would change, before and after. On a connection with `confirmChanges`, the user's answer. |
+| `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately (and, without `allowDrop`, that this connection cannot undo it). On a connection with `confirmChanges`, the user's answer. |
 | `open_setup` | setup | none | Opens the setup page in the user's browser. The agent never gets the link. |
 | `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Only with `setup.agentProposals: true`. |
 
@@ -107,6 +107,41 @@ run reads without asking and ask before writes.
 
 The tool list follows the config file while the server runs (see below), and the server sends
 `notifications/tools/list_changed` when it changes.
+
+### Approving changes
+
+On a connection that can change data, every write and schema change waits for the user's approval
+(`confirmChanges`, on by default for `read-write` and `ddl` connections). For a write, the server first
+runs it in a transaction and rolls it back, then shows the user:
+
+- the statement and how many rows it changed;
+- for `UPDATE`, each row's old and new values (the key and the columns that change); for `DELETE`, the
+  rows that would go; for `INSERT`, the new rows. At most 20 rows, masked columns stay `***`;
+  `REPLACE`, `ON DUPLICATE KEY UPDATE`, multi-table statements and `CALL` show the count only;
+- a box for a message to the agent.
+
+If the user approves, the statement runs for real, and is rolled back if it now changes a different
+number of rows than the user saw ("the data changed in between"). A schema change cannot be tried and
+rolled back, so the user sees the statement, the tables it changes with their size, and a warning.
+A statement that changes no rows runs without asking.
+
+Where the question appears:
+
+1. In the setup window (the same pop-up as for agent proposals), when a browser can be opened.
+2. Otherwise in the editor's own dialog, through MCP elicitation, when the client supports it
+   (Claude Code does). Accept runs the change, decline stops it.
+3. Otherwise nowhere, and the change is refused. Nothing runs without an answer.
+
+The agent never gets the window's link and cannot answer the editor's dialog, so it cannot approve
+its own change. The agent gets the user's answer and message. A change waits up to 5 minutes, and one
+change waits at a time. If the editor stops waiting first (the user pressed Esc, or the editor's tool
+timeout ran out), the server withdraws the change, so a late click on "Run it" does nothing. If your
+editor's tool timeout is shorter than 5 minutes (in Claude Code, `MCP_TOOL_TIMEOUT`), raise it to give
+yourself the full time.
+
+For runs where nobody watches (scripts, CI, headless agents), set `confirmChanges: false` on that
+connection: changes then run at once, as before, within the connection's limits. The setup page has
+a checkbox for it. Agent proposals cannot turn it off.
 
 Values: integers up to `INT` are JSON numbers; `BIGINT` and `DECIMAL` are strings so no precision is
 lost; dates and times are ISO 8601; binary values become `<binary N bytes>`; text longer than
@@ -275,6 +310,7 @@ profile and check its grants.
 | `access` | `read-only` | `read-only`, `read-write` or `ddl`; decides which tools accept the connection |
 | `allowDrop` | false | Allow `DROP`, `TRUNCATE` and `ALTER ... DROP` (needs `ddl`) |
 | `allowCall` | false | Allow `CALL` in `execute_write` (needs `read-write` or `ddl`) |
+| `confirmChanges` | true when writable | Ask the user before each write or schema change, with a before/after preview (see Approving changes) |
 | `requireReadOnlyGrants` | false | Refuse a `read-only` profile whose account can write |
 | `sslMode` | `PREFERRED` | Connector/J `sslMode` |
 | `allowPublicKeyRetrieval` | false | Needed for `caching_sha2_password` without TLS (local docker) |
@@ -348,7 +384,9 @@ If you prefer environment variables for secrets, Cursor fills in `${env:NAME}` i
 claude mcp add mysql -s user -- java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -jar /path/to/mysql-mcp-server.jar --config /path/to/config.yaml
 ```
 
-Then allow the read tools in your permission settings and leave the write tools on ask:
+Then allow the read tools in your permission settings. Leave the write tools on ask, or, on
+connections with `confirmChanges`, allow them too: the server then asks you itself, with the rows
+before and after, which says more than the editor's prompt:
 
 ```json
 {

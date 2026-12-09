@@ -13,9 +13,15 @@ import java.util.Map;
  * @param dryRun whether this was a dry run (always rolled back)
  * @param message one-line summary
  * @param elapsedMs time spent running the statement
+ * @param preview on a dry run, what it would change; otherwise {@code null}
  */
 public record WriteResult(long affectedRows, List<String> generatedKeys, boolean committed, boolean dryRun,
-        String message, long elapsedMs) {
+        String message, long elapsedMs, ChangePreview preview) {
+
+    public WriteResult(long affectedRows, List<String> generatedKeys, boolean committed, boolean dryRun,
+            String message, long elapsedMs) {
+        this(affectedRows, generatedKeys, committed, dryRun, message, elapsedMs, null);
+    }
 
     public Map<String, Object> toStructured() {
         Map<String, Object> out = new LinkedHashMap<>();
@@ -26,6 +32,9 @@ public record WriteResult(long affectedRows, List<String> generatedKeys, boolean
         out.put("dryRun", dryRun);
         out.put("message", message);
         out.put("elapsedMs", elapsedMs);
+        if (preview != null) {
+            out.put("preview", preview.toMap());
+        }
         return out;
     }
 }

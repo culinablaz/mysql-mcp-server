@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -28,9 +29,12 @@ import io.github.culinablaz.mysqlmcp.config.ServerConfig;
 import io.github.culinablaz.mysqlmcp.db.ConnectionRegistry;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.exec.QueryExecutor;
+import io.github.culinablaz.mysqlmcp.mcp.CancelWatch;
 import io.github.culinablaz.mysqlmcp.mcp.McpServerFactory;
 import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
+import io.github.culinablaz.mysqlmcp.tools.ExecuteDdlTool;
+import io.github.culinablaz.mysqlmcp.tools.ExecuteWriteTool;
 import io.github.culinablaz.mysqlmcp.tools.ToolContext;
 import io.github.culinablaz.mysqlmcp.tools.Tools;
 import io.github.culinablaz.mysqlmcp.ui.Browser;
@@ -143,8 +147,10 @@ public final class Main {
         ToolContext context = new ToolContext(registry, new QueryExecutor(), audit, setup);
         List<AbstractTool> tools = Tools.create(context);
         CountDownLatch inputClosed = new CountDownLatch(1);
-        McpSyncServer server = McpServerFactory.stdio(new EofSignal(in, inputClosed), protocolOut, tools,
-                Version.get());
+        // A change waiting for the user's approval is withdrawn when the client stops waiting for it.
+        InputStream watched = new CancelWatch(new EofSignal(in, inputClosed),
+                Set.of(ExecuteWriteTool.NAME, ExecuteDdlTool.NAME), setup::withdrawChange);
+        McpSyncServer server = McpServerFactory.stdio(watched, protocolOut, tools, Version.get());
         LiveConfig live = new LiveConfig(configFile, registry, secrets, classifier, context, setup, server, tools);
         setup.onSaved(live::reload);
         live.watch(CONFIG_POLL);

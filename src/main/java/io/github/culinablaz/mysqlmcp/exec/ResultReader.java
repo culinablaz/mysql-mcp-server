@@ -50,6 +50,16 @@ public final class ResultReader {
     }
 
     public QueryResult read(ResultSet rs, long startNanos) throws SQLException {
+        return read(rs, startNanos, List.of(), null);
+    }
+
+    /**
+     * Like {@link #read(ResultSet, long)}, and also adds to {@code rawOut}, for each row it returns,
+     * the unformatted values of the columns labelled {@code rawColumns} (unmasked: callers use them
+     * to find rows again, never to show them). Nothing is added if a label is missing.
+     */
+    public QueryResult read(ResultSet rs, long startNanos, List<String> rawColumns, List<List<Object>> rawOut)
+            throws SQLException {
         ResultSetMetaData md = rs.getMetaData();
         int n = md.getColumnCount();
         Kind[] kinds = new Kind[n];
@@ -65,6 +75,7 @@ public final class ResultReader {
             columns.add(new ColumnInfo(label, typeName, masked[i]));
             used += label.length() + typeName.length() + 24;
         }
+        int[] raw = rawIndexes(columns, rawColumns);
         List<List<Object>> rows = new ArrayList<>();
         boolean[] cutColumn = new boolean[n];
         boolean truncated = false;
@@ -95,6 +106,13 @@ public final class ResultReader {
             }
             rows.add(row);
             used += size;
+            if (raw != null && rawOut != null) {
+                List<Object> key = new ArrayList<>(raw.length);
+                for (int i : raw) {
+                    key.add(rs.getObject(i + 1));
+                }
+                rawOut.add(key);
+            }
         }
         for (int i = 0; i < n; i++) {
             if (cutColumn[i]) {
@@ -104,6 +122,27 @@ public final class ResultReader {
         }
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
         return new QueryResult(columns, rows, truncated, truncatedBy, elapsedMs);
+    }
+
+    /** Positions of {@code labels} among the columns (case-insensitive), or {@code null} if one is missing. */
+    private static int[] rawIndexes(List<ColumnInfo> columns, List<String> labels) {
+        if (labels.isEmpty()) {
+            return null;
+        }
+        int[] out = new int[labels.size()];
+        for (int k = 0; k < labels.size(); k++) {
+            out[k] = -1;
+            for (int i = 0; i < columns.size(); i++) {
+                if (columns.get(i).name().equalsIgnoreCase(labels.get(k))) {
+                    out[k] = i;
+                    break;
+                }
+            }
+            if (out[k] < 0) {
+                return null;
+            }
+        }
+        return out;
     }
 
     private boolean isMasked(String column) {

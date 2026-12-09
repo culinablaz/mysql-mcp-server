@@ -1,0 +1,116 @@
+package io.github.culinablaz.mysqlmcp.tools;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.concurrent.TimeoutException;
+
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
+import io.modelcontextprotocol.spec.McpSchema;
+
+/**
+ * Asks the user to approve a change on a connection with {@code confirmChanges}: in the setup page,
+ * which shows what the change would do; failing that, in the editor's own dialog (an MCP form
+ * elicitation); failing both, the change is refused. The agent cannot answer either: the page's
+ * link never reaches it, and the editor shows its dialog to the user.
+ */
+final class UserApproval {
+
+    /**
+     * The outcome.
+     *
+     * @param status {@code approved}, {@code rejected}, {@code expired}, {@code dismissed}, {@code busy}
+     *     or {@code unavailable}
+     * @param note what the user wrote to the agent, or {@code null}
+     */
+    record Outcome(String status, String note) {
+
+        boolean approved() {
+            return status.equals("approved");
+        }
+    }
+
+    private static final Map<String, Object> NOTE_SCHEMA = Map.of("type", "object", "properties", Map.of("note",
+            Map.of("type", "string", "title", "Message to the agent (optional)", "maxLength", 500)));
+
+    private UserApproval() {
+    }
+
+    static Outcome ask(ToolContext context, AbstractTool.Invocation call, SetupHost.Change change) {
+        try {
+            SetupHost.Approval a = context.setup().confirmChange(change, call::progress);
+            return new Outcome(a.status(), a.note());
+        } catch (SetupHost.UnavailableException e) {
+            Outcome o = askInEditor(call, change);
+            // Accepted after the client stopped waiting for the call: nobody would see the result.
+            return o.approved() && context.setup().withdrawn(call.callKey()) ? new Outcome("expired", null) : o;
+        }
+    }
+
+    private static Outcome askInEditor(AbstractTool.Invocation call, SetupHost.Change change) {
+        McpSchema.ElicitResult r;
+        try {
+            r = call.askInEditor(editorMessage(change), NOTE_SCHEMA, SetupHost.CHANGE_WAIT);
+        } catch (TimeoutException e) {
+            return new Outcome("expired", null);
+        }
+        if (r == null) {
+            return new Outcome("unavailable", null);
+        }
+        Object note = r.content() == null ? null : r.content().get("note");
+        String text = note instanceof String s && !s.isBlank() ? s.strip() : null;
+        return switch (r.action()) {
+            case ACCEPT -> new Outcome("approved", text);
+            case DECLINE -> new Outcome("rejected", text);
+            default -> new Outcome("dismissed", null);
+        };
+    }
+
+    private static String editorMessage(SetupHost.Change change) {
+        StringBuilder sb = new StringBuilder("Your agent wants to run this on connection '").append(change.connection())
+                .append("':\n\n").append(change.sql().strip()).append("\n\n");
+        if (change.affectedRows() >= 0) {
+            sb.append("A trial run, rolled back, changed ").append(change.affectedRows())
+                    .append(change.affectedRows() == 1 ? " row." : " rows.").append('\n');
+        }
+        if (change.warning() != null) {
+            sb.append(change.warning()).append('\n');
+        }
+        if (change.previewText() != null && !change.previewText().isBlank()) {
+            sb.append('\n').append(change.previewText()).append('\n');
+        }
+        return sb.append("\nAccept runs it; decline stops it.").toString();
+    }
+
+    /** What to tell the agent when the change did not run, or {@code null} if it was approved. */
+    static String refusal(Outcome o, String connection) {
+        String note = o.note() == null ? "" : " They wrote: \"" + o.note() + "\"";
+        return switch (o.status()) {
+            case "approved" -> null;
+            case "rejected" -> "The user rejected this change, so nothing was changed." + note
+                    + " Ask them how to go on rather than sending it again.";
+            case "expired" -> "The user did not answer within " + SetupHost.CHANGE_WAIT.toMinutes() + " minutes, so "
+                    + "nothing was changed. Ask them before trying again.";
+            case "dismissed" -> "The question was closed without an answer, so nothing was changed. Ask the user "
+                    + "before trying again.";
+            case "busy" -> "Another change is waiting for the user's approval. Wait for its answer, then send this one.";
+            default -> "Connection '" + connection + "' needs the user's approval for every change, and there is no "
+                    + "way to ask them here: no browser could be opened, and the editor cannot show a question. "
+                    + "Nothing was changed. " + SqlPolicy.ONLY_THE_USER.replace("them", "this setting");
+        };
+    }
+
+    /** How an approved change's result starts: the agent reads the user's note, quoted as theirs. */
+    static String approvedLine(Outcome o) {
+        return o.note() == null ? "The user approved it. " : "The user approved it. Their note: \"" + o.note() + "\" ";
+    }
+
+    /** Fields for the structured result of a change that did not run. */
+    static Map<String, Object> refusedStructured(Outcome o) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("approval", o.status());
+        if (o.note() != null) {
+            out.put("userNote", o.note());
+        }
+        return out;
+    }
+}

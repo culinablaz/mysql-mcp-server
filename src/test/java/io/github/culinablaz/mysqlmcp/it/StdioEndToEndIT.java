@@ -259,6 +259,209 @@ class StdioEndToEndIT {
         }
     }
 
+    /**
+     * A change on a connection that asks first: the setup window shows what it would change, the user
+     * approves or rejects it there, and the agent reads the answer.
+     */
+    @Test
+    void aChangeWaitsForTheUserInTheSetupWindow() throws Exception {
+        MySqlServers.Server server = dockerServer();
+        if (server == null) {
+            return;
+        }
+        resetChangeItems(server);
+        Path opened = dir.resolve("opened-changes.txt");
+        try (McpSyncClient client = client(writeConfig(server), Map.of("BROWSER", recordingBrowser(opened).toString()))) {
+            client.initialize();
+            java.util.concurrent.CompletableFuture<McpSchema.CallToolResult> update = java.util.concurrent
+                    .CompletableFuture.supplyAsync(() -> write(client, "UPDATE e2e_items SET v = 0 WHERE id = 1"));
+            java.util.regex.Matcher link = changeLink(opened, 1);
+            String base = "http://127.0.0.1:" + link.group(1);
+            String token = post(base + "/api/session", null, Map.of("code", link.group(2))).get("token").asString();
+            String id = link.group(3);
+            assertThat(get(base + "/api/state", token).get("change").get("id").asString()).isEqualTo(id);
+            JsonNode change = get(base + "/api/changes/" + id, token);
+            assertThat(change.get("status").asString()).isEqualTo("waiting");
+            assertThat(change.get("sql").asString()).isEqualTo("UPDATE e2e_items SET v = 0 WHERE id = 1");
+            assertThat(change.get("affectedRows").asLong()).isEqualTo(1);
+            assertThat(change.get("previewText").asString()).contains("Rows it would change:", "1  | 10 → 0");
+            assertThat(change.toString()).doesNotContain("rw_pw", server.host() + ":");
+
+            post(base + "/api/changes/" + id + "/approve", token, Map.of("note", "go ahead"));
+            McpSchema.CallToolResult approved = update.get(30, TimeUnit.SECONDS);
+            assertThat(approved.isError()).as(text(approved)).isFalse();
+            assertThat(text(approved)).startsWith("The user approved it. Their note: \"go ahead\" Committed");
+            assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 1")).isZero();
+
+            java.util.concurrent.CompletableFuture<McpSchema.CallToolResult> delete = java.util.concurrent
+                    .CompletableFuture.supplyAsync(() -> write(client, "DELETE FROM e2e_items WHERE id = 2"));
+            link = changeLink(opened, 2);
+            token = post(base + "/api/session", null, Map.of("code", link.group(2))).get("token").asString();
+            assertThat(get(base + "/api/changes/" + link.group(3), token).get("previewText").asString())
+                    .contains("Rows it would delete:");
+            post(base + "/api/changes/" + link.group(3) + "/reject", token, Map.of("note", "keep that row"));
+            McpSchema.CallToolResult rejected = delete.get(30, TimeUnit.SECONDS);
+            assertThat(text(rejected)).contains("rejected", "keep that row");
+            assertThat(changeValue(server, "SELECT COUNT(*) FROM app.e2e_items")).isEqualTo(2);
+        }
+    }
+
+    /**
+     * The editor gave up on the call (the user pressed Esc, or its timeout ran out): the waiting change
+     * is withdrawn, so a late click on Run it cannot change data the agent no longer reports on.
+     */
+    @Test
+    void aChangeTheAgentStoppedWaitingForCannotBeApproved() throws Exception {
+        MySqlServers.Server server = dockerServer();
+        if (server == null) {
+            return;
+        }
+        resetChangeItems(server);
+        Path opened = dir.resolve("opened-cancel.txt");
+        ProcessBuilder builder = new ProcessBuilder(java(), "-jar", jar.toString(), "--config",
+                writeConfig(server).toString()).redirectError(ProcessBuilder.Redirect.DISCARD);
+        builder.environment().put("BROWSER", recordingBrowser(opened).toString());
+        Process process = builder.start();
+        BufferedReader stdout = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
+        try (OutputStream in = process.getOutputStream()) {
+            send(in, Map.of("jsonrpc", "2.0", "id", 1, "method", "initialize", "params", Map.of(
+                    "protocolVersion", "2025-11-25", "capabilities", Map.of(),
+                    "clientInfo", Map.of("name", "e2e", "version", "1"))));
+            readResponses(stdout, 1);
+            send(in, Map.of("jsonrpc", "2.0", "method", "notifications/initialized"));
+            send(in, Map.of("jsonrpc", "2.0", "id", 2, "method", "tools/call", "params", Map.of(
+                    "name", "execute_write", "_meta", Map.of("progressToken", "w-1"),
+                    "arguments", Map.of("connection", "rw", "sql", "UPDATE e2e_items SET v = 0 WHERE id = 1"))));
+            java.util.regex.Matcher link = changeLink(opened, 1);
+            String base = "http://127.0.0.1:" + link.group(1);
+            String token = post(base + "/api/session", null, Map.of("code", link.group(2))).get("token").asString();
+            String id = link.group(3);
+            assertThat(get(base + "/api/changes/" + id, token).get("status").asString()).isEqualTo("waiting");
+
+            send(in, Map.of("jsonrpc", "2.0", "method", "notifications/cancelled", "params", Map.of(
+                    "requestId", 2, "reason", "timed out")));
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (get(base + "/api/changes/" + id, token).get("status").asString().equals("waiting")
+                    && System.nanoTime() < deadline) {
+                Thread.sleep(50);
+            }
+            assertThat(get(base + "/api/changes/" + id, token).get("status").asString()).isEqualTo("withdrawn");
+            java.net.http.HttpResponse<String> late = HTTP.send(json(base + "/api/changes/" + id + "/approve", token,
+                    Map.of()).POST(java.net.http.HttpRequest.BodyPublishers.ofString("{}")).build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString());
+            assertThat(late.statusCode()).isEqualTo(409);
+            assertThat(late.body()).contains("stopped waiting", "Nothing was run");
+        }
+        assertThat(process.waitFor(20, TimeUnit.SECONDS)).isTrue();
+        assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 1")).isEqualTo(10);
+    }
+
+    /** Without a window to open, the editor's own dialog asks (MCP elicitation); the agent cannot answer it. */
+    @Test
+    void withoutAWindowTheEditorAsksTheUser() throws Exception {
+        MySqlServers.Server server = dockerServer();
+        if (server == null) {
+            return;
+        }
+        resetChangeItems(server);
+        List<McpSchema.ElicitFormRequest> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.concurrent.atomic.AtomicReference<McpSchema.ElicitResult.Action> answer =
+                new java.util.concurrent.atomic.AtomicReference<>(McpSchema.ElicitResult.Action.DECLINE);
+        ServerParameters params = ServerParameters.builder(java())
+                .args("-jar", jar.toString(), "--config", writeConfig(server).toString())
+                .env(Map.of("BROWSER", dir.resolve("no-such-browser").toString()))
+                .build();
+        StdioClientTransport transport = new StdioClientTransport(params, io.github.culinablaz.mysqlmcp.mcp
+                .McpServerFactory.jsonMapper());
+        transport.setStdErrorHandler(line -> { });
+        try (McpSyncClient client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(60))
+                .initializationTimeout(Duration.ofSeconds(60))
+                .capabilities(McpSchema.ClientCapabilities.builder().elicitation().build())
+                .elicitation(request -> {
+                    asked.add(request);
+                    return new McpSchema.ElicitResult(answer.get(), answer.get() == McpSchema.ElicitResult.Action
+                            .ACCEPT ? Map.of("note", "ok from the editor") : null);
+                }).build()) {
+            client.initialize();
+            McpSchema.CallToolResult declined = write(client, "UPDATE e2e_items SET v = 0 WHERE id = 1");
+            assertThat(text(declined)).contains("rejected");
+            assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 1")).isEqualTo(10);
+            assertThat(asked.get(0).message()).contains("UPDATE e2e_items SET v = 0 WHERE id = 1", "1  | 10 → 0")
+                    .doesNotContain("rw_pw");
+
+            answer.set(McpSchema.ElicitResult.Action.ACCEPT);
+            McpSchema.CallToolResult accepted = write(client, "UPDATE e2e_items SET v = 0 WHERE id = 1");
+            assertThat(text(accepted)).startsWith("The user approved it. Their note: \"ok from the editor\" Committed");
+            assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 1")).isZero();
+
+            answer.set(McpSchema.ElicitResult.Action.CANCEL);
+            McpSchema.CallToolResult dismissed = write(client, "UPDATE e2e_items SET v = 5 WHERE id = 2");
+            assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 2")).isEqualTo(20);
+            assertThat(text(dismissed)).contains("closed without an answer", "nothing was changed");
+        }
+    }
+
+    private Path writeConfig(MySqlServers.Server server) throws IOException {
+        return config("""
+                connections:
+                  rw:
+                    host: %s
+                    port: %d
+                    database: app
+                    user: mcp_rw
+                    password: "file:%s"
+                    access: read-write
+                    allowPublicKeyRetrieval: true
+                """.formatted(server.host(), server.port(), secret("rw_pw")));
+    }
+
+    private Path recordingBrowser(Path opened) throws IOException {
+        Path browser = dir.resolve("browser-" + System.nanoTime() + ".sh");
+        Files.writeString(browser, "#!/bin/sh\necho \"$1\" >> '" + opened + "'\n");
+        Files.setPosixFilePermissions(browser, PosixFilePermissions.fromString("rwx------"));
+        return browser;
+    }
+
+    /** The {@code n}th link the browser was handed for a change: port, launch code, change id. */
+    private static java.util.regex.Matcher changeLink(Path opened, int n) throws Exception {
+        java.util.regex.Pattern pattern = java.util.regex.Pattern
+                .compile("http://127\\.0\\.0\\.1:(\\d+)/#code=([A-Za-z0-9_-]+)&change=([0-9a-f]+)");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (System.nanoTime() < deadline) {
+            if (Files.exists(opened)) {
+                List<String> lines = Files.readAllLines(opened).stream().filter(l -> l.contains("change=")).toList();
+                if (lines.size() >= n) {
+                    java.util.regex.Matcher m = pattern.matcher(lines.get(n - 1));
+                    assertThat(m.find()).as(lines.get(n - 1)).isTrue();
+                    return m;
+                }
+            }
+            Thread.sleep(50);
+        }
+        throw new AssertionError("the setup window was not opened for change " + n);
+    }
+
+    private static McpSchema.CallToolResult write(McpSyncClient client, String sql) {
+        return client.callTool(McpSchema.CallToolRequest.builder("execute_write")
+                .arguments(Map.of("connection", "rw", "sql", sql)).build());
+    }
+
+    private static void resetChangeItems(MySqlServers.Server server) throws java.sql.SQLException {
+        try (java.sql.Connection c = server.root(); java.sql.Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS app.e2e_items");
+            s.execute("CREATE TABLE app.e2e_items (id INT PRIMARY KEY, v INT)");
+            s.execute("INSERT INTO app.e2e_items VALUES (1, 10), (2, 20)");
+        }
+    }
+
+    private static long changeValue(MySqlServers.Server server, String sql) throws java.sql.SQLException {
+        try (java.sql.Connection c = server.root(); java.sql.Statement s = c.createStatement();
+                java.sql.ResultSet rs = s.executeQuery(sql)) {
+            rs.next();
+            return rs.getLong(1);
+        }
+    }
+
     @Test
     void editsToTheConfigFileApplyWhileTheServerRuns() throws Exception {
         Path config = config("""

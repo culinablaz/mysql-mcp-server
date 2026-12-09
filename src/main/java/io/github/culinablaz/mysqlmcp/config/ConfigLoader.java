@@ -40,7 +40,7 @@ public final class ConfigLoader {
             "queryTimeoutSeconds", "lockWaitTimeoutSeconds", "maxAffectedRows");
     private static final Set<String> AUDIT_KEYS = Set.of("enabled", "file", "logSql");
     private static final Set<String> PROFILE_KEYS = union(LIMIT_KEYS, Set.of("description", "host", "port",
-            "database", "user", "password", "access", "allowDrop", "allowCall", "sslMode",
+            "database", "user", "password", "access", "allowDrop", "allowCall", "confirmChanges", "sslMode",
             "allowPublicKeyRetrieval", "requireReadOnlyGrants", "schemas", "denyTables", "denyTableData", "maskColumns",
             "poolSize", "connectTimeoutSeconds"));
 
@@ -143,6 +143,7 @@ public final class ConfigLoader {
         }
         boolean allowDrop = optBool(node, "allowDrop", path, false);
         boolean allowCall = optBool(node, "allowCall", path, false);
+        boolean confirmChanges = optBool(node, "confirmChanges", path, access.allowsWrites());
         boolean requireReadOnlyGrants = optBool(node, "requireReadOnlyGrants", path, false);
         if (allowDrop && !access.allowsDdl()) {
             throw new ConfigException(path + ".allowDrop needs access: ddl");
@@ -177,7 +178,7 @@ public final class ConfigLoader {
         int connectTimeoutSeconds = optInt(node, "connectTimeoutSeconds", path, 10, 1, 120);
 
         return new ConnectionProfile(name, description, host, port, database, user, password, access,
-                allowDrop, allowCall, sslMode, allowPublicKeyRetrieval, requireReadOnlyGrants, schemas,
+                allowDrop, allowCall, confirmChanges, sslMode, allowPublicKeyRetrieval, requireReadOnlyGrants, schemas,
                 denyTables, denyTableData, maskColumns, limits, poolSize, connectTimeoutSeconds);
     }
 

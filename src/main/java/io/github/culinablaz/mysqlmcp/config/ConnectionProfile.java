@@ -16,6 +16,8 @@ import java.util.List;
  * @param access which tool tiers this profile allows
  * @param allowDrop whether {@code execute_ddl} may DROP or TRUNCATE (needs {@code access: ddl})
  * @param allowCall whether {@code execute_write} may run CALL (needs {@code read-write} or {@code ddl})
+ * @param confirmChanges whether every write and DDL statement waits for the user's approval, shown with
+ *     what it would change (default: on when the access level allows changes)
  * @param sslMode Connector/J sslMode
  * @param allowPublicKeyRetrieval Connector/J allowPublicKeyRetrieval, for caching_sha2_password without TLS
  * @param requireReadOnlyGrants refuse the profile if its account can write (needs {@code read-only})
@@ -38,6 +40,7 @@ public record ConnectionProfile(
         AccessLevel access,
         boolean allowDrop,
         boolean allowCall,
+        boolean confirmChanges,
         SslMode sslMode,
         boolean allowPublicKeyRetrieval,
         boolean requireReadOnlyGrants,

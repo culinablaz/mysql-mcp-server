@@ -147,6 +147,42 @@ public abstract class AbstractTool {
             this.args = args;
         }
 
+        /** The client's progress token as text, which names this call if the client cancels it; may be null. */
+        String callKey() {
+            return progressToken == null ? null : String.valueOf(progressToken);
+        }
+
+        /**
+         * Asks the user a question in the editor (an MCP form elicitation) and waits up to {@code wait}.
+         * Returns {@code null} when the client cannot show one.
+         */
+        McpSchema.ElicitResult askInEditor(String message, Map<String, Object> schema, java.time.Duration wait)
+                throws java.util.concurrent.TimeoutException {
+            if (exchange == null) {
+                return null;
+            }
+            McpSchema.ClientCapabilities caps = exchange.getClientCapabilities();
+            McpSchema.ClientCapabilities.Elicitation e = caps == null ? null : caps.elicitation();
+            if (e == null || (e.form() == null && e.url() != null)) {
+                return null;
+            }
+            McpSchema.ElicitFormRequest request = McpSchema.ElicitFormRequest.builder(message, schema).build();
+            java.util.concurrent.CompletableFuture<McpSchema.ElicitResult> answer = java.util.concurrent.CompletableFuture
+                    .supplyAsync(() -> exchange.createElicitation(request), r -> Thread.ofVirtual().start(r));
+            try {
+                return answer.get(wait.toNanos(), java.util.concurrent.TimeUnit.NANOSECONDS);
+            } catch (java.util.concurrent.ExecutionException ex) {
+                LOG.debug("The client could not show a question: {}", ex.getCause().toString());
+                return null;
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw new java.util.concurrent.TimeoutException("interrupted");
+            } catch (java.util.concurrent.TimeoutException ex) {
+                answer.cancel(true);
+                throw ex;
+            }
+        }
+
         /** Resolves the {@code connection} argument. */
         ProfileRuntime connection() throws InvalidArgumentException, ConnectionUnavailableException {
             connectionName = requiredString("connection");

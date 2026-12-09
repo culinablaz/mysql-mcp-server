@@ -37,7 +37,16 @@ public final class SetupService implements SetupHost, AutoCloseable {
     private final SecretResolver resolver;
     private final Browser browser;
     private final Duration answerWait;
+    private final Duration changeWait;
     private final Proposals proposals = new Proposals();
+    private final ChangeApprovals changes = new ChangeApprovals();
+    /** Progress tokens of recent calls the client stopped waiting for. */
+    private final java.util.Set<String> withdrawn = java.util.Collections.newSetFromMap(new java.util.LinkedHashMap<>() {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
+            return size() > 64;
+        }
+    });
     private volatile Supplier<Map<String, String>> listener = Map::of;
     private volatile boolean proposalsEnabled;
     private UiServer server;
@@ -47,10 +56,20 @@ public final class SetupService implements SetupHost, AutoCloseable {
      * @param answerWait how long {@link #propose} waits for the user before it returns "pending"
      */
     public SetupService(Path configFile, SecretResolver resolver, Browser browser, Duration answerWait) {
+        this(configFile, resolver, browser, answerWait, CHANGE_WAIT);
+    }
+
+    /**
+     * @param answerWait how long {@link #propose} waits for the user before it returns "pending"
+     * @param changeWait how long {@link #confirmChange} waits before the change expires unanswered
+     */
+    public SetupService(Path configFile, SecretResolver resolver, Browser browser, Duration answerWait,
+            Duration changeWait) {
         this.configFile = configFile;
         this.resolver = resolver;
         this.browser = browser;
         this.answerWait = answerWait;
+        this.changeWait = changeWait;
     }
 
     /**
@@ -153,6 +172,68 @@ public final class SetupService implements SetupHost, AutoCloseable {
         }
     }
 
+    @Override
+    public Approval confirmChange(Change change, Consumer<String> progress) throws UnavailableException {
+        ChangeApprovals.Pending pending = changes.add(change, java.time.Instant.now().plus(changeWait));
+        if (pending == null) {
+            return new Approval("busy", null);
+        }
+        if (!browser.open(launchUrl("change=" + pending.id()))) {
+            changes.finish(pending.id(), new ChangeApprovals.Decision("withdrawn", null));
+            throw new UnavailableException(NO_BROWSER);
+        }
+        markOpened();
+        LOG.info("A {} on connection '{}' is waiting for the user's approval in the setup page.",
+                change.statementType(), change.connection());
+        long deadline = System.nanoTime() + changeWait.toNanos();
+        progress.accept("Waiting for the user to approve the change in their browser");
+        while (true) {
+            long left = deadline - System.nanoTime();
+            try {
+                ChangeApprovals.Decision d = left <= 0 ? null
+                        : pending.decision().get(Math.min(left, PROGRESS_EVERY.toNanos()), TimeUnit.NANOSECONDS);
+                if (d == null) {
+                    // Out of time; if the user answered at the last moment, their answer counts.
+                    changes.finish(pending.id(), new ChangeApprovals.Decision("expired", null));
+                    d = pending.decision().join();
+                }
+                LOG.info("The user's answer to the {} on connection '{}': {}", change.statementType(),
+                        change.connection(), d.status());
+                return new Approval(d.status().equals("withdrawn") ? "expired" : d.status(), d.note());
+            } catch (TimeoutException e) {
+                progress.accept("Still waiting for the user to approve the change");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                changes.finish(pending.id(), new ChangeApprovals.Decision("withdrawn", null));
+                return new Approval("expired", null);
+            } catch (ExecutionException e) {
+                throw new IllegalStateException(e.getCause());
+            }
+        }
+    }
+
+    @Override
+    public void withdrawChange(String callKey) {
+        if (callKey != null) {
+            synchronized (withdrawn) {
+                withdrawn.add(callKey);
+            }
+        }
+        ChangeApprovals.Pending p = changes.waiting();
+        if (p != null && java.util.Objects.equals(p.change().callKey(), callKey)) {
+            LOG.info("The agent stopped waiting for the {} on connection '{}'; it will not run.",
+                    p.change().statementType(), p.change().connection());
+        }
+        changes.withdraw(callKey);
+    }
+
+    @Override
+    public boolean withdrawn(String callKey) {
+        synchronized (withdrawn) {
+            return callKey != null && withdrawn.contains(callKey);
+        }
+    }
+
     private static Answer answer(Proposals.Pending pending, Proposals.Decision d) {
         return switch (d.status()) {
             case "approved" -> {
@@ -180,7 +261,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
         if (server == null || server.isClosed()) {
             ClientSetup client = ClientSetup.detect(configFile);
             UiApi api = new UiApi(ConfigDocument.load(configFile), resolver, client, Launcher.detect(client),
-                    proposals, () -> listener.get(), true);
+                    proposals, changes, () -> listener.get(), true);
             try {
                 server = UiServer.start(api, 0, IDLE_TIMEOUT, () -> { });
             } catch (IOException e) {
@@ -198,6 +279,10 @@ public final class SetupService implements SetupHost, AutoCloseable {
 
     @Override
     public synchronized void close() {
+        ChangeApprovals.Pending waiting = changes.waiting();
+        if (waiting != null) {
+            changes.finish(waiting.id(), new ChangeApprovals.Decision("withdrawn", null));
+        }
         if (server != null) {
             server.close();
         }

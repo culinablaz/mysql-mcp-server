@@ -35,7 +35,8 @@ import tools.jackson.databind.json.JsonMapper;
 class SetupServiceTest {
 
     private static final JsonMapper JSON = JsonMapper.shared();
-    private static final Pattern LINK = Pattern.compile("^http://127\\.0\\.0\\.1:(\\d+)/#code=([A-Za-z0-9_-]+)(?:&proposal=([0-9a-f]+))?$");
+    private static final Pattern LINK = Pattern.compile(
+            "^http://127\\.0\\.0\\.1:(\\d+)/#code=([A-Za-z0-9_-]+)(?:&proposal=([0-9a-f]+))?(?:&change=([0-9a-f]+))?$");
 
     @TempDir
     Path dir;
@@ -46,8 +47,12 @@ class SetupServiceTest {
     private SetupService setup;
 
     private SetupService setup(Browser browser, Duration wait) {
+        return setup(browser, wait, SetupHost.CHANGE_WAIT);
+    }
+
+    private SetupService setup(Browser browser, Duration wait, Duration changeWait) {
         setup = new SetupService(dir.resolve("config.yaml"), new SecretResolver(Map.of(), Duration.ofSeconds(5), w -> { }),
-                browser, wait);
+                browser, wait, changeWait);
         setup.onSaved(() -> {
             saves.incrementAndGet();
             return Map.of();
@@ -266,5 +271,146 @@ class SetupServiceTest {
         assertThat(a.message()).contains("list_connections");
         String link = opened.get(0);
         assertThat(call("GET", port(link), "/api/state", signIn(link), null).get("proposal")).isNotNull();
+    }
+
+    // ---------------------------------------------------------------- changes waiting for approval
+
+    private static final SetupHost.Change CHANGE = new SetupHost.Change("shop", "UPDATE",
+            "UPDATE products SET price = 15 WHERE id = 17", 1,
+            Map.of("kind", "update", "columns", List.of("id", "price"), "keyColumns", List.of("id"),
+                    "rows", List.of(Map.of("before", List.of(17, "10.00"), "after", List.of(17, "15.00"))), "notShown", 0),
+            "Rows it would change:\nid | price\n17 | 10.00 → 15.00", null, "7");
+
+    private static CompletableFuture<SetupHost.Approval> confirmLater(SetupService s, SetupHost.Change change) {
+        return CompletableFuture.supplyAsync(() -> {
+            try {
+                return s.confirmChange(change, line -> { });
+            } catch (SetupHost.UnavailableException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
+    private static String changeId(String link) {
+        Matcher m = LINK.matcher(link);
+        assertThat(m.matches()).as(link).isTrue();
+        assertThat(m.group(4)).as("the window opens on the change").isNotNull();
+        return m.group(4);
+    }
+
+    /** The page's API answer and its HTTP status, kept apart (the body has a "status" of its own). */
+    private record Reply(int code, Map<String, Object> body) {
+    }
+
+    private Reply api(String method, String link, String path, String token, Object body) throws Exception {
+        HttpRequest.Builder b = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port(link) + path))
+                .timeout(Duration.ofSeconds(10));
+        if (token != null) {
+            b.header("Authorization", "Bearer " + token);
+        }
+        if (body == null) {
+            b.GET();
+        } else {
+            b.header("Content-Type", "application/json").method(method,
+                    HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)));
+        }
+        HttpResponse<String> r = http.send(b.build(), HttpResponse.BodyHandlers.ofString());
+        return new Reply(r.statusCode(), JSON.readValue(r.body(), new TypeReference<Map<String, Object>>() {
+        }));
+    }
+
+    @Test
+    void theUserApprovesAChangeAndWritesToTheAgent() throws Exception {
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
+        CompletableFuture<SetupHost.Approval> answer = confirmLater(s, CHANGE);
+        String link = awaitLink(1);
+        String id = changeId(link);
+        String token = signIn(link);
+
+        Reply shown = api("GET", link, "/api/changes/" + id, token, null);
+        assertThat(shown.code()).isEqualTo(200);
+        assertThat(shown.body()).containsEntry("status", "waiting").containsEntry("connection", "shop")
+                .containsEntry("sql", "UPDATE products SET price = 15 WHERE id = 17").containsEntry("affectedRows", 1);
+        assertThat(shown.body().get("preview").toString()).contains("10.00", "15.00");
+        assertThat(((Number) shown.body().get("secondsLeft")).intValue()).isBetween(1, 20);
+        assertThat(api("GET", link, "/api/state", token, null).body().get("change").toString()).contains(id, "shop");
+
+        Reply approved = api("POST", link, "/api/changes/" + id + "/approve", token, Map.of("note", " Go ahead. "));
+        assertThat(approved.code()).isEqualTo(200);
+        assertThat(answer.get(5, TimeUnit.SECONDS)).isEqualTo(new SetupHost.Approval("approved", "Go ahead."));
+        assertThat(api("GET", link, "/api/changes/" + id, token, null).body()).containsEntry("status", "approved");
+        assertThat(api("POST", link, "/api/changes/" + id + "/reject", token, Map.of()).code()).isEqualTo(409);
+        assertThat(api("GET", link, "/api/state", token, null).body()).doesNotContainKey("change");
+    }
+
+    @Test
+    void theUserRejectsAChange() throws Exception {
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
+        CompletableFuture<SetupHost.Approval> answer = confirmLater(s, CHANGE);
+        String link = awaitLink(1);
+        String token = signIn(link);
+        assertThat(api("POST", link, "/api/changes/" + changeId(link) + "/reject", token, Map.of()).code()).isEqualTo(200);
+        assertThat(answer.get(5, TimeUnit.SECONDS)).isEqualTo(new SetupHost.Approval("rejected", null));
+    }
+
+    @Test
+    void anUnansweredChangeExpiresAndCannotBeApprovedLate() throws Exception {
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofMillis(400));
+        SetupHost.Approval answer = s.confirmChange(CHANGE, line -> { });
+        assertThat(answer.status()).isEqualTo("expired");
+        String link = opened.get(0);
+        String token = signIn(link);
+        Reply late = api("POST", link, "/api/changes/" + changeId(link) + "/approve", token, Map.of());
+        assertThat(late.code()).isEqualTo(409);
+        assertThat(late.body().get("error").toString()).contains("waited too long", "Nothing was run");
+    }
+
+    @Test
+    void aChangeTheAgentStoppedWaitingForCannotBeApproved() throws Exception {
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
+        CompletableFuture<SetupHost.Approval> answer = confirmLater(s, CHANGE);
+        String link = awaitLink(1);
+        String token = signIn(link);
+        s.withdrawChange("other call");
+        assertThat(answer).isNotDone();
+        s.withdrawChange("7");
+        assertThat(answer.get(5, TimeUnit.SECONDS).status()).isEqualTo("expired");
+        assertThat(s.withdrawn("7")).isTrue();
+        assertThat(api("GET", link, "/api/changes/" + changeId(link), token, null).body()).containsEntry("status", "withdrawn");
+        Reply late = api("POST", link, "/api/changes/" + changeId(link) + "/approve", token, Map.of());
+        assertThat(late.code()).isEqualTo(409);
+        assertThat(late.body().get("error").toString()).contains("stopped waiting");
+    }
+
+    @Test
+    void onlyOneChangeWaitsAtATime() throws Exception {
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
+        CompletableFuture<SetupHost.Approval> first = confirmLater(s, CHANGE);
+        awaitLink(1);
+        assertThat(s.confirmChange(CHANGE, line -> { }).status()).isEqualTo("busy");
+        assertThat(opened).hasSize(1);
+        s.withdrawChange("7");
+        first.get(5, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void withoutABrowserAChangeIsNotLeftWaiting() throws Exception {
+        SetupService s = setup(url -> false, Duration.ofSeconds(1), Duration.ofSeconds(20));
+        assertThatThrownBy(() -> s.confirmChange(CHANGE, line -> { })).isInstanceOf(SetupHost.UnavailableException.class);
+        // Nothing waits, so the next change is not "busy".
+        assertThatThrownBy(() -> s.confirmChange(CHANGE, line -> { })).isInstanceOf(SetupHost.UnavailableException.class);
+    }
+
+    @Test
+    void changesNeedTheSignedInPage() throws Exception {
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
+        CompletableFuture<SetupHost.Approval> answer = confirmLater(s, CHANGE);
+        String link = awaitLink(1);
+        String id = changeId(link);
+        assertThat(api("GET", link, "/api/changes/" + id, null, null).code()).isEqualTo(401);
+        assertThat(api("POST", link, "/api/changes/" + id + "/approve", null, Map.of()).code()).isEqualTo(401);
+        assertThat(answer).isNotDone();
+        s.withdrawChange("7");
+        answer.get(5, TimeUnit.SECONDS);
     }
 }

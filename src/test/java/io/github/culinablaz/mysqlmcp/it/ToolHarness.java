@@ -10,6 +10,7 @@ import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.exec.QueryExecutor;
 import io.github.culinablaz.mysqlmcp.exec.TextTable;
 import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
+import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 import io.github.culinablaz.mysqlmcp.tools.ToolContext;
 import io.github.culinablaz.mysqlmcp.tools.Tools;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -22,8 +23,14 @@ final class ToolHarness implements AutoCloseable {
     private final Map<String, AbstractTool> tools = new LinkedHashMap<>();
 
     ToolHarness(ProfileRuntime... runtimes) {
+        this(SetupHost.NONE, runtimes);
+    }
+
+    /** With a stand-in for the setup page, which answers proposals and approvals. */
+    ToolHarness(SetupHost setup, ProfileRuntime... runtimes) {
         this.registry = new ConnectionRegistry(List.of(runtimes));
-        for (AbstractTool tool : Tools.create(new ToolContext(registry, new QueryExecutor(), AuditLog.disabled()))) {
+        for (AbstractTool tool : Tools.create(new ToolContext(registry, new QueryExecutor(), AuditLog.disabled(),
+                setup))) {
             tools.put(tool.definition().name(), tool);
         }
     }

@@ -32,6 +32,7 @@ public final class TestProfiles {
         private AccessLevel access = AccessLevel.READ_ONLY;
         private boolean allowDrop;
         private boolean allowCall;
+        private boolean confirmChanges;
         private boolean requireReadOnlyGrants;
         private List<String> schemas = List.of();
         private List<String> denyTables = List.of();
@@ -75,6 +76,11 @@ public final class TestProfiles {
             return this;
         }
 
+        public Builder confirmChanges(boolean confirm) {
+            this.confirmChanges = confirm;
+            return this;
+        }
+
         public Builder requireReadOnlyGrants(boolean require) {
             this.requireReadOnlyGrants = require;
             return this;
@@ -107,7 +113,7 @@ public final class TestProfiles {
 
         public ConnectionProfile build() {
             return new ConnectionProfile(name, "test profile " + name, host, port, database, user, password, access,
-                    allowDrop, allowCall, SslMode.PREFERRED, true, requireReadOnlyGrants, schemas, denyTables,
+                    allowDrop, allowCall, confirmChanges, SslMode.PREFERRED, true, requireReadOnlyGrants, schemas, denyTables,
                     denyTableData, maskColumns, limits, 2, 5);
         }
     }

@@ -241,3 +241,22 @@ details.advanced summary { cursor: pointer; font-weight: 600; font-size: 14px; p
 .changes li.flag-address { background: var(--warn-soft); color: var(--warn); }
 .changes li small { display: block; font-size: 12px; opacity: .9; }
 .check.confirm { font-weight: 600; color: var(--danger); }
+
+/* Approving a change */
+.change .sql { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 220px; overflow: auto; }
+.change-count { font-weight: 600; margin: 12px 0 8px; }
+.diff-wrap { overflow: auto; max-height: 46vh; border: 1px solid var(--border); border-radius: 10px; margin: 8px 0; }
+table.diff { border-collapse: collapse; width: 100%; font-family: var(--mono); font-size: 12.5px; }
+table.diff th, table.diff td { padding: 6px 10px; border-bottom: 1px solid var(--border); text-align: left; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
+table.diff th { position: sticky; top: 0; background: var(--surface-2); font-weight: 600; z-index: 1; }
+table.diff tr:last-child td { border-bottom: 0; }
+table.diff th.key, table.diff td.key { color: var(--muted); }
+table.diff .old { background: var(--danger-soft); color: var(--danger); text-decoration: line-through; border-radius: 4px; padding: 0 3px; }
+table.diff .new { background: var(--ok-soft); color: var(--ok); border-radius: 4px; padding: 0 3px; }
+table.diff .arrow { color: var(--muted); padding: 0 4px; }
+table.diff tr.removed td { background: var(--danger-soft); }
+table.diff tr.added td { background: var(--ok-soft); }
+table.diff .null { color: var(--muted); font-style: italic; }
+label.change-message { margin-top: 12px; }
+.change-timer { margin-right: auto; align-self: center; }
+#change-message { font-family: inherit; font-size: 14.5px; }

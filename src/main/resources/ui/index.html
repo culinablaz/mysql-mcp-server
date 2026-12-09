@@ -56,6 +56,10 @@
         <button class="btn primary" id="add-btn" type="button">Add connection</button>
       </div>
       <div id="banners"></div>
+      <div id="change-banner" class="banner agent" hidden>
+        <span id="change-banner-text"></span>
+        <button class="btn small" id="change-review-btn" type="button">Review</button>
+      </div>
       <div id="proposal-banner" class="banner agent" hidden>
         <span id="proposal-banner-text"></span>
         <button class="btn small" id="proposal-review-btn" type="button">Review</button>
@@ -109,6 +113,33 @@
           <button class="btn" id="launcher-remove" type="button">Remove</button>
         </div>
         <p class="muted small" id="launcher-location"></p>
+      </div>
+    </section>
+
+    <section class="view" id="view-change" hidden>
+      <div class="view-head">
+        <div>
+          <h1 id="change-title">Approve a change</h1>
+          <p class="muted" id="change-sub"></p>
+        </div>
+      </div>
+      <div class="panel change">
+        <pre class="code sql" id="change-sql"></pre>
+        <p class="change-count" id="change-count"></p>
+        <p class="banner warn" id="change-warning" hidden></p>
+        <p class="muted" id="change-details" hidden></p>
+        <div class="diff-wrap" id="change-diff" hidden><table class="diff" id="change-table"></table></div>
+        <p class="muted small" id="change-more" hidden></p>
+        <p class="muted small" id="change-note" hidden></p>
+        <div id="change-answer">
+          <label class="change-message">Message to the agent (optional)<textarea id="change-message" rows="2" maxlength="500" spellcheck="true"></textarea></label>
+          <div class="row-actions end">
+            <span class="muted small change-timer" id="change-timer"></span>
+            <button class="btn danger" type="button" id="change-reject">Don’t run it</button>
+            <button class="btn primary" type="button" id="change-approve">Run it</button>
+          </div>
+        </div>
+        <div class="result" id="change-result" hidden></div>
       </div>
     </section>
 
@@ -220,6 +251,7 @@
         <label class="check" id="require-row"><input type="checkbox" name="requireReadOnlyGrants"> Refuse this connection if its account can write</label>
         <label class="check" id="drop-row" hidden><input type="checkbox" name="allowDrop"> Allow DROP and TRUNCATE</label>
         <label class="check" id="call-row" hidden><input type="checkbox" name="allowCall"> Allow CALL of stored procedures</label>
+        <label class="check" id="confirm-row" hidden><input type="checkbox" name="confirmChanges"> Ask me before each change, and show what it would change</label>
         <details class="advanced">
           <summary>Privacy and limits</summary>
           <label>Hide these tables (one per line, * allowed)<textarea name="denyTables" rows="2" placeholder="*.integration_tokens" spellcheck="false"></textarea></label>

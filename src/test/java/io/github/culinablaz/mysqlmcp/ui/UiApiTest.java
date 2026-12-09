@@ -317,6 +317,27 @@ class UiApiTest {
     }
 
     @Test
+    void writesTheApprovalSettingOnlyWhenItIsTurnedOff() throws Exception {
+        Map<String, Object> c = connection("w");
+        c.put("access", "read-write");
+        c.put("confirmChanges", true);
+        api().saveConnection("w", body(c, "none", "", null));
+        assertThat(ConfigDocument.load(config).connections().get("w")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-write"));
+
+        c.put("confirmChanges", false);
+        api().saveConnection("w", body(c, "none", "", "w"));
+        assertThat(ConfigDocument.load(config).connections().get("w")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-write", "confirmChanges", false));
+
+        // A read-only connection never changes anything, so there is nothing to ask about.
+        c.put("access", "read-only");
+        api().saveConnection("w", body(c, "none", "", "w"));
+        assertThat(ConfigDocument.load(config).connections().get("w")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-only"));
+    }
+
+    @Test
     void keepsSettingsTheUiDoesNotShow() throws Exception {
         Files.createDirectories(config.getParent());
         Files.writeString(config, """

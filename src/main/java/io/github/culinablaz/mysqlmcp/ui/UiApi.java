@@ -19,6 +19,7 @@ import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.config.SslMode;
+import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 
 /**
  * What the setup UI can do. Passwords only ever travel from the browser to here: no response
@@ -64,6 +65,7 @@ final class UiApi {
     private final Launcher launcher;
     private final Path secretsDir;
     private final Proposals proposals;
+    private final ChangeApprovals changes;
     private final Listener listener;
     private final boolean hosted;
 
@@ -83,12 +85,21 @@ final class UiApi {
      */
     UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Launcher launcher, Proposals proposals,
             Listener listener, boolean hosted) {
+        this(doc, resolver, client, launcher, proposals, null, listener, hosted);
+    }
+
+    /**
+     * @param changes changes waiting for the user's approval, or {@code null} when there is no agent
+     */
+    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Launcher launcher, Proposals proposals,
+            ChangeApprovals changes, Listener listener, boolean hosted) {
         this.doc = doc;
         this.resolver = resolver;
         this.client = client;
         this.launcher = launcher;
         this.secretsDir = doc.path().toAbsolutePath().getParent().resolve("secrets");
         this.proposals = proposals;
+        this.changes = changes;
         this.listener = listener;
         this.hosted = hosted;
     }
@@ -139,6 +150,11 @@ final class UiApi {
             proposal.put("addressChanged", p.addressChanged());
             proposal.put("needsConfirmation", p.needsConfirmation());
             out.put("proposal", proposal);
+        }
+        ChangeApprovals.Pending change = changes == null ? null : changes.waiting();
+        if (change != null) {
+            out.put("change", Map.of("id", change.id(), "connection", change.change().connection(),
+                    "statementType", change.change().statementType()));
         }
         return out;
     }
@@ -342,6 +358,56 @@ final class UiApi {
         out.put("hosted", hosted);
         out.put("problems", problems);
         return out;
+    }
+
+    // ---------------------------------------------------------------- changes
+
+    static final int MAX_NOTE = 500;
+
+    /** The change {@code id}: everything the page shows while it waits, or how it ended. */
+    Map<String, Object> change(String id) throws ApiException {
+        ChangeApprovals.Pending p = changes == null ? null : changes.waiting(id);
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (p == null) {
+            String ended = changes == null ? null : changes.ended(id);
+            if (ended == null) {
+                throw new ApiException(404, "This change is not known here.");
+            }
+            out.put("status", ended);
+            return out;
+        }
+        SetupHost.Change c = p.change();
+        out.put("status", "waiting");
+        out.put("id", p.id());
+        out.put("connection", c.connection());
+        out.put("statementType", c.statementType());
+        out.put("sql", c.sql());
+        out.put("affectedRows", c.affectedRows());
+        out.put("preview", c.preview());
+        out.put("previewText", c.previewText());
+        out.put("warning", c.warning());
+        out.put("secondsLeft", Math.max(0, java.time.Duration.between(java.time.Instant.now(), p.expires()).toSeconds()));
+        return out;
+    }
+
+    /** The user's answer to the change {@code id}, with an optional note for the agent. */
+    Map<String, Object> answerChange(String id, boolean approve, Map<String, Object> body) throws ApiException {
+        String note = str(body.get("note"));
+        note = note == null || note.isBlank() ? null : note.strip();
+        if (note != null && note.length() > MAX_NOTE) {
+            throw new ApiException(400, "Keep the message to the agent under " + MAX_NOTE + " characters.");
+        }
+        if (changes == null || !changes.finish(id, new ChangeApprovals.Decision(approve ? "approved" : "rejected",
+                note))) {
+            String ended = changes == null ? null : changes.ended(id);
+            throw new ApiException(409, "This change is no longer waiting"
+                    + (ended == null ? "" : switch (ended) {
+                        case "expired" -> ": it waited too long, so the agent was told nobody answered";
+                        case "withdrawn" -> ": the agent stopped waiting for it";
+                        default -> ": it was already " + ended;
+                    }) + ". Nothing was run.");
+        }
+        return Map.of("status", approve ? "approved" : "rejected");
     }
 
     /** The user said no to the agent's proposal {@code id}. */
@@ -601,6 +667,10 @@ final class UiApi {
         p.put("access", access == null || access.isBlank() ? "read-only" : access);
         putFlag(p, "allowDrop", form.get("allowDrop"));
         putFlag(p, "allowCall", form.get("allowCall"));
+        // On by default for connections that can change data, so only "off" is written.
+        if (!p.get("access").equals("read-only") && Boolean.FALSE.equals(form.get("confirmChanges"))) {
+            p.put("confirmChanges", false);
+        }
         String sslMode = str(form.get("sslMode"));
         if (sslMode != null && !sslMode.isBlank() && !sslMode.equalsIgnoreCase("PREFERRED")) {
             p.put("sslMode", sslMode);

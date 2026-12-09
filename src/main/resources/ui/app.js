@@ -13,6 +13,8 @@
   let state = null;
   let view = 'connections';
   let openedFor = null; // the proposal this tab was opened to review
+  let openedForChange = null; // the change this window was opened to approve
+  const changeView = { id: null, timer: null, poll: null, deadline: 0 };
   const wiz = { step: 0, original: null, existing: null, tested: null, proposal: null };
   const ESCALATION_NOTES = {
     access: 'Lets the agent change more than before.',
@@ -113,6 +115,8 @@
     const m = /(?:^#|&)code=([A-Za-z0-9_-]+)/.exec(location.hash);
     const p = /(?:^#|&)proposal=([0-9a-f]+)/.exec(location.hash);
     if (p) openedFor = p[1];
+    const ch = /(?:^#|&)change=([0-9a-f]+)/.exec(location.hash);
+    if (ch) openedForChange = ch[1];
     if (m) {
       // Drop the code from the address bar and history; it only works once anyway.
       history.replaceState(null, '', location.pathname);
@@ -183,6 +187,13 @@
           + ' password in config.yaml as plain text. Edit ' + (plain.length === 1 ? 'it' : 'them')
           + ' and choose "Save it on this computer" to move the password into its own file.',
       }));
+    }
+
+    const cb = $('#change-banner');
+    cb.hidden = !state.change;
+    if (state.change) {
+      $('#change-banner-text').textContent = 'Your agent is waiting for your approval of a ' + state.change.statementType
+        + ' on “' + state.change.connection + '”.';
     }
 
     const pb = $('#proposal-banner');
@@ -310,7 +321,7 @@
   function connectionFromSaved(c) {
     return {
       name: c.name, description: c.description, host: c.host, port: c.port, database: c.database, user: c.user,
-      access: c.access, allowDrop: c.allowDrop, allowCall: c.allowCall, sslMode: c.sslMode,
+      access: c.access, allowDrop: c.allowDrop, allowCall: c.allowCall, confirmChanges: c.confirmChanges, sslMode: c.sslMode,
       allowPublicKeyRetrieval: c.allowPublicKeyRetrieval, requireReadOnlyGrants: c.requireReadOnlyGrants,
       schemas: c.schemas, denyTables: c.denyTables, denyTableData: c.denyTableData, maskColumns: c.maskColumns, limits: c.limits,
       poolSize: c.poolSize, connectTimeoutSeconds: c.connectTimeoutSeconds,
@@ -379,6 +390,7 @@
     f.elements.requireReadOnlyGrants.checked = !!c.requireReadOnlyGrants;
     f.elements.allowDrop.checked = !!c.allowDrop;
     f.elements.allowCall.checked = !!c.allowCall;
+    f.elements.confirmChanges.checked = c.confirmChanges !== false;
     f.elements.denyTables.value = (c.denyTables || []).join('\n');
     f.elements.denyTableData.value = (c.denyTableData || []).join('\n');
     f.elements.maskColumns.value = (c.maskColumns || []).join('\n');
@@ -465,6 +477,7 @@
     $('#require-row').hidden = access !== 'read-only';
     $('#drop-row').hidden = access !== 'ddl';
     $('#call-row').hidden = access === 'read-only';
+    $('#confirm-row').hidden = access === 'read-only';
     if (access !== 'read-only') f.elements.requireReadOnlyGrants.checked = false;
     if (access !== 'ddl') f.elements.allowDrop.checked = false;
     if (access === 'read-only') f.elements.allowCall.checked = false;
@@ -523,6 +536,7 @@
       requireReadOnlyGrants: f.elements.requireReadOnlyGrants.checked,
       allowDrop: f.elements.allowDrop.checked,
       allowCall: f.elements.allowCall.checked,
+      confirmChanges: f.elements.confirmChanges.checked,
       denyTables: lines(f.elements.denyTables.value),
       denyTableData: lines(f.elements.denyTableData.value),
       maskColumns: lines(f.elements.maskColumns.value),
@@ -647,6 +661,7 @@
     if (c.allowDrop) extras.push('DROP/TRUNCATE');
     if (c.allowCall) extras.push('CALL');
     if (c.requireReadOnlyGrants) extras.push('refuses accounts that can write');
+    if (c.access !== 'read-only') extras.push(c.confirmChanges ? 'asks you before each change' : 'changes run without asking you');
     add('Access', accessLabel(c.access) + (extras.length ? ' · ' + extras.join(', ') : ''));
     if (c.denyTables.length) add('Hidden tables', c.denyTables.join(', '));
     if (c.denyTableData.length) add('Tables with hidden rows', c.denyTableData.join(', '));
@@ -713,6 +728,154 @@
   function closeSoon() {
     openedFor = null;
     setTimeout(() => window.close(), 1800);
+  }
+
+  // ------------------------------------------------------------------ approving a change
+
+  const ENDED = {
+    approved: ['ok', 'Approved. The agent runs it now.'],
+    rejected: ['warn', 'Rejected. The agent was told not to run it.'],
+    expired: ['warn', 'Nobody answered in time, so it did not run. The agent was told.'],
+    withdrawn: ['warn', 'The agent stopped waiting for this change, so it will not run.'],
+  };
+
+  async function showChange(id) {
+    stopChangeTimers();
+    changeView.id = id;
+    showView('change');
+    let d;
+    try {
+      d = await api('GET', '/api/changes/' + encodeURIComponent(id));
+    } catch (e) {
+      if (e instanceof SignedOut) return;
+      changeEnded(null, e.message);
+      return;
+    }
+    renderChange(d);
+  }
+
+  function renderChange(d) {
+    $('#change-answer').hidden = d.status !== 'waiting';
+    if (d.status !== 'waiting') {
+      changeEnded(d.status);
+      return;
+    }
+    $('#change-result').hidden = true;
+    $('#change-title').textContent = 'Approve a change';
+    $('#change-sub').textContent = 'Your agent wants to run this ' + d.statementType + ' on connection “' + d.connection
+      + '”. It runs only if you say so.';
+    $('#change-sql').textContent = d.sql;
+    const n = d.affectedRows;
+    const kind = d.preview && d.preview.kind;
+    const [did, does] = kind === 'delete' ? ['deleted', 'deletes'] : kind === 'insert' ? ['added', 'adds'] : ['changed', 'changes'];
+    $('#change-count').textContent = n < 0 ? '' : 'A trial run ' + did + ' ' + n + (n === 1 ? ' row' : ' rows')
+      + ' and was rolled back. If you approve, it runs for real, and only if it still ' + does + ' exactly ' + n + '.';
+    $('#change-warning').hidden = !d.warning;
+    $('#change-warning').textContent = d.warning || '';
+    const p = d.preview;
+    $('#change-details').hidden = !(!p && d.previewText);
+    $('#change-details').textContent = (!p && d.previewText) || '';
+    renderDiff(p);
+    $('#change-more').hidden = !(p && p.notShown > 0);
+    if (p && p.notShown > 0) $('#change-more').textContent = '… and ' + p.notShown + ' more ' + (p.notShown === 1 ? 'row' : 'rows') + ' not shown.';
+    $('#change-note').hidden = !(p && p.note);
+    $('#change-note').textContent = (p && p.note) || '';
+    $('#change-message').value = '';
+    for (const b of [$('#change-approve'), $('#change-reject')]) b.disabled = false;
+    changeView.deadline = Date.now() + d.secondsLeft * 1000;
+    tickChange();
+    changeView.timer = setInterval(tickChange, 1000);
+    changeView.poll = setInterval(pollChange, 3000);
+  }
+
+  /** The rows as a table: changed cells show old and new value; deleted and added rows are tinted. */
+  function renderDiff(p) {
+    const table = $('#change-table');
+    table.replaceChildren();
+    const rows = (p && p.rows) || [];
+    $('#change-diff').hidden = !rows.length;
+    if (!rows.length) return;
+    const keys = new Set(p.keyColumns || []);
+    table.append(el('thead', {}, el('tr', {}, p.columns.map(c => el('th', { class: keys.has(c) ? 'key' : null, text: c })))));
+    const body = el('tbody');
+    for (const r of rows) {
+      const tr = el('tr', { class: p.kind === 'delete' ? 'removed' : p.kind === 'insert' ? 'added' : null });
+      p.columns.forEach((c, i) => {
+        const before = r.before ? r.before[i] : undefined;
+        const after = r.after ? r.after[i] : undefined;
+        const td = el('td', { class: keys.has(c) ? 'key' : null });
+        if (r.before && r.after && !keys.has(c) && !same(before, after)) {
+          td.append(value(before, 'old'), el('span', { class: 'arrow', text: '→' }), value(after, 'new'));
+        } else {
+          td.append(value(r.before ? before : after));
+        }
+        tr.append(td);
+      });
+      body.append(tr);
+    }
+    table.append(body);
+  }
+
+  function same(a, b) {
+    return a === b || (a !== null && b !== null && String(a) === String(b));
+  }
+
+  function value(v, cls) {
+    if (v === null || v === undefined) return el('span', { class: 'null' + (cls ? ' ' + cls : ''), text: 'NULL' });
+    // Date-times arrive as 2026-12-09T13:00:00; people read them with a space.
+    const text = typeof v === 'string' ? v.replace(/^(\d{4}-\d\d-\d\d)T(\d\d:\d\d)/, '$1 $2') : String(v);
+    return el('span', { class: cls || null, text: text });
+  }
+
+  function tickChange() {
+    const left = Math.max(0, Math.round((changeView.deadline - Date.now()) / 1000));
+    $('#change-timer').textContent = 'The agent waits ' + Math.floor(left / 60) + ':' + String(left % 60).padStart(2, '0')
+      + ' more for your answer.';
+  }
+
+  async function pollChange() {
+    if (!changeView.id) return;
+    try {
+      const d = await api('GET', '/api/changes/' + encodeURIComponent(changeView.id));
+      if (d.status !== 'waiting') changeEnded(d.status);
+    } catch (e) {
+      if (!(e instanceof SignedOut)) changeEnded(null, e.message);
+    }
+  }
+
+  function stopChangeTimers() {
+    clearInterval(changeView.timer);
+    clearInterval(changeView.poll);
+    changeView.timer = changeView.poll = null;
+  }
+
+  function changeEnded(status, message) {
+    stopChangeTimers();
+    $('#change-answer').hidden = true;
+    const [kind, text] = ENDED[status] || ['err', message || 'This change is no longer waiting.'];
+    const r = $('#change-result');
+    r.className = 'result ' + kind;
+    r.textContent = text;
+    r.hidden = false;
+    if ((status === 'approved' || status === 'rejected') && changeView.id === openedForChange) {
+      openedForChange = null;
+      setTimeout(() => window.close(), 1800);
+    }
+  }
+
+  async function answerChange(approve) {
+    const id = changeView.id;
+    for (const b of [$('#change-approve'), $('#change-reject')]) b.disabled = true;
+    try {
+      const r = await api('POST', '/api/changes/' + encodeURIComponent(id) + (approve ? '/approve' : '/reject'),
+        { note: $('#change-message').value });
+      changeEnded(r.status);
+    } catch (e) {
+      if (e instanceof SignedOut) return;
+      for (const b of [$('#change-approve'), $('#change-reject')]) b.disabled = false;
+      if (/no longer waiting/.test(e.message)) changeEnded(null, e.message);
+      else toast(e.message, 'err');
+    }
   }
 
   // ------------------------------------------------------------------ events
@@ -804,6 +967,9 @@
     $('#save-btn').addEventListener('click', saveWizard);
     $('#reject-btn').addEventListener('click', rejectProposal);
     $('#proposal-review-btn').addEventListener('click', () => { if (state.proposal) reviewProposal(state.proposal); });
+    $('#change-review-btn').addEventListener('click', () => { if (state.change) showChange(state.change.id); });
+    $('#change-approve').addEventListener('click', () => answerChange(true));
+    $('#change-reject').addEventListener('click', () => answerChange(false));
     $('#wizard-x').addEventListener('click', closeWizard);
     $('#wizard').addEventListener('cancel', () => { f.elements.password.value = ''; });
     for (const li of $$('#stepper li')) {
@@ -826,6 +992,10 @@
     }
     try {
       await refresh();
+      if (openedForChange) {
+        await showChange(openedForChange);
+        return;
+      }
       showView(view);
       if (openedFor && state.proposal && state.proposal.id === openedFor) reviewProposal(state.proposal);
       else if (openedFor) toast('That proposal is no longer open: it was answered, replaced or expired.', 'err');
