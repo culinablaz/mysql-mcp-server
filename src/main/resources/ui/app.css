@@ -265,17 +265,30 @@ label.change-message { margin-top: 12px; }
 .change-timer { margin-right: auto; align-self: center; }
 #change-message { font-family: inherit; font-size: 14.5px; }
 
-/* Coming back later */
-.later { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--border); font-size: 14px; }
-.later p { margin: 4px 0; }
-.copy-row { display: flex; align-items: flex-start; gap: 8px; margin: 8px 0; }
-.copy-row .code, .copy-row .code-inline { flex: 1; min-width: 0; margin: 0; }
-.copy-row .btn { flex: none; }
-.code-inline {
-  display: block; font-family: var(--mono); font-size: 12.5px; line-height: 1.5;
-  background: var(--surface-2); border: 1px solid var(--border); border-radius: 10px;
-  padding: 7px 12px; white-space: pre-wrap; overflow-wrap: anywhere;
+/* Coming back later: the command shows on hover (or focus) and stays while the mouse is on it */
+.later { position: relative; margin: 28px 0 0; padding-top: 14px; border-top: 1px solid var(--border); font-size: 14px; color: var(--muted); }
+.tip { color: var(--text); text-decoration: underline dotted; text-underline-offset: 3px; cursor: help; border-radius: 4px; }
+.tip:focus-visible { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent); }
+.tip-box {
+  position: absolute; left: 0; right: 0; bottom: calc(100% - 16px); z-index: 20;
+  display: block; padding-bottom: 10px; /* reaches down to the text, so moving onto the box keeps it open */
+  visibility: hidden; opacity: 0; transition: opacity .12s ease, visibility 0s linear .25s;
+  cursor: auto;
 }
+/* :focus-visible, not :focus-within: a mouse click inside must not keep it open after the mouse leaves */
+.tip:hover .tip-box, .tip:focus-visible .tip-box { visibility: visible; opacity: 1; transition: opacity .12s ease, visibility 0s; }
+.tip.closed .tip-box { visibility: hidden; opacity: 0; }
+.tip-card {
+  display: block; padding: 12px 14px; background: var(--surface); color: var(--text);
+  border: 1px solid var(--border); border-radius: 12px; box-shadow: 0 12px 32px rgba(10, 14, 22, .18);
+}
+.tip-code {
+  display: block; padding: 8px 10px; border-radius: 8px; background: var(--surface-2);
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+  user-select: all; -webkit-user-select: all; cursor: text;
+}
+.tip-note { display: block; margin-top: 6px; font-size: 12.5px; color: var(--muted); overflow-wrap: anywhere; }
+.select-all { user-select: all; -webkit-user-select: all; cursor: text; }
 
 /* Editors */
 .editor-list { padding: 4px 0; }

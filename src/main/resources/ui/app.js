@@ -214,7 +214,7 @@
     $('#add-btn').hidden = state.connections.length === 0;
     for (const c of state.connections) cards.append(card(c));
     $('#setup-command').textContent = state.client.setupCommand;
-    $('#config-path').textContent = 'Config: ' + state.configPath + (state.configExists ? '' : ' (created on first save)');
+    $('#config-path').textContent = 'Config file: ' + state.configPath + (state.configExists ? '' : ' (created on first save)');
   }
 
   function card(c) {
@@ -296,7 +296,7 @@
     const status = c.state !== 'none' ? EDITOR_STATES[c.state] : present ? 'Not added' : 'Not found on this computer';
     const manual = el('div', { class: 'editor-manual', hidden: true },
       el('p', { class: 'muted small', text: c.id === 'claude-code' ? 'Run this in a terminal:' : 'Add this to ' + c.where + ':' }),
-      el('pre', { class: 'code', text: c.manual }));
+      el('pre', { class: 'code select-all', text: c.manual }));
     const show = el('button', { class: 'btn small ghost', type: 'button', text: 'Show setup' });
     show.addEventListener('click', () => {
       manual.hidden = !manual.hidden;
@@ -974,20 +974,15 @@
       window.close();
     });
 
-    for (const b of $$('[data-copy]')) {
-      b.addEventListener('click', async () => {
-        const text = $('#' + b.dataset.copy).textContent;
-        try {
-          await navigator.clipboard.writeText(text);
-          toast('Copied.');
-        } catch {
-          const range = document.createRange();
-          range.selectNodeContents($('#' + b.dataset.copy));
-          getSelection().removeAllRanges();
-          getSelection().addRange(range);
-          toast('Press Ctrl+C (⌘C on a Mac) to copy.');
-        }
-      });
+    // Esc hides a hover hint without moving the mouse; it comes back on the next hover or focus.
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return;
+      for (const t of $$('.tip')) if (t.matches(':hover, :focus-visible')) t.classList.add('closed');
+    });
+    for (const t of $$('.tip')) {
+      // Not mouseleave: hiding the box itself moves the mouse "out" of it.
+      t.addEventListener('mouseenter', () => t.classList.remove('closed'));
+      t.addEventListener('focusout', () => t.classList.remove('closed'));
     }
 
     $('#settings-form').addEventListener('submit', async (ev) => {

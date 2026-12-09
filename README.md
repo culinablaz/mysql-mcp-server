@@ -7,7 +7,7 @@ mysql-mcp-server is an [MCP](https://modelcontextprotocol.io) server in a single
 to find tables, read rows and, where you allow it, change data. The server keeps the logins, checks
 every statement before it runs, and asks you before anything changes.
 
-![The setup page: two connections, and the command to come back later](docs/images/setup-connections.png)
+![The setup page with two connections](docs/images/setup-connections.png)
 
 ## Why use it
 
@@ -64,8 +64,9 @@ You need Java 21 or newer (and Maven 3.9 to build the jar).
 ## Coming back later
 
 - **Add or change a connection:** ask your agent to *open the MySQL setup*, or run the same
-  `java -jar … --ui` command again (the Connections tab shows it, with a Copy button). Saved changes
-  reach your editors within seconds: no restart, and nothing to set up in the editor again.
+  `java -jar … --ui` command again (hover *this command* at the bottom of the Connections tab to see
+  it). Saved changes reach your editors within seconds: no restart, and nothing to set up in the
+  editor again.
 - **Use another editor:** open the setup page and click **Add** next to it. All your editors share
   the same jar and the same connections.
 - **Let the agent fill in the form:** tick *Let the agent propose connections* under **Settings**.

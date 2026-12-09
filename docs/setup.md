@@ -44,7 +44,8 @@ You do not need the terminal again:
 
 - **Ask your agent** to *open the MySQL setup*. Its `open_setup` tool opens the page in a window on
   your screen. The agent never gets the page's link.
-- **Or run the same command.** The Connections tab shows it under *Later*, with a Copy button.
+- **Or run the same command.** Hover *this command* at the bottom of the Connections tab: it shows
+  the command and the config file, and one click selects the whole command.
 
 Every editor you added uses the same jar and the same `config.yaml`, so a connection you add shows up
 in all of them, with no editor setup to redo.

@@ -71,11 +71,9 @@
         <button class="btn primary" id="empty-add-btn" type="button">Add a connection</button>
       </div>
       <div class="cards" id="cards"></div>
-      <div class="later">
-        <p><b>Later:</b> to add or change a connection, ask your agent to <i>open the MySQL setup</i>, or run this in a terminal:</p>
-        <div class="copy-row"><code class="code-inline" id="setup-command"></code><button class="btn small" data-copy="setup-command" type="button">Copy</button></div>
-        <p class="footnote muted" id="config-path"></p>
-      </div>
+      <p class="later">To add or change a connection later, ask your agent to <i>open the MySQL setup</i>, or run
+        <span class="tip" tabindex="0" aria-describedby="setup-tip">this command<span class="tip-box" id="setup-tip" role="tooltip"><span class="tip-card"><code class="tip-code" id="setup-command"></code><span class="tip-note">One click selects the whole command.</span><span class="tip-note" id="config-path"></span></span></span></span>
+        in a terminal.</p>
     </section>
 
     <section class="view" id="view-editor" hidden>
@@ -89,7 +87,7 @@
       <details class="advanced">
         <summary>Another tool, or set it up by hand</summary>
         <p class="muted">Any MCP client can start the server with this command (stdio transport):</p>
-        <div class="copy-row"><pre class="code" id="editor-command"></pre><button class="btn small" data-copy="editor-command" type="button">Copy</button></div>
+        <pre class="code select-all" id="editor-command"></pre>
       </details>
     </section>
 
