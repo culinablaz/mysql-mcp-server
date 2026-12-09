@@ -63,7 +63,6 @@ class UiApiTest {
         c.put("access", "read-only");
         c.put("sslMode", "PREFERRED");
         c.put("schemas", List.of());
-        c.put("denyTables", List.of());
         c.put("denyTableData", List.of());
         c.put("maskColumns", List.of());
         c.put("limits", Map.of());
@@ -301,19 +300,61 @@ class UiApiTest {
     }
 
     @Test
-    void savesTablesWhoseRowsAreHidden() throws Exception {
+    void savesTablesWhoseRowsAreBlocked() throws Exception {
         Map<String, Object> c = connection("staging");
-        c.put("denyTables", List.of("*.db_settings"));
         c.put("denyTableData", List.of("*.payment_methods", " "));
         api().saveConnection("staging", body(c, "none", "", null));
 
         Map<String, Object> saved = ConfigDocument.load(config).connections();
         assertThat(saved.get("staging")).isEqualTo(Map.of(
                 "host", "db.internal", "user", "reader", "access", "read-only",
-                "denyTables", List.of("*.db_settings"), "denyTableData", List.of("*.payment_methods")));
+                "denyTableData", List.of("*.payment_methods")));
         @SuppressWarnings("unchecked")
         Map<String, Object> described = ((List<Map<String, Object>>) api().state().get("connections")).get(0);
         assertThat(described.get("denyTableData")).isEqualTo(List.of("*.payment_methods"));
+    }
+
+    /** The older denyTables key shows in the one list, and the next save moves it there. */
+    @Test
+    @SuppressWarnings("unchecked")
+    void oldDenyTablesAreShownAndSavedAsBlockedRows() throws Exception {
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, """
+                connections:
+                  staging:
+                    host: db.internal
+                    user: reader
+                    denyTables: ["*.db_settings", "*.PAYMENT_METHODS"]
+                    denyTableData: ["*.payment_methods"]
+                """);
+        Map<String, Object> described = ((List<Map<String, Object>>) api().state().get("connections")).get(0);
+        assertThat(described).doesNotContainKey("denyTables");
+        assertThat(described.get("denyTableData")).isEqualTo(List.of("*.payment_methods", "*.db_settings"));
+
+        Map<String, Object> c = connection("staging");
+        c.put("denyTableData", described.get("denyTableData"));
+        api().saveConnection("staging", body(c, "none", "", "staging"));
+        assertThat(ConfigDocument.load(config).connections().get("staging")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-only",
+                "denyTableData", List.of("*.payment_methods", "*.db_settings")));
+    }
+
+    @Test
+    void writesTheSecretMaskSettingOnlyWhenItIsTurnedOff() throws Exception {
+        Map<String, Object> c = connection("m");
+        c.put("maskSecrets", true);
+        c.put("maskColumns", List.of("email"));
+        api().saveConnection("m", body(c, "none", "", null));
+        assertThat(ConfigDocument.load(config).connections().get("m")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-only", "maskColumns", List.of("email")));
+        assertThat(loadConfig().connections().get("m").maskColumns()).contains("*password*", "token", "email");
+
+        c.put("maskSecrets", false);
+        api().saveConnection("m", body(c, "none", "", "m"));
+        assertThat(ConfigDocument.load(config).connections().get("m")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-only", "maskSecrets", false,
+                "maskColumns", List.of("email")));
+        assertThat(loadConfig().connections().get("m").maskColumns()).containsExactly("email");
     }
 
     @Test

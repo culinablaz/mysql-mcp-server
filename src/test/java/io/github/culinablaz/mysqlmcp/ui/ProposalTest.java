@@ -144,6 +144,45 @@ class ProposalTest {
         assertThat(change("allowPublicKeyRetrieval")).containsEntry("flag", "escalation");
     }
 
+    /** Blocking more rows or masking more columns narrows access; taking either away is flagged. */
+    @Test
+    void blockedTablesAndMasksCanBeProposed() throws Exception {
+        Map<String, Object> f = form("staging", "db.internal", "reader");
+        f.put("denyTableData", List.of("*.db_settings"));
+        f.put("maskColumns", List.of("email"));
+        api.saveConnection("staging", body(f, "file", "pw", null));
+
+        api.propose("staging", "These hold credentials.", Map.of(
+                "denyTableData", List.of("*.db_settings", "*.broker_config"), "maskColumns", List.of("email", "*_iban")));
+        // The review shows the connection's own masks, not the secret-looking defaults.
+        assertThat(change("denyTableData")).containsEntry("from", List.of("*.db_settings"))
+                .containsEntry("to", List.of("*.db_settings", "*.broker_config")).containsEntry("flag", null);
+        assertThat(change("maskColumns")).containsEntry("from", List.of("email"))
+                .containsEntry("to", List.of("email", "*_iban")).containsEntry("flag", null);
+        assertThat(shownProposal()).containsEntry("needsConfirmation", false);
+
+        api.propose("staging", "why", Map.of("denyTableData", List.of(), "maskColumns", List.of("EMAIL")));
+        assertThat(change("denyTableData")).containsEntry("flag", "escalation");
+        assertThat(shownProposal()).containsEntry("needsConfirmation", true);
+        assertThat(change("maskColumns")).containsEntry("flag", null);
+
+        api.propose("staging", "why", Map.of("maskColumns", List.of()));
+        assertThat(change("maskColumns")).containsEntry("flag", "escalation");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void proposalsCannotTurnOffTheSecretMasks() throws Exception {
+        Map<String, Object> f = form("staging", "db.internal", "reader");
+        api.saveConnection("staging", body(f, "file", "pw", null));
+        api.propose("staging", "why", Map.of("maskSecrets", false, "confirmChanges", false, "maskColumns",
+                List.of("email")));
+        Map<String, Object> proposed = (Map<String, Object>) shownProposal().get("connection");
+        assertThat(proposed).doesNotContainEntry("maskSecrets", false).doesNotContainEntry("confirmChanges", false);
+        assertThat(((List<Map<String, Object>>) shownProposal().get("changes")).stream().map(c -> c.get("field")))
+                .containsExactly("maskColumns");
+    }
+
     @Test
     void aNewAddressNeedsThePasswordTypedAgain() throws Exception {
         saveStaging();

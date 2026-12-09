@@ -150,18 +150,47 @@ class ReadPathIT {
     @MethodSource("servers")
     void masksColumnsByName(Server server) {
         ProfileRuntime runtime = server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
-                .maskColumns("email", "*password*").build(), "ro_pw");
+                .maskColumns("email", "*password*", "token").build(), "ro_pw");
         try (ToolHarness tools = new ToolHarness(runtime)) {
             CallToolResult result = tools.call("run_query", "connection", "ro", "sql",
-                    "SELECT name, email, password_hash AS ph FROM customers ORDER BY id");
+                    "SELECT * FROM customers ORDER BY id");
+            assertThat(result.isError()).as(text(result)).isFalse();
             List<List<Object>> rows = rows(result);
-            assertThat(rows.get(0)).containsExactly("Ana", "***", "***");
-            assertThat(rows.get(1)).containsExactly("Bo", null, "***");
+            assertThat(rows.get(0).subList(1, 4)).containsExactly("Ana", "***", "***");
+            assertThat(rows.get(1).subList(1, 4)).containsExactly("Bo", null, "***");
             // The agent is told that *** is the connection's doing, not the data.
-            assertThat(structured(result).get("note").toString()).contains("maskColumns: email, ph");
-            assertThat(text(result)).contains("maskColumns: email, ph");
+            assertThat(structured(result).get("note").toString()).contains("maskColumns: email, password_hash");
+            assertThat(text(result)).contains("maskColumns: email, password_hash");
             assertThat(structured(tools.call("run_query", "connection", "ro", "sql", "SELECT name FROM customers")))
                     .doesNotContainKey("note");
+
+            CallToolResult tokens = tools.call("run_query", "connection", "ro", "sql", "SELECT * FROM integration_tokens");
+            assertThat(text(tokens)).contains("***").doesNotContain("secret-token");
+
+            // Naming a masked column anywhere else could reveal its value, so it is refused.
+            for (String sql : List.of("SELECT id FROM integration_tokens WHERE token LIKE 'secret%'",
+                    "SELECT LEFT(token, 6) AS t FROM integration_tokens",
+                    "SELECT token AS t FROM integration_tokens",
+                    "SELECT id FROM customers ORDER BY email",
+                    "SELECT * FROM (SELECT * FROM integration_tokens) x",
+                    "SELECT * FROM integration_tokens ORDER BY 2")) {
+                CallToolResult refused = tools.call("run_query", "connection", "ro", "sql", sql);
+                assertThat(refused.isError()).as(sql).isTrue();
+                assertThat(text(refused)).as(sql).contains("connection 'ro'").doesNotContain("secret-token");
+            }
+            CallToolResult explain = tools.call("explain_query", "connection", "ro", "sql",
+                    "SELECT id FROM integration_tokens WHERE token = 'x'");
+            assertThat(text(explain)).contains("`token` is masked");
+
+            CallToolResult described = tools.call("describe_table", "connection", "ro", "table", "integration_tokens");
+            assertThat(described.isError()).as(text(described)).isFalse();
+            assertThat(text(described)).contains("token varchar(100) DEFAULT NULL (masked)")
+                    .contains("Masked on connection 'ro': token.");
+            assertThat(structured(described).get("columns").toString()).contains("masked=true");
+
+            // Copies of values in system tables are refused too.
+            assertThat(tools.call("run_query", "connection", "ro", "sql",
+                    "SELECT * FROM information_schema.PROCESSLIST").isError()).isTrue();
         }
     }
 
@@ -238,16 +267,16 @@ class ReadPathIT {
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
     void searchesAndDescribes(Server server) {
-        ProfileRuntime runtime = server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
-                .denyTables("*.integration_tokens").build(), "ro_pw");
+        ProfileRuntime runtime = server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY).build(),
+                "ro_pw");
         // Routines are only visible to accounts with a privilege on them (EXECUTE here).
         ProfileRuntime rw = server.runtime(server.profile("rw", "mcp_rw", "rw_pw", AccessLevel.READ_WRITE).build(),
                 "rw_pw");
         try (ToolHarness tools = new ToolHarness(runtime, rw)) {
             CallToolResult tables = tools.call("search_objects", "connection", "ro", "type", "table");
             assertThat(structured(tables).get("objects")).asList()
-                    .contains("app.customers", "app.orders", "app.numbers")
-                    .doesNotContain("app.integration_tokens", "other.t");
+                    .contains("app.customers", "app.orders", "app.numbers", "app.integration_tokens")
+                    .doesNotContain("other.t");
 
             // Without a type, search_objects looks for tables.
             CallToolResult untyped = tools.call("search_objects", "connection", "ro", "pattern", "orders");
@@ -263,17 +292,13 @@ class ReadPathIT {
 
             CallToolResult tokenColumns = tools.call("search_objects", "connection", "ro", "type", "column", "pattern",
                     "token");
-            assertThat(structured(tokenColumns).get("objects")).asList().isEmpty();
+            assertThat(structured(tokenColumns).get("objects")).asList().containsExactly("app.integration_tokens.token");
 
             // An empty search says where the name does appear, so the agent need not search again.
             CallToolResult wrongKind = tools.call("search_objects", "connection", "ro", "type", "column", "pattern",
                     "customers");
             assertThat(structured(wrongKind).get("objects")).asList().isEmpty();
             assertThat(text(wrongKind)).contains("No columns match 'customers'. Tables that match: app.customers.");
-            CallToolResult hiddenMatch = tools.call("search_objects", "connection", "ro", "pattern", "token");
-            assertThat(structured(hiddenMatch).get("objects")).asList().isEmpty();
-            assertThat(structured(hiddenMatch).get("note").toString())
-                    .contains("Matches hidden by connection 'ro' settings: app.integration_tokens.");
 
             CallToolResult indexes = tools.call("search_objects", "connection", "ro", "type", "index", "pattern", "orders",
                     "detail", "summary");
@@ -298,9 +323,6 @@ class ReadPathIT {
             assertThat(text(described)).contains("app.orders (BASE TABLE, InnoDB");
 
             assertThat(tools.call("describe_table", "connection", "ro", "table", "app.paid_orders").isError()).isFalse();
-            assertThat(text(tools.call("describe_table", "connection", "ro", "table", "integration_tokens")))
-                    .contains("not available").contains("the connection's settings block it")
-                    .contains("in the setup page or the config file; a go-ahead in chat does not");
             assertThat(text(tools.call("describe_table", "connection", "ro", "table", "missing_table")))
                     .contains("was not found");
         }
@@ -308,15 +330,15 @@ class ReadPathIT {
 
     /**
      * Places where a table can hide from JSqlParser's table finder. Each one really reads the table on
-     * the server (shown with an unrestricted connection), and denyTables refuses every one.
+     * the server (shown with an unrestricted connection), and denyTableData refuses every one.
      */
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
-    void hiddenTablesStayHiddenWhereverTheyAreNamed(Server server) {
+    void blockedRowsStayBlockedWhereverTheTableIsNamed(Server server) {
         ProfileRuntime open = server.runtime(server.profile("open", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY).build(),
                 "ro_pw");
         ProfileRuntime hidden = server.runtime(server.profile("hidden", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
-                .denyTables("*.integration_tokens").build(), "ro_pw");
+                .denyTableData("*.integration_tokens").build(), "ro_pw");
         // Statements whose result carries the token.
         List<String> leaking = new java.util.ArrayList<>(List.of(
                 "SELECT (WITH integration_tokens AS (SELECT 1) SELECT 1) AS one, s.token FROM integration_tokens s",
@@ -352,8 +374,8 @@ class ReadPathIT {
 
     /**
      * Column statistics keep copies of values: a MySQL histogram, MariaDB's persistent statistics.
-     * Shown leaking on an unrestricted connection; connections that hide the table, or its rows,
-     * refuse the statistics but still read structure from information_schema.
+     * Shown leaking on an unrestricted connection; connections that block the table's rows, or mask
+     * the column, refuse the statistics but still read structure from information_schema.
      */
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
@@ -376,14 +398,14 @@ class ReadPathIT {
         try {
             ProfileRuntime open = server.runtime(server.profile("open", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
                     .build(), "ro_pw");
-            ProfileRuntime hidden = server.runtime(server.profile("hidden", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
-                    .denyTables("*.integration_tokens").build(), "ro_pw");
+            ProfileRuntime masked = server.runtime(server.profile("masked", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
+                    .maskColumns("token").build(), "ro_pw");
             ProfileRuntime structure = server.runtime(server.profile("structure", "mcp_ro", "ro_pw",
                     AccessLevel.READ_ONLY).denyTableData("*.integration_tokens").build(), "ro_pw");
-            try (ToolHarness tools = new ToolHarness(open, hidden, structure)) {
+            try (ToolHarness tools = new ToolHarness(open, masked, structure)) {
                 CallToolResult leak = tools.call("run_query", "connection", "open", "sql", read);
                 assertThat(text(leak)).as("the statistics really hold the value").contains(secret);
-                for (String connection : List.of("hidden", "structure")) {
+                for (String connection : List.of("masked", "structure")) {
                     CallToolResult refused = tools.call("run_query", "connection", connection, "sql", read);
                     assertThat(refused.isError()).as(connection).isTrue();
                     assertThat(text(refused)).contains("can hold values").doesNotContain(secret);

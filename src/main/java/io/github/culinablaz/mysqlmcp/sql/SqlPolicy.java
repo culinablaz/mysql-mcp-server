@@ -10,7 +10,7 @@ import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 /**
  * Applies one connection profile's rules to a classified statement: the tool's tier, the
  * profile's access level, {@code allowDrop} and {@code allowCall}, the {@code schemas}
- * allowlist, {@code denyTables}, {@code denyTableData}, and the system schemas that writes and
+ * allowlist, {@code denyTableData}, {@code maskColumns}, and the system schemas that writes and
  * DDL may never touch.
  *
  * <p>Data reach is best effort: a view or stored routine can reach tables the statement does
@@ -58,8 +58,8 @@ public final class SqlPolicy {
     private final boolean allowCall;
     private final String defaultSchema;
     private final List<String> schemas;
-    private final List<TablePattern> denyTables;
     private final List<TablePattern> denyTableData;
+    private final List<GlobPattern> masks;
 
     public SqlPolicy(StatementClassifier classifier, ConnectionProfile profile) {
         this.classifier = classifier;
@@ -69,13 +69,16 @@ public final class SqlPolicy {
         this.allowCall = profile.allowCall();
         this.defaultSchema = profile.database();
         this.schemas = profile.schemas();
-        this.denyTables = profile.denyTables().stream().map(TablePattern::new).toList();
         this.denyTableData = profile.denyTableData().stream().map(TablePattern::new).toList();
+        this.masks = profile.maskColumns().stream().map(GlobPattern::new).toList();
     }
 
-    /** True when the profile limits which schemas, tables or rows the agent may use. */
+    /**
+     * True when the profile limits which schemas, tables, rows or column values the agent may use.
+     * Such a profile also refuses the places where the server keeps copies of values.
+     */
     public boolean restrictsReach() {
-        return !schemas.isEmpty() || !denyTables.isEmpty() || !denyTableData.isEmpty();
+        return !schemas.isEmpty() || !denyTableData.isEmpty() || !masks.isEmpty();
     }
 
     /** Checks a statement for {@code run_query} ({@link Tier#READ}), {@code execute_write} or {@code execute_ddl}. */
@@ -84,6 +87,7 @@ public final class SqlPolicy {
         checkTier(c, toolTier);
         checkAccess(c);
         checkReach(c);
+        checkMasks(c);
         return c;
     }
 
@@ -111,7 +115,17 @@ public final class SqlPolicy {
                     + "DELETE statements; this is " + c.label() + ".");
         }
         checkReach(c);
+        checkMasks(c);
         return c;
+    }
+
+    /** Masked columns show *** and may not be used in any way that reveals their values. */
+    private void checkMasks(Classification c) throws SqlRejectedException {
+        if (masks.isEmpty()) {
+            return;
+        }
+        Classification statement = c.kind() == StatementKind.EXPLAIN && c.inner() != null ? c.inner() : c;
+        MaskedColumns.check(statement, masks, connection);
     }
 
     private void checkTier(Classification c, Tier toolTier) throws SqlRejectedException {
@@ -158,21 +172,26 @@ public final class SqlPolicy {
     private void checkReach(Classification c) throws SqlRejectedException {
         // SHOW and DESCRIBE <table> only read definitions; everything else may read rows.
         boolean readsRows = c.kind() != StatementKind.SHOW && c.kind() != StatementKind.DESCRIBE;
-        for (String cte : c.cteNames()) {
-            for (TablePattern pattern : readsRows ? concat(denyTables, denyTableData) : denyTables) {
+        for (String cte : readsRows ? c.cteNames() : Set.<String>of()) {
+            for (TablePattern pattern : denyTableData) {
                 if (pattern.matchesTableName(cte)) {
                     // Inside its own definition (and outside its scope) the name means the real table.
-                    throw new SqlRejectedException("The CTE name `" + cte + "` matches a table that is not available "
-                            + "on connection '" + connection + "'. Use another name for the CTE.");
+                    throw new SqlRejectedException("The CTE name `" + cte + "` matches a table whose rows are not "
+                            + "available on connection '" + connection + "'. Use another name for the CTE.");
                 }
             }
         }
         Set<TableRef> tables = c.tables();
         if (tables == null) {
-            if (restrictsReach()) {
+            if (!schemas.isEmpty() || !denyTableData.isEmpty()) {
                 throw new SqlRejectedException("The tables this statement uses could not be determined, and connection '"
                         + connection + "' limits which schemas or tables can be used. Use search_objects or "
                         + "describe_table instead.");
+            }
+            if (!masks.isEmpty() && mayShowValues(c)) {
+                throw new SqlRejectedException(c.label() + " is not available on connection '" + connection
+                        + "': it can show values of masked columns (other sessions' SQL, lock data or replication "
+                        + "errors). " + ONLY_THE_USER);
             }
         } else {
             for (TableRef table : tables) {
@@ -187,6 +206,22 @@ public final class SqlPolicy {
         }
     }
 
+    /** SHOW forms that print SQL text or row data from outside the statement; any other unknown-table statement. */
+    private static final Set<String> VALUE_SHOWING = Set.of("PROCESSLIST", "ENGINE", "REPLICA", "SLAVE", "BINLOG",
+            "RELAYLOG");
+
+    private static boolean mayShowValues(Classification c) throws SqlRejectedException {
+        if (c.kind() != StatementKind.SHOW) {
+            return true;
+        }
+        for (Token t : SqlLexer.tokenize(c.sql(), true)) {
+            if (t.is(TokenType.WORD) && VALUE_SHOWING.contains(t.upper())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private void checkTable(TableRef table, boolean readsRows) throws SqlRejectedException {
         String schema = table.schemaOr(defaultSchema);
         if (!schemas.isEmpty()) {
@@ -197,13 +232,6 @@ public final class SqlPolicy {
             if (!schemas.contains(schema) && !schema.equalsIgnoreCase("information_schema")) {
                 throw new SqlRejectedException("Schema `" + schema + "` is not available on connection '" + connection
                         + "'. Available schemas: " + String.join(", ", schemas) + ".");
-            }
-        }
-        for (TablePattern pattern : denyTables) {
-            if (pattern.matches(schema, table.name())) {
-                throw new SqlRejectedException("Table " + new TableRef(schema, table.name())
-                        + " is not available on connection '" + connection + "': the connection's settings block "
-                        + "it. " + ONLY_THE_USER);
             }
         }
         if (!readsRows) {
@@ -228,7 +256,7 @@ public final class SqlPolicy {
         }
     }
 
-    /** Applies the schema allowlist and {@code denyTables} to one table, as describe_table does. */
+    /** Applies the schema allowlist to one table, as describe_table does. */
     public void checkTableAccess(String schema, String table) throws SqlRejectedException {
         checkTable(new TableRef(schema, table), false);
     }
@@ -243,42 +271,20 @@ public final class SqlPolicy {
         return false;
     }
 
-    /** Whether {@code denyTables} (not the schema allowlist) hides this table. */
-    public boolean isTableDenied(String schema, String table) {
-        for (TablePattern pattern : denyTables) {
-            if (pattern.matches(schema, table)) {
+    /** Whether a column's values are masked on this connection. */
+    public boolean isMasked(String column) {
+        for (GlobPattern pattern : masks) {
+            if (pattern.matches(column)) {
                 return true;
             }
         }
         return false;
-    }
-
-    private static List<TablePattern> concat(List<TablePattern> a, List<TablePattern> b) {
-        if (b.isEmpty()) {
-            return a;
-        }
-        List<TablePattern> out = new java.util.ArrayList<>(a);
-        out.addAll(b);
-        return out;
     }
 
     /** Whether a schema is outside the allowlist ({@code information_schema} is always allowed). */
     public boolean isSchemaDenied(String schema) {
         return !schemas.isEmpty() && schema != null && !schemas.contains(schema)
                 && !schema.equalsIgnoreCase("information_schema");
-    }
-
-    /** Whether the profile hides this table from search results and descriptions. */
-    public boolean isDenied(String schema, String table) {
-        if (isSchemaDenied(schema)) {
-            return true;
-        }
-        for (TablePattern pattern : denyTables) {
-            if (pattern.matches(schema, table)) {
-                return true;
-            }
-        }
-        return false;
     }
 
     public List<String> schemas() {

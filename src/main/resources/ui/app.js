@@ -21,10 +21,13 @@
     schemas: 'Lets the agent reach more databases.',
     sslMode: 'Less encryption: the login and data are easier to intercept on the network.',
     allowPublicKeyRetrieval: 'Without TLS, a fake server could ask for the password in a form it can read. Only for local databases.',
+    denyTableData: 'Lets the agent read rows it could not read before.',
+    maskColumns: 'Lets the agent see values that were masked.',
   };
   const FIELD_LABELS = {
     description: 'Description', host: 'Host', port: 'Port', user: 'User', database: 'Default database',
     access: 'Access', schemas: 'Databases allowed', sslMode: 'Encryption (TLS)', allowPublicKeyRetrieval: 'Public key retrieval',
+    denyTableData: 'Tables whose rows are blocked', maskColumns: 'Masked columns',
   };
 
   // ------------------------------------------------------------------ helpers
@@ -323,7 +326,7 @@
       name: c.name, description: c.description, host: c.host, port: c.port, database: c.database, user: c.user,
       access: c.access, allowDrop: c.allowDrop, allowCall: c.allowCall, confirmChanges: c.confirmChanges, sslMode: c.sslMode,
       allowPublicKeyRetrieval: c.allowPublicKeyRetrieval, requireReadOnlyGrants: c.requireReadOnlyGrants,
-      schemas: c.schemas, denyTables: c.denyTables, denyTableData: c.denyTableData, maskColumns: c.maskColumns, limits: c.limits,
+      schemas: c.schemas, denyTableData: c.denyTableData, maskSecrets: c.maskSecrets, maskColumns: c.maskColumns, limits: c.limits,
       poolSize: c.poolSize, connectTimeoutSeconds: c.connectTimeoutSeconds,
     };
   }
@@ -348,7 +351,7 @@
     list.replaceChildren();
     for (const ch of p.changes) {
       const show = v => (v === null || v === undefined || v === '' ? '(none)'
-        : Array.isArray(v) ? (v.length ? v.join(', ') : '(all)') : String(v));
+        : Array.isArray(v) ? (v.length ? v.join(', ') : ch.field === 'schemas' ? '(all)' : '(none)') : String(v));
       const item = el('li', { class: ch.flag ? 'flag-' + ch.flag : '' },
         el('b', { text: (FIELD_LABELS[ch.field] || ch.field) + ': ' }),
         p.edit ? show(ch.from) + ' → ' : '',
@@ -391,8 +394,8 @@
     f.elements.allowDrop.checked = !!c.allowDrop;
     f.elements.allowCall.checked = !!c.allowCall;
     f.elements.confirmChanges.checked = c.confirmChanges !== false;
-    f.elements.denyTables.value = (c.denyTables || []).join('\n');
     f.elements.denyTableData.value = (c.denyTableData || []).join('\n');
+    f.elements.maskSecrets.checked = c.maskSecrets !== false;
     f.elements.maskColumns.value = (c.maskColumns || []).join('\n');
     const limits = c.limits || {};
     for (const k of ['maxRows', 'queryTimeoutSeconds', 'maxAffectedRows']) {
@@ -537,8 +540,8 @@
       allowDrop: f.elements.allowDrop.checked,
       allowCall: f.elements.allowCall.checked,
       confirmChanges: f.elements.confirmChanges.checked,
-      denyTables: lines(f.elements.denyTables.value),
       denyTableData: lines(f.elements.denyTableData.value),
+      maskSecrets: f.elements.maskSecrets.checked,
       maskColumns: lines(f.elements.maskColumns.value),
       limits,
     });
@@ -663,9 +666,9 @@
     if (c.requireReadOnlyGrants) extras.push('refuses accounts that can write');
     if (c.access !== 'read-only') extras.push(c.confirmChanges ? 'asks you before each change' : 'changes run without asking you');
     add('Access', accessLabel(c.access) + (extras.length ? ' · ' + extras.join(', ') : ''));
-    if (c.denyTables.length) add('Hidden tables', c.denyTables.join(', '));
-    if (c.denyTableData.length) add('Tables with hidden rows', c.denyTableData.join(', '));
-    if (c.maskColumns.length) add('Masked columns', c.maskColumns.join(', '));
+    if (c.denyTableData.length) add('Rows blocked', c.denyTableData.join(', '));
+    const masks = (c.maskSecrets ? ['columns that look like secrets'] : []).concat(c.maskColumns);
+    add('Masked columns', masks.length ? masks.join(', ') : 'none');
     $('#summary-config').textContent = state.configPath;
   }
 

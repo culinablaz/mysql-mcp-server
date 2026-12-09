@@ -96,7 +96,6 @@ public final class SearchObjectsTool extends AbstractTool {
         String level = detail;
         List<Object> objects = new ArrayList<>();
         boolean[] truncated = {false};
-        Set<String> hiddenTables = new TreeSet<>();
         Set<String> structureOnly = new TreeSet<>();
         List<String> otherKind = new ArrayList<>();
         String otherType = type.equals("column") ? "table" : type.equals("table") || type.equals("view") ? "column" : null;
@@ -117,10 +116,7 @@ public final class SearchObjectsTool extends AbstractTool {
             for (Map<String, Object> row : rows) {
                 String rowSchema = (String) row.get("schema_name");
                 String rowTable = (String) row.get("table_name");
-                if (isHidden(type, row, policy)) {
-                    if (tableLevel && !policy.isSchemaDenied(rowSchema) && policy.isTableDenied(rowSchema, rowTable)) {
-                        hiddenTables.add(rowSchema + "." + rowTable);
-                    }
+                if (isHidden(row, policy)) {
                     continue;
                 }
                 if (tableLevel && policy.isDataDenied(rowSchema, rowTable)) {
@@ -133,7 +129,7 @@ public final class SearchObjectsTool extends AbstractTool {
                 Query other = otherType.equals("table") ? tableQuery("table", like, searchedSchema, policy, 10)
                         : columnQuery(like, searchedSchema, policy, 10);
                 for (Map<String, Object> row : fetch(connection, runtime, other)) {
-                    if (!isHidden(otherType, row, policy) && otherKind.size() < 10) {
+                    if (!isHidden(row, policy) && otherKind.size() < 10) {
                         otherKind.add((String) shape(otherType, "names", row));
                     }
                 }
@@ -154,10 +150,6 @@ public final class SearchObjectsTool extends AbstractTool {
         if (!otherKind.isEmpty()) {
             notes.add("No " + type + "s match '" + pattern + "'. " + capitalize(otherType) + "s that match: "
                     + String.join(", ", otherKind) + ".");
-        }
-        if (objects.isEmpty() && !hiddenTables.isEmpty()) {
-            notes.add("Matches hidden by connection '" + runtime.name() + "' settings: " + String.join(", ", hiddenTables)
-                    + ". " + SqlPolicy.ONLY_THE_USER);
         }
         if (!structureOnly.isEmpty()) {
             notes.add("Only the structure of " + String.join(", ", structureOnly) + " is available: the connection's "
@@ -337,12 +329,9 @@ public final class SearchObjectsTool extends AbstractTool {
         return Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
-    private static boolean isHidden(String type, Map<String, Object> row, SqlPolicy policy) {
-        String schema = (String) row.get("schema_name");
-        if (type.equals("schema") || type.equals("routine")) {
-            return policy.isSchemaDenied(schema);
-        }
-        return policy.isDenied(schema, (String) row.get("table_name"));
+    /** Objects in schemas outside the connection's {@code schemas} list are left out. */
+    private static boolean isHidden(Map<String, Object> row, SqlPolicy policy) {
+        return policy.isSchemaDenied((String) row.get("schema_name"));
     }
 
     private static Object shape(String type, String detail, Map<String, Object> row) {

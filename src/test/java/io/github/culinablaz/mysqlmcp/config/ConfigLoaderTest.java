@@ -48,8 +48,7 @@ class ConfigLoaderTest {
                 sslMode: VERIFY_IDENTITY
                 requireReadOnlyGrants: true
                 schemas: [orders, catalog]
-                denyTables: ["*.integration_tokens", "*.user_secrets"]
-                denyTableData: [orders.payment_methods]
+                denyTableData: [orders.payment_methods, "*.integration_tokens"]
                 maskColumns: ["*password*", "*token*", "email"]
             """;
 
@@ -77,11 +76,52 @@ class ConfigLoaderTest {
         assertThat(staging.sslMode()).isEqualTo(SslMode.VERIFY_IDENTITY);
         assertThat(staging.requireReadOnlyGrants()).isTrue();
         assertThat(staging.schemas()).containsExactly("orders", "catalog");
-        assertThat(staging.denyTables()).containsExactly("*.integration_tokens", "*.user_secrets");
-        assertThat(staging.denyTableData()).containsExactly("orders.payment_methods");
+        assertThat(staging.denyTableData()).containsExactly("orders.payment_methods", "*.integration_tokens");
         assertThat(config.connections().get("local").denyTableData()).isEmpty();
-        assertThat(staging.maskColumns()).containsExactly("*password*", "*token*", "email");
+        // The secret-looking defaults come first, then the profile's own patterns, each once.
+        assertThat(staging.maskSecrets()).isTrue();
+        assertThat(staging.maskColumns()).startsWith(SecretColumns.PATTERNS.toArray(String[]::new))
+                .endsWith("*token*", "email")
+                .hasSize(SecretColumns.PATTERNS.size() + 2);
+        assertThat(config.connections().get("local").maskColumns()).containsExactlyElementsOf(SecretColumns.PATTERNS);
         assertThat(warnings).isEmpty();
+    }
+
+    @Test
+    void denyTablesIsReadAsDenyTableDataWithAWarning() throws Exception {
+        ServerConfig config = loader.parse("""
+                connections:
+                  a:
+                    host: h
+                    user: u
+                    denyTables: ["*.integration_tokens", "ORDERS.payment_methods"]
+                    denyTableData: [orders.payment_methods]
+                """, Path.of("config.yaml"));
+
+        assertThat(config.connections().get("a").denyTableData())
+                .containsExactly("orders.payment_methods", "*.integration_tokens");
+        assertThat(warnings).singleElement().asString()
+                .contains("connections.a.denyTables", "structure is visible", "Rename it to denyTableData");
+    }
+
+    @Test
+    void maskSecretsFalseKeepsOnlyTheProfilesOwnMasks() throws Exception {
+        ServerConfig config = loader.parse("""
+                connections:
+                  a:
+                    host: h
+                    user: u
+                    maskSecrets: false
+                    maskColumns: [email]
+                  b:
+                    host: h
+                    user: u
+                    maskSecrets: false
+                """, Path.of("config.yaml"));
+
+        assertThat(config.connections().get("a").maskSecrets()).isFalse();
+        assertThat(config.connections().get("a").maskColumns()).containsExactly("email");
+        assertThat(config.connections().get("b").maskColumns()).isEmpty();
     }
 
     @Test

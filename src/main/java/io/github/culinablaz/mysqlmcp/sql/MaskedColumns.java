@@ -1,0 +1,558 @@
+package io.github.culinablaz.mysqlmcp.sql;
+
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * Keeps masked column values out of reach. Results show a masked column as {@code ***}, which
+ * only covers values that come back under the column's own name. Everything else that could carry
+ * or test a value is refused, from the tokens alone:
+ *
+ * <ul>
+ *   <li>naming a masked column anywhere ({@code WHERE token LIKE 'a%'}, {@code LEFT(password, 3)},
+ *       {@code ORDER BY}, joins, aliases), except as the column a write sets;</li>
+ *   <li>{@code *} anywhere but the select list of the outermost SELECT (or inside {@code EXISTS}):
+ *       a subquery, CTE, set operation, INSERT ... SELECT or view could rename the columns;</li>
+ *   <li>{@code TABLE t} inside another statement, for the same reason;</li>
+ *   <li>{@code ORDER BY 3} and {@code GROUP BY 3} next to {@code *}, which sort by a column
+ *       without naming it, and {@code NATURAL JOIN}, which joins on columns without naming them.</li>
+ * </ul>
+ *
+ * <p>Names in table positions (after FROM, JOIN, UPDATE, INTO and the like), table aliases, CTE
+ * names, qualifiers before a dot and function names are not column reads. Anything else whose name
+ * matches a mask is treated as one, so the check errs towards refusing. Like the rest of the data
+ * reach rules it is best effort: a view or stored routine can read columns the statement does not
+ * name, and a column that holds a secret under another name is only covered if a pattern says so.
+ */
+final class MaskedColumns {
+
+    /** Reserved words: never column names unless quoted, so a broad pattern cannot match the SQL itself. */
+    private static final Set<String> RESERVED = Set.of(
+            "ADD", "ALL", "ALTER", "ANALYZE", "AND", "AS", "ASC", "BETWEEN", "BIGINT", "BINARY", "BLOB", "BOTH", "BY",
+            "CALL", "CASCADE", "CASE", "CHANGE", "CHAR", "CHARACTER", "CHECK", "COLLATE", "COLUMN", "CONSTRAINT",
+            "CONVERT", "CREATE", "CROSS", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER",
+            "DATABASE", "DATABASES", "DECIMAL", "DEFAULT", "DELAYED", "DELETE", "DESC", "DESCRIBE", "DISTINCT",
+            "DISTINCTROW", "DIV", "DOUBLE", "DROP", "DUAL", "ELSE", "EXCEPT", "EXISTS", "EXPLAIN", "FALSE", "FLOAT",
+            "FOR", "FORCE", "FOREIGN", "FROM", "FULLTEXT", "GENERATED", "GROUP", "HAVING", "HIGH_PRIORITY", "IF",
+            "IGNORE", "IN", "INDEX", "INNER", "INSERT", "INT", "INTEGER", "INTERSECT", "INTERVAL", "INTO", "IS",
+            "JOIN", "KEY", "KEYS", "LATERAL", "LEADING", "LEFT", "LIKE", "LIMIT", "LINEAR", "LOCK", "LONG",
+            "LOW_PRIORITY", "MATCH", "MAXVALUE", "MOD", "NATURAL", "NOT", "NULL", "NUMERIC", "OF", "ON", "OPTIMIZE",
+            "OR", "ORDER", "OUTER", "OVER", "PARTITION", "PRIMARY", "PROCEDURE", "RANGE", "READ", "REAL", "RECURSIVE",
+            "REFERENCES", "REGEXP", "RENAME", "REPLACE", "RESTRICT", "RIGHT", "RLIKE", "ROW", "ROWS", "SCHEMA",
+            "SELECT", "SET", "SHOW", "SMALLINT", "SPATIAL", "SQL_BIG_RESULT", "SQL_CALC_FOUND_ROWS",
+            "SQL_SMALL_RESULT", "STORED", "STRAIGHT_JOIN", "TABLE", "THEN", "TINYINT", "TO", "TRAILING", "TRUE",
+            "UNION", "UNIQUE", "UNSIGNED", "UPDATE", "USE", "USING", "VALUES", "VARBINARY", "VARCHAR", "VIRTUAL",
+            "WHEN", "WHERE", "WINDOW", "WITH", "XOR", "ZEROFILL");
+
+    /** Words after which a name is a table (or view, index or CTE) name. */
+    private static final Set<String> TABLE_BEFORE = Set.of("FROM", "JOIN", "STRAIGHT_JOIN", "UPDATE", "INTO",
+            "TABLE", "TRUNCATE", "REFERENCES", "VIEW", "INDEX");
+    /** Modifiers that may stand between UPDATE, INSERT, REPLACE or DELETE and the table. */
+    private static final Set<String> WRITE_MODIFIERS = Set.of("LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "IGNORE",
+            "QUICK");
+    /** Words that end a FROM list at the same depth. */
+    private static final Set<String> FROM_LIST_END = Set.of("WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW",
+            "UNION", "INTERSECT", "EXCEPT", "FOR", "LOCK", "INTO", "RETURNING", "SET", "VALUES", "SELECT");
+    /** Words that cannot be a table alias. */
+    private static final Set<String> NOT_ALIAS = Set.of("WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW",
+            "UNION", "INTERSECT", "EXCEPT", "FOR", "LOCK", "INTO", "RETURNING", "SET", "VALUES", "SELECT", "ON",
+            "USING", "JOIN", "INNER", "LEFT", "RIGHT", "CROSS", "NATURAL", "STRAIGHT_JOIN", "OUTER", "PARTITION",
+            "USE", "FORCE", "IGNORE", "AS", "WITH", "TABLESAMPLE", "FETCH", "OFFSET");
+    /** Select modifiers that may stand before a {@code *} select item. */
+    private static final Set<String> SELECT_MODIFIERS = Set.of("SELECT", "ALL", "DISTINCT", "DISTINCTROW",
+            "HIGH_PRIORITY", "STRAIGHT_JOIN", "SQL_SMALL_RESULT", "SQL_BIG_RESULT", "SQL_BUFFER_RESULT", "SQL_CACHE",
+            "SQL_NO_CACHE", "SQL_CALC_FOUND_ROWS");
+    /** Words before TABLE where it names the object of a DDL or admin statement rather than a query. */
+    private static final Set<String> NOT_QUERY_TABLE = Set.of("CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME",
+            "TEMPORARY", "LOCK", "OPTIMIZE", "ANALYZE", "CHECK", "REPAIR", "CHECKSUM", "SHOW", "FLUSH", "CACHE",
+            "EXCHANGE", "IMPORT", "DISCARD", "WITH");
+    /** DDL kinds whose column names are definitions, as long as no expression could read a value. */
+    private static final Set<StatementKind> DEFINING_DDL = Set.of(StatementKind.CREATE_TABLE, StatementKind.ALTER_TABLE,
+            StatementKind.CREATE_INDEX, StatementKind.DROP_TABLE, StatementKind.DROP_VIEW, StatementKind.DROP_INDEX,
+            StatementKind.TRUNCATE, StatementKind.RENAME_TABLE);
+    /** Words that bring an expression into DDL: a query, a check, a generated column or an expression default. */
+    private static final Set<String> DDL_EXPRESSIONS = Set.of("SELECT", "CHECK", "AS", "GENERATED", "TABLE", "WITH",
+            "VALUES");
+
+    private MaskedColumns() {
+    }
+
+    static void check(Classification c, List<GlobPattern> masks, String connection) throws SqlRejectedException {
+        StatementKind kind = c.kind();
+        if (kind == StatementKind.SHOW || kind == StatementKind.DESCRIBE || kind == StatementKind.VALUES) {
+            return; // definitions only, or no table at all
+        }
+        List<Token> tokens = SqlLexer.tokenize(c.sql(), true);
+        new Scan(tokens, kind, masks, connection).run();
+    }
+
+    private static final class Scan {
+        private final List<Token> tokens;
+        private final StatementKind kind;
+        private final List<GlobPattern> masks;
+        private final String connection;
+        private final int[] depth;
+        /** Tokens that are not column reads: table names, aliases, CTE names, the columns a write sets. */
+        private final Set<Integer> excused = new HashSet<>();
+
+        Scan(List<Token> tokens, StatementKind kind, List<GlobPattern> masks, String connection) {
+            this.tokens = tokens;
+            this.kind = kind;
+            this.masks = masks;
+            this.connection = connection;
+            this.depth = new int[tokens.size()];
+            int d = 0;
+            for (int i = 0; i < tokens.size(); i++) {
+                if (tokens.get(i).is(TokenType.RPAREN)) {
+                    d = Math.max(0, d - 1);
+                }
+                depth[i] = d;
+                if (tokens.get(i).is(TokenType.LPAREN)) {
+                    d++;
+                }
+            }
+        }
+
+        void run() throws SqlRejectedException {
+            checkShape();
+            if (DEFINING_DDL.contains(kind) && noDdlExpressions()) {
+                return; // ADD COLUMN api_key ..., CREATE INDEX ... (token): definitions, not reads
+            }
+            markTables();
+            markIndexHints();
+            markCteNames();
+            markWriteTargets();
+            for (int i = 0; i < tokens.size(); i++) {
+                Token t = tokens.get(i);
+                if (excused.contains(i) || !isName(t)) {
+                    continue;
+                }
+                if (t.is(TokenType.WORD) && RESERVED.contains(t.upper())) {
+                    continue;
+                }
+                if (next(i, TokenType.DOT) || next(i, TokenType.LPAREN)) {
+                    continue; // a qualifier (schema, table or alias) or a function name
+                }
+                String name = unquote(t);
+                if (masked(name)) {
+                    String hint = t.is(TokenType.DQ_STRING) ? " If you meant the text \"" + name + "\", use single "
+                            + "quotes." : "";
+                    throw new SqlRejectedException("Column `" + name + "` is masked on connection '" + connection
+                            + "': its values show as *** and a statement may not use it (in WHERE, ORDER BY, joins or "
+                            + "functions it would reveal them). Leave it out; SELECT * still lists it, masked." + hint
+                            + " " + SqlPolicy.ONLY_THE_USER);
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ *, TABLE, NATURAL, ORDER BY 3
+
+        private void checkShape() throws SqlRejectedException {
+            boolean setOperation = false;
+            for (int i = 0; i < tokens.size(); i++) {
+                Token t = tokens.get(i);
+                if (depth[i] == 0 && (t.isWord("UNION") || t.isWord("INTERSECT") || t.isWord("EXCEPT"))) {
+                    setOperation = true;
+                }
+            }
+            boolean star = false;
+            Deque<Boolean> existsGroups = new ArrayDeque<>();
+            for (int i = 0; i < tokens.size(); i++) {
+                Token t = tokens.get(i);
+                if (t.is(TokenType.LPAREN)) {
+                    existsGroups.push(i > 0 && tokens.get(i - 1).isWord("EXISTS"));
+                    continue;
+                }
+                if (t.is(TokenType.RPAREN)) {
+                    existsGroups.poll();
+                    continue;
+                }
+                if (t.isWord("NATURAL")) {
+                    throw new SqlRejectedException("NATURAL JOIN is not allowed on connection '" + connection
+                            + "', because it can join on masked columns without naming them. Join with ON instead.");
+                }
+                if (t.isWord("TABLE") && i > 0 && isQueryTable(i)) {
+                    throw new SqlRejectedException("TABLE inside another statement is not allowed on connection '"
+                            + connection + "', because it can carry masked columns under other names. Select the "
+                            + "columns you need instead.");
+                }
+                if (isStarItem(i)) {
+                    boolean outermost = depth[i] == 0 && kind == StatementKind.SELECT && !setOperation;
+                    boolean inExists = Boolean.TRUE.equals(existsGroups.peek());
+                    if (!outermost && !inExists) {
+                        throw new SqlRejectedException("* is only allowed in the select list of the outermost SELECT "
+                                + "on connection '" + connection + "', because masked columns could be renamed inside "
+                                + "a subquery, CTE, UNION or write. List the columns you need.");
+                    }
+                    star = true;
+                }
+            }
+            if (kind == StatementKind.TABLE && setOperation) {
+                throw new SqlRejectedException("TABLE with UNION, INTERSECT or EXCEPT is not allowed on connection '"
+                        + connection + "', because masked columns could appear under other names.");
+            }
+            if (star) {
+                checkPositional();
+            }
+        }
+
+        private boolean isStarItem(int i) {
+            Token t = tokens.get(i);
+            if (!t.isOperator("*") || i == 0) {
+                return false;
+            }
+            Token prev = tokens.get(i - 1);
+            return prev.is(TokenType.DOT) || (prev.is(TokenType.WORD) && SELECT_MODIFIERS.contains(prev.upper()));
+        }
+
+        private boolean isQueryTable(int i) {
+            Token prev = tokens.get(i - 1);
+            return !(prev.is(TokenType.WORD) && NOT_QUERY_TABLE.contains(prev.upper()));
+        }
+
+        /** {@code ORDER BY 2} or {@code GROUP BY 1, 3}: sorting by a column without naming it. */
+        private void checkPositional() throws SqlRejectedException {
+            for (int i = 1; i < tokens.size(); i++) {
+                if (!tokens.get(i).is(TokenType.NUMBER)) {
+                    continue;
+                }
+                Token prev = tokens.get(i - 1);
+                boolean afterBy = prev.isWord("BY");
+                if (!afterBy && prev.is(TokenType.COMMA)) {
+                    // A comma inside an ORDER BY or GROUP BY list at the same depth.
+                    for (int j = i - 2; j >= 0 && depth[j] >= depth[i]; j--) {
+                        if (depth[j] == depth[i] && tokens.get(j).is(TokenType.WORD)) {
+                            String w = tokens.get(j).upper();
+                            if (w.equals("BY")) {
+                                afterBy = true;
+                                break;
+                            }
+                            if (FROM_LIST_END.contains(w) || w.equals("FROM") || w.equals("ON")) {
+                                break;
+                            }
+                        }
+                    }
+                }
+                Token after = i + 1 < tokens.size() ? tokens.get(i + 1) : null;
+                boolean alone = after == null || after.is(TokenType.COMMA) || after.is(TokenType.RPAREN)
+                        || after.isWord("ASC") || after.isWord("DESC") || (after.is(TokenType.WORD)
+                                && (FROM_LIST_END.contains(after.upper()) || after.isWord("WITH")));
+                if (afterBy && alone) {
+                    throw new SqlRejectedException("ORDER BY or GROUP BY a column number is not allowed with * on "
+                            + "connection '" + connection + "', because it could sort by a masked column. Name the "
+                            + "column instead.");
+                }
+            }
+        }
+
+        // ------------------------------------------------------------ names that are not column reads
+
+        /** Table names (with their schema) and table aliases. */
+        private void markTables() {
+            boolean[] fromList = new boolean[tokens.size() + 1];
+            Deque<Integer> derived = new ArrayDeque<>();
+            for (int i = 0; i < tokens.size(); i++) {
+                Token t = tokens.get(i);
+                int d = depth[i];
+                if (t.is(TokenType.WORD)) {
+                    String w = t.upper();
+                    if (w.equals("FROM") || w.contains("JOIN") || w.equals("USING") && !next(i, TokenType.LPAREN)) {
+                        fromList[d] = true;
+                    } else if (FROM_LIST_END.contains(w) && !(w.equals("SET") && kind != StatementKind.UPDATE)) {
+                        fromList[d] = false;
+                    }
+                }
+                if (!tablePosition(i, fromList)) {
+                    if (t.is(TokenType.RPAREN) && !derived.isEmpty() && derived.peek() == d) {
+                        derived.pop();
+                        markAlias(i + 1);
+                    }
+                    continue;
+                }
+                int j = i;
+                while (j < tokens.size() && tokens.get(j).is(TokenType.WORD)
+                        && WRITE_MODIFIERS.contains(tokens.get(j).upper())) {
+                    j++;
+                }
+                if (j < tokens.size() && tokens.get(j).is(TokenType.LPAREN)) {
+                    derived.push(depth[j]); // a derived table: its alias follows the closing parenthesis
+                    continue;
+                }
+                if (j >= tokens.size() || !isName(tokens.get(j))) {
+                    continue;
+                }
+                excused.add(j);
+                if (next(j, TokenType.DOT) && j + 2 < tokens.size() && isName(tokens.get(j + 2))) {
+                    j += 2;
+                    excused.add(j);
+                }
+                markAlias(j + 1);
+            }
+        }
+
+        /** Whether the token at {@code i} starts a table reference. */
+        private boolean tablePosition(int i, boolean[] fromList) {
+            if (i == 0) {
+                return false;
+            }
+            Token prev = tokens.get(i - 1);
+            if (prev.is(TokenType.COMMA)) {
+                return fromList[depth[i]];
+            }
+            if (!prev.is(TokenType.WORD)) {
+                return false;
+            }
+            String w = prev.upper();
+            if (TABLE_BEFORE.contains(w)) {
+                return true;
+            }
+            if (w.equals("USING")) {
+                return !tokens.get(i).is(TokenType.LPAREN); // DELETE ... USING t, not JOIN ... USING (col)
+            }
+            if ((w.equals("INSERT") || w.equals("REPLACE") || w.equals("DELETE")) && i - 1 == firstWordIndex(w)) {
+                return true; // INSERT t VALUES ..., with or without modifiers
+            }
+            if (w.equals("ON") && (kind == StatementKind.CREATE_INDEX || kind == StatementKind.DROP_INDEX)) {
+                return true; // CREATE INDEX i ON t
+            }
+            return false;
+        }
+
+        private int firstWordIndex(String word) {
+            for (int i = 0; i < tokens.size(); i++) {
+                if (tokens.get(i).isWord(word)) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+
+        /** {@code [AS] alias} after a table reference. */
+        private void markAlias(int i) {
+            if (i < tokens.size() && tokens.get(i).isWord("AS")) {
+                i++;
+            }
+            if (i < tokens.size() && isName(tokens.get(i)) && !next(i, TokenType.DOT) && !next(i, TokenType.LPAREN)
+                    && !(tokens.get(i).is(TokenType.WORD) && (NOT_ALIAS.contains(tokens.get(i).upper())
+                            || RESERVED.contains(tokens.get(i).upper())))) {
+                excused.add(i);
+            }
+        }
+
+        /** Index names in {@code USE INDEX (...)}, {@code FORCE KEY FOR JOIN (...)} and the like. */
+        private void markIndexHints() {
+            for (int i = 0; i + 1 < tokens.size(); i++) {
+                Token t = tokens.get(i);
+                if (!(t.isWord("USE") || t.isWord("FORCE") || t.isWord("IGNORE"))
+                        || !(tokens.get(i + 1).isWord("INDEX") || tokens.get(i + 1).isWord("KEY"))) {
+                    continue;
+                }
+                int open = i + 2;
+                while (open < tokens.size() && tokens.get(open).is(TokenType.WORD) && open < i + 6) {
+                    open++; // FOR JOIN, FOR ORDER BY, FOR GROUP BY
+                }
+                if (open >= tokens.size() || !tokens.get(open).is(TokenType.LPAREN)) {
+                    continue;
+                }
+                int inner = depth[open] + 1;
+                for (int j = open + 1; j < tokens.size() && depth[j] >= inner; j++) {
+                    if (isName(tokens.get(j))) {
+                        excused.add(j);
+                    }
+                }
+            }
+        }
+
+        /** {@code WITH name AS (}, {@code , name AS (} and {@code name (cols) AS (}. */
+        private void markCteNames() {
+            for (int i = 0; i < tokens.size(); i++) {
+                if (!tokens.get(i).isWord("AS") || !next(i, TokenType.LPAREN)) {
+                    continue;
+                }
+                int j = i - 1;
+                if (j >= 0 && tokens.get(j).is(TokenType.RPAREN)) {
+                    int open = j;
+                    while (open >= 0 && !(tokens.get(open).is(TokenType.LPAREN) && depth[open] == depth[j])) {
+                        open--;
+                    }
+                    j = open - 1;
+                }
+                if (j >= 0 && isName(tokens.get(j))) {
+                    Token before = j > 0 ? tokens.get(j - 1) : null;
+                    if (before != null && (before.isWord("WITH") || before.isWord("RECURSIVE")
+                            || before.is(TokenType.COMMA))) {
+                        excused.add(j);
+                    }
+                }
+            }
+        }
+
+        /**
+         * The columns a write sets: INSERT's column list, and the left side of each assignment after
+         * UPDATE ... SET, INSERT ... SET and ON DUPLICATE KEY UPDATE. Setting a value does not reveal one.
+         */
+        private void markWriteTargets() {
+            if (kind != StatementKind.UPDATE && kind != StatementKind.INSERT && kind != StatementKind.REPLACE) {
+                return;
+            }
+            int top = statementStart();
+            if (kind != StatementKind.UPDATE) {
+                markInsertColumns(top);
+            }
+            for (int i = top; i < tokens.size(); i++) {
+                Token t = tokens.get(i);
+                if (depth[i] != depth[top]) {
+                    continue;
+                }
+                boolean assignments = t.isWord("SET")
+                        || (t.isWord("UPDATE") && i >= 3 && tokens.get(i - 1).isWord("KEY")
+                                && tokens.get(i - 2).isWord("DUPLICATE") && tokens.get(i - 3).isWord("ON"));
+                if (assignments) {
+                    markAssignments(i + 1);
+                }
+            }
+        }
+
+        /** The index of the statement's own INSERT, REPLACE or UPDATE word, after any WITH clause. */
+        private int statementStart() {
+            String word = kind == StatementKind.UPDATE ? "UPDATE" : kind == StatementKind.INSERT ? "INSERT" : "REPLACE";
+            for (int i = 0; i < tokens.size(); i++) {
+                if (depth[i] == 0 && tokens.get(i).isWord(word)) {
+                    return i;
+                }
+            }
+            return 0;
+        }
+
+        private void markInsertColumns(int start) {
+            int i = start + 1;
+            while (i < tokens.size() && (tokens.get(i).is(TokenType.WORD)
+                    && (WRITE_MODIFIERS.contains(tokens.get(i).upper()) || tokens.get(i).isWord("INTO")))) {
+                i++;
+            }
+            if (i < tokens.size() && isName(tokens.get(i))) {
+                i++;
+                if (i + 1 < tokens.size() && tokens.get(i).is(TokenType.DOT)) {
+                    i += 2;
+                }
+            }
+            if (i < tokens.size() && tokens.get(i).isWord("PARTITION")) {
+                i = skipGroup(i + 1);
+            }
+            if (i >= tokens.size() || !tokens.get(i).is(TokenType.LPAREN)) {
+                return;
+            }
+            int inner = depth[i] + 1;
+            for (int j = i + 1; j < tokens.size() && depth[j] >= inner; j++) {
+                if (depth[j] != inner) {
+                    continue;
+                }
+                Token t = tokens.get(j);
+                if (t.is(TokenType.WORD) && (t.isWord("SELECT") || t.isWord("WITH") || t.isWord("VALUES")
+                        || t.isWord("TABLE"))) {
+                    return; // INSERT INTO t (SELECT ...): a query, not a column list
+                }
+                boolean listItem = tokens.get(j - 1).is(TokenType.LPAREN) || tokens.get(j - 1).is(TokenType.COMMA)
+                        || tokens.get(j - 1).is(TokenType.DOT);
+                Token after = j + 1 < tokens.size() ? tokens.get(j + 1) : null;
+                boolean ends = after != null && (after.is(TokenType.COMMA) || after.is(TokenType.RPAREN)
+                        || after.is(TokenType.DOT));
+                if (isName(t) && listItem && ends) {
+                    excused.add(j);
+                }
+            }
+        }
+
+        /** {@code col = expr, t.col = expr, ...}: marks each left side. */
+        private void markAssignments(int i) {
+            int d = i < tokens.size() ? depth[i] : 0;
+            boolean expectTarget = true;
+            for (; i < tokens.size(); i++) {
+                if (depth[i] < d) {
+                    return;
+                }
+                if (depth[i] > d) {
+                    continue;
+                }
+                Token t = tokens.get(i);
+                if (t.is(TokenType.WORD) && (t.isWord("WHERE") || t.isWord("ORDER") || t.isWord("LIMIT")
+                        || t.isWord("ON") || t.isWord("RETURNING") || t.isWord("SELECT") || t.isWord("VALUES"))) {
+                    return;
+                }
+                if (t.is(TokenType.COMMA)) {
+                    expectTarget = true;
+                    continue;
+                }
+                if (expectTarget && isName(t)) {
+                    int last = i;
+                    if (next(i, TokenType.DOT) && i + 2 < tokens.size() && isName(tokens.get(i + 2))) {
+                        last = i + 2;
+                    }
+                    if (last + 1 < tokens.size() && tokens.get(last + 1).isOperator("=")) {
+                        excused.add(last);
+                        i = last + 1;
+                    }
+                }
+                expectTarget = false;
+            }
+        }
+
+        private int skipGroup(int i) {
+            if (i >= tokens.size() || !tokens.get(i).is(TokenType.LPAREN)) {
+                return i;
+            }
+            int d = depth[i];
+            for (int j = i + 1; j < tokens.size(); j++) {
+                if (tokens.get(j).is(TokenType.RPAREN) && depth[j] == d) {
+                    return j + 1;
+                }
+            }
+            return tokens.size();
+        }
+
+        private boolean noDdlExpressions() {
+            for (int i = 0; i < tokens.size(); i++) {
+                Token t = tokens.get(i);
+                if (t.is(TokenType.WORD) && DDL_EXPRESSIONS.contains(t.upper())) {
+                    if (t.isWord("TABLE") && i > 0 && !isQueryTable(i)) {
+                        continue; // CREATE TABLE, ALTER TABLE
+                    }
+                    return false;
+                }
+                if (t.isWord("DEFAULT") && next(i, TokenType.LPAREN)) {
+                    return false; // an expression default can read other columns
+                }
+            }
+            return true;
+        }
+
+        // ------------------------------------------------------------ helpers
+
+        private boolean masked(String name) {
+            for (GlobPattern p : masks) {
+                if (p.matches(name)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private boolean next(int i, TokenType type) {
+            return i + 1 < tokens.size() && tokens.get(i + 1).is(type);
+        }
+    }
+
+    private static boolean isName(Token t) {
+        return t.is(TokenType.WORD) || t.is(TokenType.QUOTED_IDENT) || t.is(TokenType.DQ_STRING);
+    }
+
+    private static String unquote(Token t) {
+        if (t.is(TokenType.DQ_STRING)) {
+            return t.text().substring(1, t.text().length() - 1).replace("\"\"", "\"");
+        }
+        return TableRef.unquote(t);
+    }
+}

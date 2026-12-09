@@ -35,7 +35,6 @@ public final class TestProfiles {
         private boolean confirmChanges;
         private boolean requireReadOnlyGrants;
         private List<String> schemas = List.of();
-        private List<String> denyTables = List.of();
         private List<String> denyTableData = List.of();
         private List<String> maskColumns = List.of();
         private Limits limits = Limits.BUILT_IN;
@@ -91,10 +90,6 @@ public final class TestProfiles {
             return this;
         }
 
-        public Builder denyTables(String... patterns) {
-            this.denyTables = List.of(patterns);
-            return this;
-        }
 
         public Builder denyTableData(String... patterns) {
             this.denyTableData = List.of(patterns);
@@ -113,8 +108,8 @@ public final class TestProfiles {
 
         public ConnectionProfile build() {
             return new ConnectionProfile(name, "test profile " + name, host, port, database, user, password, access,
-                    allowDrop, allowCall, confirmChanges, SslMode.PREFERRED, true, requireReadOnlyGrants, schemas, denyTables,
-                    denyTableData, maskColumns, limits, 2, 5);
+                    allowDrop, allowCall, confirmChanges, SslMode.PREFERRED, true, requireReadOnlyGrants, schemas,
+                    denyTableData, maskColumns, false, limits, 2, 5);
         }
     }
 }

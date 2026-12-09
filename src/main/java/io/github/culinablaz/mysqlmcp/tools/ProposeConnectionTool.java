@@ -41,13 +41,16 @@ public final class ProposeConnectionTool extends AbstractTool {
                 "database", Schemas.string("Default schema"),
                 "access", Schemas.enumOf(null, Arrays.stream(AccessLevel.values()).map(AccessLevel::configName).toList()),
                 "schemas", Schemas.arrayOf(Schemas.type("string")),
+                "denyTableData", Schemas.arrayOf(Schemas.type("string")),
+                "maskColumns", Schemas.arrayOf(Schemas.type("string")),
                 "sslMode", Schemas.enumOf(null, Arrays.stream(SslMode.values()).map(Enum::name).toList()),
                 "allowPublicKeyRetrieval", Schemas.bool(null));
         return McpSchema.Tool.builder(NAME, Schemas.object(props, "name", "reason"))
                 .title("Propose a connection")
                 .description("Propose a new connection, or changes to one, for the user to review in their browser. "
                         + "They enter the password and approve or reject; you never see it. Waits a few minutes for "
-                        + "the answer. Omitted fields keep their current value.")
+                        + "the answer. Omitted fields keep their current value. denyTableData: tables whose rows are "
+                        + "blocked; maskColumns: column patterns shown as ***. Lists replace the current ones.")
                 .outputSchema(Schemas.output(Schemas.props(
                         "status", Schemas.enumOf(null, "approved", "rejected", "pending"),
                         "connection", Schemas.type("string")), "status"))
@@ -75,8 +78,10 @@ public final class ProposeConnectionTool extends AbstractTool {
         if (call.has("allowPublicKeyRetrieval")) {
             fields.put("allowPublicKeyRetrieval", call.optionalBool("allowPublicKeyRetrieval", false));
         }
-        if (call.has("schemas")) {
-            fields.put("schemas", call.stringList("schemas"));
+        for (String key : List.of("schemas", "denyTableData", "maskColumns")) {
+            if (call.has(key)) {
+                fields.put(key, call.stringList(key));
+            }
         }
         SetupHost.Answer answer;
         try {

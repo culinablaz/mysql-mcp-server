@@ -30,8 +30,9 @@ public record QueryResult(List<ColumnInfo> columns, List<List<Object>> rows, boo
     public String maskNote() {
         List<String> masked = maskedColumns();
         return masked.isEmpty() ? null : "*** marks values this connection hides (maskColumns: "
-                + String.join(", ", masked) + "). They exist in the database; only the user can change the "
-                + "connection's settings, in the setup page or the config file.";
+                + String.join(", ", masked) + "). They exist in the database; statements may not use them (WHERE, "
+                + "ORDER BY, functions), and only the user can change the connection's settings, in the setup page "
+                + "or the config file.";
     }
 
     /**

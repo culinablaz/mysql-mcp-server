@@ -28,7 +28,7 @@ server stacks several independent layers, so a gap in one is caught by the next:
 | 5 | Transactions | Reads: `SET SESSION TRANSACTION READ ONLY` (the layer that stops DDL, which commits implicitly), `START TRANSACTION READ ONLY`, always `ROLLBACK`. Writes: one transaction, rolled back when too many rows change or on `dry_run`. |
 | 6 | Session reset | Every time a connection leaves the pool: leftover transactions are rolled back, and time limits, `sql_safe_updates` and the read-only flag are set again. |
 | 7 | Resource limits | `max_execution_time` on MySQL or `max_statement_time` on MariaDB, JDBC query timeout, short lock waits, row limit, cell size limit, response size limit. |
-| 8 | Data reach | Per-profile `schemas` allowlist, `denyTables` and `denyTableData` patterns and `maskColumns` (best effort: views can get around them). |
+| 8 | Data reach | Per-profile `schemas` allowlist, `denyTableData` patterns, and masked columns: `maskColumns` plus secret-looking names by default (best effort: views can get around them). |
 | 9 | Audit log | One JSON line per call. |
 
 ### Statement policy
@@ -68,36 +68,52 @@ Anything the parser does not understand is rejected. JSqlParser does not cover a
 some valid statements are refused (for example `SELECT HIGH_PRIORITY 1`); the known cases are listed
 as tests in `StatementPolicyCorpusTest`.
 
-`schemas` and `denyTables` decide which tables a statement may read or change and what
-`search_objects` and `describe_table` show. They do not hide names: `SHOW TABLES`, `SHOW TABLE STATUS`
-and `information_schema` still list a denied table and its columns, though never its rows. To hide a
-table completely, leave it out of the account's grants; MySQL then leaves it out of the metadata too.
+`schemas` decides which databases a statement may read or change and what `search_objects` and
+`describe_table` show. It does not hide names: `SHOW TABLES` and `information_schema` still list
+other databases' tables and columns, though never their rows. To hide something completely, leave it
+out of the account's grants; MySQL then leaves it out of the metadata too.
 
 `denyTableData` keeps a table's structure in view and its rows out: `search_objects`, `describe_table`,
 `SHOW` and `DESCRIBE` show it, so the agent can write queries against it, but any statement that uses
 it is refused, `EXPLAIN` and DDL included (both can reveal values, for example through a failing
-`CHECK` constraint).
+`CHECK` constraint). The older `denyTables` key is read the same way (with a warning to rename it): it
+used to leave tables out of search and describe too, which only made agents guess their columns.
+
+Masked columns come back as `***`, and the result says which ones. Every connection masks names that
+look like secrets unless `maskSecrets: false`: `*password*`, `*passwd*`, `pwd`, `secret`, `*_secret`,
+`token`, `*_token`, `*api_key*`, `*apikey*`, `*auth_key*`, `*private_key*`, `*access_key*`,
+`*signing_key*`, `*encryption_key*`, `*credential*`, `salt`, `pin`, `*_pin`, `pincode`, `otp`, `totp*`,
+`cvv`, `cvc`, `*card_number*` and a few variants (the list is `SecretColumns.PATTERNS`). They are
+narrow on purpose: `pin` but not `shipping`, `*_token` but not `prompt_tokens`. `maskColumns` adds
+more, such as `email`. A `***` alone would not keep a value private, since `WHERE token LIKE 'a%'`
+or `LEFT(token, 4)` reveal it a step at a time, so a statement may not name a masked column anywhere
+except as the column a write sets (`UPDATE ... SET token = NULL`, an `INSERT` column list). `SELECT *`
+still works in the outermost `SELECT`; inside a subquery, CTE, `UNION`, view or `INSERT ... SELECT` it
+is refused, as are `ORDER BY 2` next to `*` and `NATURAL JOIN`, which use columns without naming them.
+`describe_table` marks masked columns. For rows rather than columns (only some customers, say), give
+the account a view with a `WHERE` and grant it that view instead of the table.
 
 A connection with any of these settings also refuses the places where the server keeps copies of
 values: the `mysql`, `performance_schema` and `sys` schemas (column statistics and histograms, recent
 SQL text), `SHOW PROCESSLIST`, and every `information_schema` table except the ones that only describe
 structure (`TABLES`, `COLUMNS`, `STATISTICS`, constraints, routines and similar). Without that, a
 histogram in `information_schema.COLUMN_STATISTICS` or MariaDB's `mysql.column_stats` would show
-values from a hidden table.
+values from a blocked table or a masked column. Since the secret masks are on by default, so is this; a
+connection with `maskSecrets: false` and no other limits reads them as before.
 
 ## Tools
 
 | Tool | Tier | Inputs | Returns |
 | --- | --- | --- | --- |
 | `list_connections` | read | none | Name, description, access level, default schema, server version, status. Never host, user or password. |
-| `search_objects` | read | `connection`, `type?` (schema, table (default), view, column, index, routine), `pattern` (or `query`), `schema?`, `detail` (names, summary, full), `limit` | Matching objects. Start with names and ask for more detail on the few that matter. When nothing matches, the answer names tables or columns that do, and matching tables the connection hides. |
+| `search_objects` | read | `connection`, `type?` (schema, table (default), view, column, index, routine), `pattern` (or `query`), `schema?`, `detail` (names, summary, full), `limit` | Matching objects. Start with names and ask for more detail on the few that matter. When nothing matches, the answer names tables or columns that do. |
 | `describe_table` | read | `connection`, `table`, `schema?` | Columns, types, nullability, defaults, keys, indexes, foreign keys, row estimate |
 | `run_query` | read | `connection`, `sql`, `max_rows?` | `{columns: [{name, type}], rows: [[...]], truncated, rowCount, elapsedMs}` |
 | `explain_query` | read | `connection`, `sql`, `format` (tree, json), `analyze?` | The plan. `analyze` runs the statement, so it only works for SELECT. MariaDB has no tree format: you get the classic `EXPLAIN` table, and `analyze` uses MariaDB's `ANALYZE`. |
 | `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back. Each call is its own transaction. A dry run also shows the rows it would change, before and after. On a connection with `confirmChanges`, the user's answer. |
 | `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately (and, without `allowDrop`, that this connection cannot undo it). On a connection with `confirmChanges`, the user's answer. |
 | `open_setup` | setup | none | Opens the setup page in the user's browser. The agent never gets the link. |
-| `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Only with `setup.agentProposals: true`. |
+| `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `denyTableData?`, `maskColumns?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Only with `setup.agentProposals: true`. |
 
 `execute_write` and `execute_ddl` are only registered when at least one connection allows them, and
 their `connection` argument only lists those connections. When there is only one connection, the read
@@ -232,10 +248,11 @@ The agent can bring the setup page up itself, so you do not have to find the rig
   config file: the server starts without connections, offers only `list_connections` and
   `open_setup`, and gains the other tools as soon as you save a connection.
 - With `setup.agentProposals: true` (a checkbox under Settings), `propose_connection` lets the agent
-  fill in a connection for you: host, port, user, database, access, schemas, TLS. The page opens
-  with its suggestion, the agent's message in a box marked as unchecked, and a list of what changes.
-  Changes that give the agent more (higher access, more schemas, weaker TLS, public key retrieval)
-  are highlighted and need a tick before you can save. Nothing is saved until you type the password
+  fill in a connection for you: host, port, user, database, access, schemas, tables whose rows are
+  blocked, masked columns, TLS. It cannot turn off the secret masks or the approval of changes. The
+  page opens with its suggestion, the agent's message in a box marked as unchecked, and a list of what
+  changes. Changes that give the agent more (higher access, more schemas, fewer blocked tables or
+  masked columns, weaker TLS, public key retrieval) are highlighted and need a tick before you can save. Nothing is saved until you type the password
   and save; Reject tells the agent no. The tool waits up to three minutes for your answer, then
   tells the agent to check `list_connections` later; the proposal stays open for 15 minutes. A new
   proposal replaces the previous one. The window opened for a proposal closes itself once you have
@@ -291,8 +308,8 @@ connections:
     sslMode: VERIFY_IDENTITY
     requireReadOnlyGrants: true
     schemas: [orders, catalog]
-    denyTables: ["*.integration_tokens", "*.user_secrets"]
-    maskColumns: ["*password*", "*token*", "email"]
+    denyTableData: ["*.integration_tokens", "*.user_secrets"]
+    maskColumns: ["email", "*_iban"]   # added to the secret-looking defaults
 ```
 
 Unknown keys are errors, so a typo cannot silently switch a check off. Run
@@ -315,9 +332,9 @@ profile and check its grants.
 | `sslMode` | `PREFERRED` | Connector/J `sslMode` |
 | `allowPublicKeyRetrieval` | false | Needed for `caching_sha2_password` without TLS (local docker) |
 | `schemas` | all | Schemas the agent may touch (`information_schema` is always readable) |
-| `denyTables` | none | `schema.table` glob patterns, case-insensitive; `*.secrets` or bare `secrets` match any schema |
-| `denyTableData` | none | Same patterns; the structure of these tables stays visible, statements that use their rows are refused |
-| `maskColumns` | none | Column-name globs whose values come back as `***`; the result says which columns were masked |
+| `denyTableData` | none | `schema.table` glob patterns, case-insensitive (`*.secrets` or bare `secrets` match any schema); the structure of these tables stays visible, statements that use their rows are refused. `denyTables` is read as the same list |
+| `maskSecrets` | true | Mask columns whose names look like secrets (see Data reach) |
+| `maskColumns` | none | More column-name globs to mask: values come back as `***`, and statements may not use them except as columns a write sets |
 | `poolSize` | 2 | Maximum pooled connections |
 | `connectTimeoutSeconds` | 10 | TCP connect timeout |
 | any key from `defaults` | `defaults` | Per-connection limit override |

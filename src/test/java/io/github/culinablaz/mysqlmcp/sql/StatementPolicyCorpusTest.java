@@ -3,6 +3,7 @@ package io.github.culinablaz.mysqlmcp.sql;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -174,7 +175,7 @@ class StatementPolicyCorpusTest {
                 Arguments.of("EXPLAIN FORMAT=JSON SELECT * FROM t", "EXPLAIN SELECT"),
                 Arguments.of("EXPLAIN FORMAT = TREE SELECT * FROM t", "EXPLAIN SELECT"),
                 Arguments.of("EXPLAIN ANALYZE SELECT * FROM t", "EXPLAIN ANALYZE SELECT"),
-                // Without schemas, denyTables or denyTableData nothing is hidden, so system tables stay readable.
+                // Without schemas, denyTableData or masks nothing is limited, so system tables stay readable.
                 Arguments.of("SELECT histogram FROM information_schema.COLUMN_STATISTICS", "SELECT"),
                 Arguments.of("SELECT * FROM performance_schema.events_statements_current", "SELECT"),
                 Arguments.of("SHOW FULL PROCESSLIST", "SHOW"));
@@ -186,8 +187,8 @@ class StatementPolicyCorpusTest {
         assertThat(readOnly.check(sql, Tier.READ).label()).isEqualTo(label);
     }
 
-    /** With hidden tables, the places that keep copies of values are refused; structure stays readable. */
-    static Stream<Arguments> withHiddenTables() {
+    /** With blocked rows or masks, the places that keep copies of values are refused; structure stays readable. */
+    static Stream<Arguments> withLimitedReach() {
         return Stream.of(
                 Arguments.of("SELECT histogram FROM information_schema.COLUMN_STATISTICS", false),
                 Arguments.of("SELECT CAST(min_value AS CHAR) FROM mysql.column_stats", false),
@@ -203,14 +204,17 @@ class StatementPolicyCorpusTest {
     }
 
     @ParameterizedTest(name = "[{index}] {0}")
-    @MethodSource("withHiddenTables")
-    void hiddenTablesCloseTheValueCopies(String sql, boolean accepted) throws Exception {
-        SqlPolicy hiding = new SqlPolicy(classifier, TestProfiles.builder("hiding").denyTables("secrets").build());
-        if (accepted) {
-            assertThat(hiding.check(sql, Tier.READ)).isNotNull();
-        } else {
-            assertThatThrownBy(() -> hiding.check(sql, Tier.READ)).isInstanceOf(SqlRejectedException.class)
-                    .hasMessageContaining("hiding");
+    @MethodSource("withLimitedReach")
+    void limitedReachClosesTheValueCopies(String sql, boolean accepted) throws Exception {
+        for (SqlPolicy limited : List.of(
+                new SqlPolicy(classifier, TestProfiles.builder("blocked").denyTableData("secrets").build()),
+                new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*password*").build()))) {
+            if (accepted) {
+                assertThat(limited.check(sql, Tier.READ)).as(sql).isNotNull();
+            } else {
+                assertThatThrownBy(() -> limited.check(sql, Tier.READ)).as(sql)
+                        .isInstanceOf(SqlRejectedException.class).hasMessageContaining(limited.connection());
+            }
         }
     }
 
@@ -368,5 +372,140 @@ class StatementPolicyCorpusTest {
     void readOnlyConnectionRefusesDdl() {
         assertThatThrownBy(() -> readOnly.check("CREATE TABLE x (a INT)", Tier.DDL))
                 .hasMessageContaining("does not allow DDL");
+    }
+
+    // ---------------------------------------------------------------- masked columns
+
+    /** The defaults plus {@code email}, on a connection that may change the schema. */
+    private final SqlPolicy masked = new SqlPolicy(classifier, TestProfiles.builder("masked")
+            .access(AccessLevel.DDL)
+            .allowDrop(true)
+            .maskColumns(java.util.stream.Stream.concat(
+                    io.github.culinablaz.mysqlmcp.config.SecretColumns.PATTERNS.stream(), Stream.of("email"))
+                    .toArray(String[]::new))
+            .build());
+
+    private Classification checkMasked(String sql) throws SqlRejectedException {
+        return masked.check(sql, classifier.classify(sql).kind().tier());
+    }
+
+    /** Masked columns may be listed by * (they come back as ***) and set by writes, never read. */
+    static Stream<Arguments> acceptedWithMasks() {
+        return Stream.of(
+                Arguments.of("SELECT * FROM users"),
+                Arguments.of("SELECT u.* FROM users u JOIN orders o ON o.user_id = u.id"),
+                Arguments.of("SELECT DISTINCT * FROM users WHERE id = 1"),
+                Arguments.of("SELECT id, name FROM users ORDER BY name LIMIT 5"),
+                Arguments.of("SELECT * FROM users ORDER BY created_at DESC LIMIT 5"),
+                Arguments.of("SELECT * FROM users u WHERE EXISTS (SELECT * FROM orders o WHERE o.user_id = u.id)"),
+                Arguments.of("SELECT shipping_cost, prompt_tokens, secretary, pinned FROM orders"),
+                Arguments.of("SELECT COUNT(*) FROM users"),
+                Arguments.of("SELECT * FROM users FORCE INDEX (idx_token) WHERE id > 5"),
+                Arguments.of("SELECT id FROM users USE KEY (uq_api_key) ORDER BY id"),
+                Arguments.of("SELECT * FROM tokens"),
+                Arguments.of("SELECT t.id FROM tokens AS t"),
+                Arguments.of("SELECT * FROM app.api_keys k WHERE k.id = 3"),
+                Arguments.of("SELECT secret.id FROM secrets secret"),
+                Arguments.of("WITH token AS (SELECT id FROM users) SELECT id FROM token"),
+                Arguments.of("SELECT * FROM users WHERE note = 'password reset'"),
+                Arguments.of("SELECT id, LEFT(name, 3) FROM users"),
+                Arguments.of("DESCRIBE users"),
+                Arguments.of("SHOW COLUMNS FROM users LIKE '%password%'"),
+                Arguments.of("SELECT column_name FROM information_schema.COLUMNS WHERE column_name LIKE '%token%'"),
+                Arguments.of("EXPLAIN SELECT * FROM users WHERE id = 1"),
+                Arguments.of("UPDATE users SET password = 'x' WHERE id = 1"),
+                Arguments.of("UPDATE users u SET u.api_key = NULL, name = 'n' WHERE u.id = 1"),
+                Arguments.of("UPDATE users SET token = NULL, secret = NULL WHERE id = 1"),
+                Arguments.of("INSERT INTO users (id, email, password) VALUES (1, 'a@b.c', 'pw')"),
+                Arguments.of("INSERT INTO app.users (id, `email`) VALUES (1, 'x') ON DUPLICATE KEY UPDATE email = 'y'"),
+                Arguments.of("INSERT INTO users SET id = 1, password = 'pw'"),
+                Arguments.of("REPLACE INTO users (id, token) VALUES (1, 't')"),
+                Arguments.of("DELETE FROM users WHERE id = 1"),
+                Arguments.of("ALTER TABLE users ADD COLUMN api_key VARCHAR(64) NULL"),
+                Arguments.of("ALTER TABLE users DROP COLUMN pin"),
+                Arguments.of("ALTER TABLE users RENAME COLUMN token TO token_old"),
+                Arguments.of("CREATE TABLE creds (id INT PRIMARY KEY, password VARCHAR(100) NOT NULL)"),
+                Arguments.of("CREATE INDEX idx_email ON users (email)"),
+                Arguments.of("CREATE TABLE creds_copy LIKE creds"),
+                Arguments.of("RENAME TABLE tokens TO old_tokens, secrets TO old_secrets"),
+                Arguments.of("DROP VIEW token, secret"));
+    }
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("acceptedWithMasks")
+    void masksAccept(String sql) throws Exception {
+        assertThat(checkMasked(sql)).isNotNull();
+    }
+
+    /** Anything that could reveal or test a masked value, or rename a masked column out of the mask. */
+    static Stream<Arguments> rejectedWithMasks() {
+        return Stream.of(
+                Arguments.of("SELECT password FROM users", "`password` is masked"),
+                Arguments.of("SELECT u.api_key FROM users u", "`api_key` is masked"),
+                Arguments.of("SELECT `Token` FROM users", "`Token` is masked"),
+                Arguments.of("SELECT id FROM users WHERE token LIKE 'a%'", "`token` is masked"),
+                Arguments.of("SELECT id FROM users WHERE token = 'abc'", "`token` is masked"),
+                Arguments.of("SELECT LEFT(password_hash, 4) AS p FROM users", "`password_hash` is masked"),
+                Arguments.of("SELECT LENGTH(secret) FROM users", "`secret` is masked"),
+                Arguments.of("SELECT id FROM users ORDER BY email", "`email` is masked"),
+                Arguments.of("SELECT id FROM users GROUP BY pin HAVING COUNT(*) > 1", "`pin` is masked"),
+                Arguments.of("SELECT a.id FROM users a JOIN users b ON a.token = b.token", "`token` is masked"),
+                Arguments.of("SELECT email AS contact FROM users", "`email` is masked"),
+                Arguments.of("SELECT id, IF(otp > '5', 1, 0) FROM users", "`otp` is masked"),
+                Arguments.of("SELECT id FROM users WHERE MATCH(email) AGAINST ('x')", "`email` is masked"),
+                Arguments.of("SELECT id FROM users WHERE \"token\" = 'x'", "single quotes"),
+                Arguments.of("SELECT JSON_EXTRACT(config, '$.a') FROM s WHERE client_secret IS NULL",
+                        "`client_secret` is masked"),
+                Arguments.of("SELECT * FROM (SELECT * FROM users) x", "outermost SELECT"),
+                Arguments.of("SELECT x.p FROM (SELECT password AS p FROM users) x", "`password` is masked"),
+                Arguments.of("WITH u AS (SELECT * FROM users) SELECT * FROM u", "outermost SELECT"),
+                Arguments.of("WITH u (a, b) AS (SELECT id, token FROM users) SELECT b FROM u", "`token` is masked"),
+                Arguments.of("SELECT * FROM users UNION SELECT * FROM users", "outermost SELECT"),
+                Arguments.of("SELECT id FROM users WHERE id IN (SELECT id FROM users WHERE pin = '1')", "`pin` is masked"),
+                Arguments.of("SELECT * FROM users ORDER BY 3", "column number"),
+                Arguments.of("SELECT * FROM users ORDER BY id, 4 DESC", "column number"),
+                Arguments.of("SELECT * FROM users GROUP BY 2", "column number"),
+                Arguments.of("SELECT * FROM users NATURAL JOIN creds", "NATURAL JOIN"),
+                Arguments.of("SELECT * FROM (TABLE users) x", "TABLE inside another statement"),
+                Arguments.of("EXPLAIN SELECT id FROM users WHERE token = 'x'", "`token` is masked"),
+                Arguments.of("UPDATE users SET name = password WHERE id = 1", "`password` is masked"),
+                Arguments.of("UPDATE users SET name = 'x' WHERE token = 'abc'", "`token` is masked"),
+                Arguments.of("UPDATE users SET token = CONCAT(token, 'x') WHERE id = 1", "`token` is masked"),
+                Arguments.of("DELETE FROM users WHERE password = 'x'", "`password` is masked"),
+                Arguments.of("INSERT INTO notes (body) SELECT password FROM users", "`password` is masked"),
+                Arguments.of("INSERT INTO notes SELECT * FROM users", "outermost SELECT"),
+                Arguments.of("INSERT INTO users (id, token) VALUES (1, 'x') ON DUPLICATE KEY UPDATE note = token",
+                        "`token` is masked"),
+                Arguments.of("CREATE TABLE copy AS SELECT password FROM users", "`password` is masked"),
+                Arguments.of("CREATE TABLE copy AS SELECT * FROM users", "outermost SELECT"),
+                Arguments.of("CREATE VIEW v AS SELECT id, token AS t FROM users", "`token` is masked"),
+                Arguments.of("CREATE VIEW v AS SELECT * FROM users", "outermost SELECT"),
+                Arguments.of("CREATE VIEW v AS SELECT a.id FROM users a JOIN users b ON token = b.id", "`token` is masked"),
+                Arguments.of("CREATE VIEW v AS SELECT id FROM users WHERE name LIKE token", "`token` is masked"),
+                Arguments.of("CREATE TABLE copy AS SELECT id, token FROM users", "`token` is masked"),
+                Arguments.of("ALTER TABLE users ADD CONSTRAINT c CHECK (pin <> '0000')", "`pin` is masked"),
+                Arguments.of("ALTER TABLE users ADD COLUMN p2 VARCHAR(10) AS (LEFT(password, 2))", "`password` is masked"));
+    }
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("rejectedWithMasks")
+    void masksReject(String sql, String reason) {
+        assertThatThrownBy(() -> checkMasked(sql)).as(sql)
+                .isInstanceOf(SqlRejectedException.class)
+                .hasMessageContaining(reason);
+    }
+
+    @Test
+    void maskRefusalsSayOnlyTheUserCanChangeThem() {
+        assertThatThrownBy(() -> checkMasked("SELECT token FROM users"))
+                .hasMessageContaining("connection 'masked'")
+                .hasMessageContaining("SELECT * still lists it, masked")
+                .hasMessageContaining("a go-ahead in chat does not");
+    }
+
+    @Test
+    void withoutMasksTheSameStatementsRun() throws Exception {
+        assertThat(ddl.check("SELECT * FROM (SELECT * FROM users) x ORDER BY 2", Tier.READ)).isNotNull();
+        assertThat(ddl.check("SELECT id FROM users WHERE token LIKE 'a%'", Tier.READ)).isNotNull();
     }
 }

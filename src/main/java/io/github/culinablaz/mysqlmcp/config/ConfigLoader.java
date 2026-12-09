@@ -42,7 +42,7 @@ public final class ConfigLoader {
     private static final Set<String> PROFILE_KEYS = union(LIMIT_KEYS, Set.of("description", "host", "port",
             "database", "user", "password", "access", "allowDrop", "allowCall", "confirmChanges", "sslMode",
             "allowPublicKeyRetrieval", "requireReadOnlyGrants", "schemas", "denyTables", "denyTableData", "maskColumns",
-            "poolSize", "connectTimeoutSeconds"));
+            "maskSecrets", "poolSize", "connectTimeoutSeconds"));
 
     private static final YAMLMapper YAML = YAMLMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -165,10 +165,23 @@ public final class ConfigLoader {
 
         List<String> schemas = optStringList(node, "schemas", path);
         List<String> denyTables = optStringList(node, "denyTables", path);
-        List<String> denyTableData = optStringList(node, "denyTableData", path);
+        List<String> denyTableData = new ArrayList<>(optStringList(node, "denyTableData", path));
         List<String> maskColumns = optStringList(node, "maskColumns", path);
+        boolean maskSecrets = optBool(node, "maskSecrets", path, true);
         checkTablePatterns(denyTables, path + ".denyTables");
         checkTablePatterns(denyTableData, path + ".denyTableData");
+        if (!denyTables.isEmpty()) {
+            // denyTables used to hide tables from search_objects and describe_table, which agents handled badly
+            // (they guessed columns, or said the table did not exist) and which never hid the names anyway:
+            // SHOW TABLES and information_schema list them. It now blocks the rows only, like denyTableData.
+            warnings.accept(path + ".denyTables now works like denyTableData: the rows stay blocked, and the tables' "
+                    + "structure is visible. Rename it to denyTableData.");
+            for (String pattern : denyTables) {
+                if (denyTableData.stream().noneMatch(pattern::equalsIgnoreCase)) {
+                    denyTableData.add(pattern);
+                }
+            }
+        }
         if (database != null && !schemas.isEmpty() && !schemas.contains(database)) {
             throw new ConfigException(path + ".database '" + database + "' must be one of its schemas " + schemas);
         }
@@ -179,7 +192,8 @@ public final class ConfigLoader {
 
         return new ConnectionProfile(name, description, host, port, database, user, password, access,
                 allowDrop, allowCall, confirmChanges, sslMode, allowPublicKeyRetrieval, requireReadOnlyGrants, schemas,
-                denyTables, denyTableData, maskColumns, limits, poolSize, connectTimeoutSeconds);
+                denyTableData, SecretColumns.effective(maskColumns, maskSecrets), maskSecrets, limits, poolSize,
+                connectTimeoutSeconds);
     }
 
     private static void checkTablePatterns(List<String> patterns, String path) throws ConfigException {

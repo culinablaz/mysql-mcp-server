@@ -33,10 +33,13 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 - **stdout belongs to the protocol.** Never write to `System.out` (Main redirects it to stderr, but do not rely on
   that). Log through SLF4J; logs go to stderr. `StdioEndToEndIT` fails if stdout carries anything but JSON-RPC.
 - **Every new statement type or SQL rule comes with tests** in `StatementPolicyCorpusTest` (accepted and rejected
-  cases), and in `ReadPathIT`/`WritePathIT` when it touches the database. Changes to `schemas`/`denyTables`
-  handling come with cases in `DataReachTest`.
+  cases), and in `ReadPathIT`/`WritePathIT` when it touches the database. Changes to `schemas`/`denyTableData`
+  handling come with cases in `DataReachTest`; changes to masked columns (`MaskedColumns`) with cases in
+  `StatementPolicyCorpusTest`.
 - **Table names are the union** of JSqlParser's finder and `TableScan`. Never drop the scan to make a statement
   pass: it covers the places the finder skips.
+- **Masked columns are never read.** `MaskedColumns` lets a statement name a masked column only as the column a
+  write sets, and `*` only in the outermost `SELECT`. Do not loosen it to make a statement pass.
 - **Fail closed.** If the lexer and JSqlParser disagree, or either cannot read a statement, reject it.
 - **The lexer follows MySQL, not JSqlParser.** Comments, quotes and escapes are decided by `SqlLexer`; JSqlParser
   only ever sees comment-free SQL with string literals replaced by placeholders.

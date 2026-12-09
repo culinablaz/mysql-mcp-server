@@ -254,9 +254,10 @@
         <label class="check" id="confirm-row" hidden><input type="checkbox" name="confirmChanges"> Ask me before each change, and show what it would change</label>
         <details class="advanced">
           <summary>Privacy and limits</summary>
-          <label>Hide these tables (one per line, * allowed)<textarea name="denyTables" rows="2" placeholder="*.integration_tokens" spellcheck="false"></textarea></label>
-          <label>Hide the rows of these tables, but show their columns (one per line, * allowed)<textarea name="denyTableData" rows="2" placeholder="*.payment_methods" spellcheck="false"></textarea></label>
-          <label>Mask these columns (one per line, * allowed)<textarea name="maskColumns" rows="2" placeholder="*password*&#10;email" spellcheck="false"></textarea></label>
+          <label>Block the rows of these tables; their columns stay visible (one per line, * allowed)<textarea name="denyTableData" rows="2" placeholder="*.payment_methods" spellcheck="false"></textarea></label>
+          <label class="check"><input type="checkbox" name="maskSecrets"> Mask columns that look like secrets (password, token, api_key, secret, pin, …)</label>
+          <label>Also mask these columns (one per line, * allowed)<textarea name="maskColumns" rows="2" placeholder="email&#10;*_iban" spellcheck="false"></textarea></label>
+          <p class="hint">Masked columns show as *** and can't be used in WHERE, ORDER BY or joins.</p>
           <div class="grid">
             <label>Max rows per query<input type="number" min="1" max="10000" name="limit_maxRows" placeholder="default"></label>
             <label>Query timeout (s)<input type="number" min="1" max="3600" name="limit_queryTimeoutSeconds" placeholder="default"></label>

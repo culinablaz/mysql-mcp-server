@@ -12,7 +12,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import io.github.culinablaz.mysqlmcp.TestProfiles;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 
-/** {@code schemas} allowlist and {@code denyTables}, checked against the tables a statement names. */
+/** {@code schemas} allowlist and {@code denyTableData}, checked against the tables a statement names. */
 class DataReachTest {
 
     private final StatementClassifier classifier = new StatementClassifier();
@@ -20,7 +20,7 @@ class DataReachTest {
             .database("app")
             .access(AccessLevel.READ_WRITE)
             .schemas("app", "catalog")
-            .denyTables("*.integration_tokens", "app.private_*", "user_secrets")
+            .denyTableData("*.integration_tokens", "app.private_*", "user_secrets")
             .build());
 
     @ParameterizedTest
@@ -37,11 +37,9 @@ class DataReachTest {
         "SELECT * FROM other_schema.t",
         "SELECT * FROM mysql.user",
         "TABLE integration_tokens",
-        "DESCRIBE integration_tokens",
         "EXPLAIN SELECT * FROM integration_tokens",
-        "SHOW COLUMNS FROM integration_tokens",
-        "SHOW CREATE TABLE app.private_x",
         "SHOW TABLES FROM other_schema",
+        "SHOW COLUMNS FROM t FROM other_schema",
         "SHOW PROCEDURE STATUS",
         "SHOW TABLES WHERE `Tables_in_app` IN (SELECT 1)",
         "INSERT INTO t SELECT * FROM integration_tokens",
@@ -95,6 +93,10 @@ class DataReachTest {
         "SHOW COLUMNS FROM orders FROM app",
         "SHOW VARIABLES LIKE 'version%'",
         "DESCRIBE orders",
+        // Blocked rows keep the table's structure visible.
+        "DESCRIBE integration_tokens",
+        "SHOW COLUMNS FROM integration_tokens",
+        "SHOW CREATE TABLE app.private_x",
     })
     void acceptsStatementsWithinReach(String sql) throws Exception {
         assertThat(policy.check(sql, Tier.READ)).isNotNull();
@@ -184,7 +186,7 @@ class DataReachTest {
     @Test
     void denyTableDataLeavesDescribeAndSearchAlone() throws Exception {
         dataHidden.checkTableAccess("app", "payment_methods");
-        assertThat(dataHidden.isDenied("app", "payment_methods")).isFalse();
+        assertThat(dataHidden.isSchemaDenied("app")).isFalse();
         assertThat(dataHidden.isDataDenied("app", "payment_methods")).isTrue();
         assertThat(dataHidden.isDataDenied("app", "orders")).isFalse();
         assertThat(dataHidden.restrictsReach()).isTrue();
@@ -215,7 +217,8 @@ class DataReachTest {
     })
     void limitedReachRefusesPlacesThatHoldValues(String sql) {
         for (SqlPolicy limited : List.of(policy, dataHidden,
-                new SqlPolicy(classifier, TestProfiles.builder("deny").denyTables("secrets").build()),
+                new SqlPolicy(classifier, TestProfiles.builder("deny").denyTableData("secrets").build()),
+                new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*token*").build()),
                 new SqlPolicy(classifier, TestProfiles.builder("allow").schemas("app", "mysql", "sys").build()))) {
             assertThatThrownBy(() -> limited.check(sql, Tier.READ)).as(sql)
                     .isInstanceOf(SqlRejectedException.class)
@@ -237,14 +240,47 @@ class DataReachTest {
         "SHOW VARIABLES LIKE 'version%'",
     })
     void limitedReachKeepsStructureTables(String sql) throws Exception {
-        SqlPolicy denyOnly = new SqlPolicy(classifier, TestProfiles.builder("deny").denyTables("secrets").build());
-        assertThat(denyOnly.check(sql, Tier.READ)).as(sql).isNotNull();
+        for (SqlPolicy limited : List.of(
+                new SqlPolicy(classifier, TestProfiles.builder("deny").denyTableData("secrets").build()),
+                new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*token*").build()))) {
+            assertThat(limited.check(sql, Tier.READ)).as(sql).isNotNull();
+        }
+    }
+
+    /** Masks alone leave structure-only SHOW forms alone; reach limits refuse any SHOW whose tables are unknown. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "SHOW PROCEDURE STATUS",
+        "SHOW FUNCTION STATUS WHERE Db = 'app'",
+        "SHOW CREATE PROCEDURE app.touch_order",
+        "SHOW MASTER STATUS",
+        "SHOW TABLES",
+        "SHOW VARIABLES LIKE 'version%'",
+    })
+    void masksAloneKeepStructureShowForms(String sql) throws Exception {
+        SqlPolicy masked = new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*token*").build());
+        assertThat(masked.check(sql, Tier.READ)).as(sql).isNotNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "SHOW PROCESSLIST",
+        "SHOW ENGINE INNODB STATUS",
+        "SHOW REPLICA STATUS",
+        "SHOW SLAVE STATUS",
+        "SHOW BINLOG EVENTS",
+    })
+    void masksRefuseShowFormsThatPrintValues(String sql) {
+        SqlPolicy masked = new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*token*").build());
+        assertThatThrownBy(() -> masked.check(sql, Tier.READ)).as(sql)
+                .isInstanceOf(SqlRejectedException.class).hasMessageContaining("connection 'masked'");
     }
 
     @Test
     void searchFiltering() {
-        assertThat(policy.isDenied("app", "integration_tokens")).isTrue();
-        assertThat(policy.isDenied("other", "orders")).isTrue();
-        assertThat(policy.isDenied("app", "orders")).isFalse();
+        assertThat(policy.isSchemaDenied("other")).isTrue();
+        assertThat(policy.isSchemaDenied("app")).isFalse();
+        assertThat(policy.isDataDenied("app", "integration_tokens")).isTrue();
+        assertThat(policy.isDataDenied("app", "orders")).isFalse();
     }
 }

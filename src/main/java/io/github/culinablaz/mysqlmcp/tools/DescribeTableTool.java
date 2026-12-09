@@ -108,11 +108,35 @@ public final class DescribeTableTool extends AbstractTool {
             return error("Table " + schema + "." + table + " was not found, or the account cannot see it. Use "
                     + "search_objects to find the right name.");
         }
+        List<String> notes = new ArrayList<>();
         if (runtime.policy().isDataDenied(schema, table)) {
-            description.put("note", "Only the structure of this table is available on connection '" + runtime.name()
-                    + "': its settings refuse statements that use its rows. " + SqlPolicy.ONLY_THE_USER);
+            notes.add("Only the structure of this table is available on connection '" + runtime.name()
+                    + "': its settings refuse statements that use its rows.");
+        }
+        List<String> masked = markMasked(description, runtime.policy());
+        if (!masked.isEmpty()) {
+            notes.add("Masked on connection '" + runtime.name() + "': " + String.join(", ", masked) + ". SELECT * "
+                    + "shows them as ***; statements may not use them in WHERE, ORDER BY, joins or functions.");
+        }
+        if (!notes.isEmpty()) {
+            description.put("note", String.join(" ", notes) + " " + SqlPolicy.ONLY_THE_USER);
         }
         return success(render(description), description);
+    }
+
+    /** Marks masked columns (and hides their defaults), returning their names. */
+    @SuppressWarnings("unchecked")
+    private static List<String> markMasked(Map<String, Object> description, SqlPolicy policy) {
+        List<String> names = new ArrayList<>();
+        for (Map<String, Object> c : (List<Map<String, Object>>) description.get("columns")) {
+            String name = String.valueOf(c.get("name"));
+            if (policy.isMasked(name)) {
+                c.put("masked", true);
+                c.computeIfPresent("default", (k, v) -> "***");
+                names.add(name);
+            }
+        }
+        return names;
     }
 
     private static List<Map<String, Object>> query(PreparedStatement ps, int timeout, String schema, String table)
@@ -218,6 +242,9 @@ public final class DescribeTableTool extends AbstractTool {
             }
             if (c.get("extra") != null) {
                 sb.append(' ').append(c.get("extra"));
+            }
+            if (Boolean.TRUE.equals(c.get("masked"))) {
+                sb.append(" (masked)");
             }
             if (c.get("comment") != null) {
                 sb.append(" -- ").append(TextTable.escapeCell(String.valueOf(c.get("comment"))));

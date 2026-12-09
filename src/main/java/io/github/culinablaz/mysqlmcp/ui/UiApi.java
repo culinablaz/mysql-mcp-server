@@ -16,6 +16,7 @@ import io.github.culinablaz.mysqlmcp.config.ConfigException;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.FilePermissions;
 import io.github.culinablaz.mysqlmcp.config.Limits;
+import io.github.culinablaz.mysqlmcp.config.SecretColumns;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.config.SslMode;
@@ -163,9 +164,19 @@ final class UiApi {
         Map<String, Object> c = new LinkedHashMap<>();
         c.put("name", name);
         for (Map.Entry<String, Object> e : raw.entrySet()) {
-            if (!e.getKey().equals("password") && !LIMIT_KEYS.contains(e.getKey())) {
+            if (!e.getKey().equals("password") && !e.getKey().equals("denyTables") && !LIMIT_KEYS.contains(e.getKey())) {
                 c.put(e.getKey(), e.getValue());
             }
+        }
+        // The older denyTables key means the same as denyTableData now; the form shows one list and saves it there.
+        if (raw.get("denyTables") instanceof List<?> old && !old.isEmpty()) {
+            List<Object> merged = new ArrayList<>(raw.get("denyTableData") instanceof List<?> l ? l : List.of());
+            for (Object item : old) {
+                if (merged.stream().noneMatch(m -> String.valueOf(m).equalsIgnoreCase(String.valueOf(item)))) {
+                    merged.add(item);
+                }
+            }
+            c.put("denyTableData", merged);
         }
         Map<String, Object> limits = new LinkedHashMap<>();
         for (String key : LIMIT_KEYS) {
@@ -511,7 +522,7 @@ final class UiApi {
     // ---------------------------------------------------------------- proposals
 
     private static final List<String> PROPOSAL_KEYS = List.of("description", "host", "port", "user", "database",
-            "access", "schemas", "sslMode", "allowPublicKeyRetrieval");
+            "access", "schemas", "denyTableData", "maskColumns", "sslMode", "allowPublicKeyRetrieval");
 
     /**
      * Records the agent's proposal for the user to review. Checks it the way a save would, so the
@@ -597,6 +608,8 @@ final class UiApi {
             case "database" -> p.database();
             case "access" -> p.access().configName();
             case "schemas" -> p.schemas();
+            case "denyTableData" -> p.denyTableData();
+            case "maskColumns" -> ownMasks(p);
             case "sslMode" -> p.sslMode().name();
             case "allowPublicKeyRetrieval" -> p.allowPublicKeyRetrieval();
             default -> throw new IllegalArgumentException(key);
@@ -610,11 +623,24 @@ final class UiApi {
                     : after.access().ordinal() > before.access().ordinal();
             case "schemas" -> before != null && !before.schemas().isEmpty()
                     && (after.schemas().isEmpty() || !lower(before.schemas()).containsAll(lower(after.schemas())));
+            // Taking a table or a mask away lets the agent read values it could not; adding one only narrows.
+            case "denyTableData" -> before != null
+                    && !lower(after.denyTableData()).containsAll(lower(before.denyTableData()));
+            case "maskColumns" -> before != null && !lower(after.maskColumns()).containsAll(lower(before.maskColumns()));
             case "sslMode" -> before == null ? after.sslMode() == SslMode.DISABLED
                     : after.sslMode().ordinal() < before.sslMode().ordinal();
             case "allowPublicKeyRetrieval" -> after.allowPublicKeyRetrieval();
             default -> false;
         };
+    }
+
+    /** The profile's own masks, without the secret-looking defaults. */
+    private static List<String> ownMasks(ConnectionProfile p) {
+        if (!p.maskSecrets()) {
+            return p.maskColumns();
+        }
+        List<String> defaults = lower(SecretColumns.PATTERNS);
+        return p.maskColumns().stream().filter(m -> !defaults.contains(m.toLowerCase(Locale.ROOT))).toList();
     }
 
     private static List<String> lower(List<String> items) {
@@ -678,8 +704,11 @@ final class UiApi {
         putFlag(p, "allowPublicKeyRetrieval", form.get("allowPublicKeyRetrieval"));
         putFlag(p, "requireReadOnlyGrants", form.get("requireReadOnlyGrants"));
         putList(p, "schemas", form.get("schemas"));
-        putList(p, "denyTables", form.get("denyTables"));
         putList(p, "denyTableData", form.get("denyTableData"));
+        // On by default, so only "off" is written.
+        if (Boolean.FALSE.equals(form.get("maskSecrets"))) {
+            p.put("maskSecrets", false);
+        }
         putList(p, "maskColumns", form.get("maskColumns"));
         Map<String, Object> limits = asMap(form.get("limits"));
         for (String key : LIMIT_KEYS) {

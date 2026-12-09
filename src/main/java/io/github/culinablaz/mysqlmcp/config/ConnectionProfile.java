@@ -22,9 +22,11 @@ import java.util.List;
  * @param allowPublicKeyRetrieval Connector/J allowPublicKeyRetrieval, for caching_sha2_password without TLS
  * @param requireReadOnlyGrants refuse the profile if its account can write (needs {@code read-only})
  * @param schemas schemas the agent may touch; empty means no restriction beyond the grants
- * @param denyTables {@code schema.table} glob patterns the agent may not touch
- * @param denyTableData {@code schema.table} glob patterns whose structure the agent may see but whose rows it may not use
- * @param maskColumns column-name glob patterns whose values are masked in results
+ * @param denyTableData {@code schema.table} glob patterns whose structure the agent may see but whose rows it may not
+ *     use (the config's older {@code denyTables} key means the same)
+ * @param maskColumns column-name glob patterns whose values are masked in results and that statements may not use:
+ *     the profile's own patterns, plus {@link SecretColumns#PATTERNS} when {@code maskSecrets} is on
+ * @param maskSecrets whether the built-in patterns for columns that usually hold secrets apply
  * @param limits effective limits (defaults plus profile overrides)
  * @param poolSize maximum pooled connections
  * @param connectTimeoutSeconds TCP connect timeout
@@ -45,16 +47,15 @@ public record ConnectionProfile(
         boolean allowPublicKeyRetrieval,
         boolean requireReadOnlyGrants,
         List<String> schemas,
-        List<String> denyTables,
         List<String> denyTableData,
         List<String> maskColumns,
+        boolean maskSecrets,
         Limits limits,
         int poolSize,
         int connectTimeoutSeconds) {
 
     public ConnectionProfile {
         schemas = List.copyOf(schemas);
-        denyTables = List.copyOf(denyTables);
         denyTableData = List.copyOf(denyTableData);
         maskColumns = List.copyOf(maskColumns);
     }

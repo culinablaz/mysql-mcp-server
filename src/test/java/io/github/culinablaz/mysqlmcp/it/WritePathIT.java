@@ -49,6 +49,35 @@ class WritePathIT {
         }
     }
 
+    /** A write may set a masked column; it may not read one (in WHERE, or on the right of SET). */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void writesSetMaskedColumnsButDoNotReadThem(Server server) throws Exception {
+        resetItems(server);
+        ProfileRuntime runtime = server.runtime(server.profile("rw", "mcp_rw", "rw_pw", AccessLevel.READ_WRITE)
+                .maskColumns("v").build(), "rw_pw");
+        try (ToolHarness tools = new ToolHarness(runtime)) {
+            CallToolResult update = tools.call("execute_write", "connection", "rw", "sql",
+                    "UPDATE w_items SET v = 7 WHERE id = 1");
+            assertThat(update.isError()).as(text(update)).isFalse();
+            assertThat(count(server, "SELECT v FROM app.w_items WHERE id = 1")).isEqualTo(7);
+
+            CallToolResult insert = tools.call("execute_write", "connection", "rw", "sql",
+                    "INSERT INTO w_items (grp, v) VALUES (5, 8)");
+            assertThat(insert.isError()).as(text(insert)).isFalse();
+
+            for (String sql : List.of("UPDATE w_items SET grp = 3 WHERE v = 7",
+                    "UPDATE w_items SET grp = v WHERE id = 1",
+                    "DELETE FROM w_items WHERE v > 4")) {
+                CallToolResult refused = tools.call("execute_write", "connection", "rw", "sql", sql);
+                assertThat(refused.isError()).as(sql).isTrue();
+                assertThat(text(refused)).as(sql).contains("`v` is masked");
+            }
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_items WHERE grp = 3")).isZero();
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_items")).isEqualTo(6);
+        }
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
     void tooManyAffectedRowsRollBack(Server server) throws Exception {
