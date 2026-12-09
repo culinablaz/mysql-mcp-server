@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -24,7 +23,7 @@ jobs:
           cache: maven
 
       - name: Unit, integration and end-to-end tests
-        run: mvn -B -ntp verify
+        run: mvn -B -ntp verify -Dit.mysql.images=mysql:8.0,mysql:8.4,mariadb:10.11,mariadb:11.4
 
       - name: Upload test reports
         if: failure()

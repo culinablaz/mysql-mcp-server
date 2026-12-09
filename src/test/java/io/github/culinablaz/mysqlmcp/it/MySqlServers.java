@@ -10,6 +10,8 @@ import java.sql.Statement;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Stream;
 
@@ -23,15 +25,17 @@ import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 
 /**
- * One container per image in the {@code it.mysql.images} system property (default MySQL 8.0 and
- * 8.4, MariaDB 10.11 and 11.4), started once per test JVM and loaded with {@code it/fixture.sql}.
+ * One container per image in the {@code it.mysql.images} system property (default MySQL 8.4 and
+ * MariaDB 11.4; CI adds MySQL 8.0 and MariaDB 10.11), started side by side once per test JVM and
+ * loaded with {@code it/fixture.sql}.
  * MariaDB images run through the same MySQL container class: they accept its MYSQL_* settings.
  */
 public final class MySqlServers {
 
     public static final String ROOT_PASSWORD = "root_pw";
-    private static final Map<String, Server> STARTED = new ConcurrentHashMap<>();
-    private static final Map<String, RuntimeException> FAILED = new ConcurrentHashMap<>();
+    /** One local server per flavor; CI runs all four with -Dit.mysql.images. */
+    public static final String DEFAULT_IMAGES = "mysql:8.4,mariadb:11.4";
+    private static final Map<String, CompletableFuture<Server>> SERVERS = new ConcurrentHashMap<>();
 
     private MySqlServers() {
     }
@@ -79,24 +83,31 @@ public final class MySqlServers {
     }
 
     public static List<String> images() {
-        return Arrays.stream(System.getProperty("it.mysql.images", "mysql:8.0,mysql:8.4,mariadb:10.11,mariadb:11.4").split(","))
+        return Arrays.stream(System.getProperty("it.mysql.images", DEFAULT_IMAGES).split(","))
                 .map(String::trim).filter(s -> !s.isEmpty()).toList();
     }
 
+    /** All servers; they start side by side on first use. */
     public static Stream<Server> all() {
-        return images().stream().map(MySqlServers::server);
+        List<CompletableFuture<Server>> starting = images().stream().map(MySqlServers::starting).toList();
+        return starting.stream().map(MySqlServers::await);
     }
 
     public static Server server(String image) {
-        RuntimeException failure = FAILED.get(image);
-        if (failure != null) {
-            throw failure;
-        }
+        return await(starting(image));
+    }
+
+    /** Started once per test JVM; a failed start stays failed. */
+    private static CompletableFuture<Server> starting(String image) {
+        return SERVERS.computeIfAbsent(image, i -> CompletableFuture.supplyAsync(() -> start(i),
+                task -> Thread.ofPlatform().daemon().name("start-" + i).start(task)));
+    }
+
+    private static Server await(CompletableFuture<Server> server) {
         try {
-            return STARTED.computeIfAbsent(image, MySqlServers::start);
-        } catch (RuntimeException e) {
-            FAILED.put(image, e);
-            throw e;
+            return server.join();
+        } catch (CompletionException e) {
+            throw e.getCause() instanceof RuntimeException r ? r : e;
         }
     }
 
@@ -105,7 +116,9 @@ public final class MySqlServers {
         MySQLContainer container = new MySQLContainer(DockerImageName.parse(image).asCompatibleSubstituteFor("mysql"))
                 .withUsername("root")
                 .withPassword(ROOT_PASSWORD)
-                .withDatabaseName("bootstrap");
+                .withDatabaseName("bootstrap")
+                // Data in memory: the server initializes and loads the fixture much faster.
+                .withTmpFs(Map.of("/var/lib/mysql", "rw"));
         container.start();
         Runtime.getRuntime().addShutdownHook(new Thread(container::stop));
         Server server = new Server(image, container);

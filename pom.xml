@@ -37,9 +37,12 @@
     <assertj.version>3.27.7</assertj.version>
     <testcontainers.version>2.0.5</testcontainers.version>
 
-    <!-- Integration tests run against both MySQL lines and both MariaDB LTS lines.
-         Override with -Dit.mysql.images=mysql:8.4 -->
-    <it.mysql.images>mysql:8.0,mysql:8.4,mariadb:10.11,mariadb:11.4</it.mysql.images>
+    <!-- Integration tests run locally against one server of each kind; CI runs all four
+         (-Dit.mysql.images=mysql:8.0,mysql:8.4,mariadb:10.11,mariadb:11.4). -->
+    <it.mysql.images>mysql:8.4,mariadb:11.4</it.mysql.images>
+    <!-- So -Dtest=... and -Dit.test=... can pick a few classes without failing the other plugin. -->
+    <surefire.failIfNoSpecifiedTests>false</surefire.failIfNoSpecifiedTests>
+    <failsafe.failIfNoSpecifiedTests>false</failsafe.failIfNoSpecifiedTests>
     <skipITs>false</skipITs>
   </properties>
 

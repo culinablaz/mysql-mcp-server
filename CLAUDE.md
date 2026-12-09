@@ -8,13 +8,24 @@ README.md is the project's front page: what it is, quick start, links. The detai
 
 ## Build and test
 
+While working, run only the tests for what you changed:
+
+```bash
+mvn -q test -Dtest='UiApiTest,ConfigGuardTest'
+mvn -q verify -Dtest=none -Dit.test=StdioEndToEndIT
+```
+
+Before pushing, run everything once:
+
 ```bash
 mvn -q verify
 ```
 
-Unit tests (`*Test`) need nothing. Integration tests (`*IT`) start MySQL 8.0 and 8.4 and MariaDB 10.11 and 11.4
-with Testcontainers and skip themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so always go through `verify`, not `test`.
-Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests with `-DskipITs`.
+Unit tests (`*Test`) need nothing and take seconds. Integration tests (`*IT`) start MySQL 8.4 and MariaDB 11.4
+side by side with Testcontainers and skip themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so
+run ITs through `verify`, not `test`. CI runs them on every push against all four servers (MySQL 8.0 and 8.4,
+MariaDB 10.11 and 11.4), so there is no need to run those locally: push the branch and read the CI result. Pick
+images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11`; skip integration tests with `-DskipITs`.
 
 ## Layout
 
