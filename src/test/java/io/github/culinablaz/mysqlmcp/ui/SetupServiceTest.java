@@ -156,6 +156,16 @@ class SetupServiceTest {
     }
 
     @Test
+    void openingRightAfterAProposalDoesNotOpenASecondWindow() throws Exception {
+        SetupService s = setup(Duration.ofMillis(100));
+        s.proposalsEnabled(true);
+        s.propose(new SetupHost.Proposal("a", "why", Map.of("host", "h", "user", "u")), l -> { });
+
+        assertThat(s.open()).contains("a moment ago");
+        assertThat(opened).hasSize(1);
+    }
+
+    @Test
     void withoutABrowserTheAgentIsToldWhatToAsk() {
         SetupService s = setup(url -> false, Duration.ofSeconds(1));
         s.proposalsEnabled(true);

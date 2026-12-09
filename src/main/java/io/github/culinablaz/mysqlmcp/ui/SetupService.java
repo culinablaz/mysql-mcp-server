@@ -86,6 +86,10 @@ public final class SetupService implements SetupHost, AutoCloseable {
         lastOpenNanos = 0;
     }
 
+    private synchronized void markOpened() {
+        lastOpenNanos = System.nanoTime();
+    }
+
     @Override
     public String open() throws UnavailableException {
         if (openedJustNow()) {
@@ -121,6 +125,8 @@ public final class SetupService implements SetupHost, AutoCloseable {
             proposals.finish(pending.id(), Proposals.Decision.of("expired"));
             throw new UnavailableException(NO_BROWSER);
         }
+        // Agents tend to call open_setup alongside; that must not open a second, empty window.
+        markOpened();
         LOG.info("The agent proposed {} connection '{}'; waiting for the user in the setup page.",
                 pending.edit() ? "changes to" : "a new", pending.name());
         long deadline = System.nanoTime() + answerWait.toNanos();
