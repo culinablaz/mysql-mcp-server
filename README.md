@@ -78,12 +78,12 @@ table completely, leave it out of the account's grants; MySQL then leaves it out
 | Tool | Tier | Inputs | Returns |
 | --- | --- | --- | --- |
 | `list_connections` | read | none | Name, description, access level, default schema, server version, status. Never host, user or password. |
-| `search_objects` | read | `connection`, `type` (schema, table, view, column, index, routine), `pattern`, `schema?`, `detail` (names, summary, full), `limit` | Matching objects. Start with names and ask for more detail on the few that matter. |
+| `search_objects` | read | `connection`, `type?` (schema, table (default), view, column, index, routine), `pattern`, `schema?`, `detail` (names, summary, full), `limit` | Matching objects. Start with names and ask for more detail on the few that matter. |
 | `describe_table` | read | `connection`, `table`, `schema?` | Columns, types, nullability, defaults, keys, indexes, foreign keys, row estimate |
 | `run_query` | read | `connection`, `sql`, `max_rows?` | `{columns: [{name, type}], rows: [[...]], truncated, rowCount, elapsedMs}` |
 | `explain_query` | read | `connection`, `sql`, `format` (tree, json), `analyze?` | The plan. `analyze` runs the statement, so it only works for SELECT. MariaDB has no tree format: you get the classic `EXPLAIN` table, and `analyze` uses MariaDB's `ANALYZE`. |
-| `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back |
-| `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately |
+| `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back. Each call is its own transaction. |
+| `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately (and, without `allowDrop`, that this connection cannot undo it) |
 | `open_setup` | setup | none | Opens the setup page in the user's browser. The agent never gets the link. |
 | `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Only with `setup.agentProposals: true`. |
 
@@ -266,7 +266,7 @@ profile and check its grants.
 | `allowPublicKeyRetrieval` | false | Needed for `caching_sha2_password` without TLS (local docker) |
 | `schemas` | all | Schemas the agent may touch (`information_schema` is always readable) |
 | `denyTables` | none | `schema.table` glob patterns, case-insensitive; `*.secrets` or bare `secrets` match any schema |
-| `maskColumns` | none | Column-name globs whose values come back as `***` |
+| `maskColumns` | none | Column-name globs whose values come back as `***`; the result says which columns were masked |
 | `poolSize` | 2 | Maximum pooled connections |
 | `connectTimeoutSeconds` | 10 | TCP connect timeout |
 | any key from `defaults` | `defaults` | Per-connection limit override |

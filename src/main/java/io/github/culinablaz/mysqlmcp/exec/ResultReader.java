@@ -60,7 +60,7 @@ public final class ResultReader {
             String typeName = md.getColumnTypeName(i + 1);
             kinds[i] = kindOf(md.getColumnType(i + 1), typeName, md.getPrecision(i + 1));
             masked[i] = isMasked(label) || isMasked(name);
-            columns.add(new ColumnInfo(label, typeName));
+            columns.add(new ColumnInfo(label, typeName, masked[i]));
             used += label.length() + typeName.length() + 24;
         }
         List<List<Object>> rows = new ArrayList<>();

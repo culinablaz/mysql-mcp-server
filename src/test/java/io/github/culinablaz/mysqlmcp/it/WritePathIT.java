@@ -153,10 +153,15 @@ class WritePathIT {
         ProfileRuntime drop = server.runtime(server.profile("drop", "mcp_rw", "rw_pw", AccessLevel.DDL).allowDrop(true)
                 .build(), "rw_pw");
         try (ToolHarness tools = new ToolHarness(ddl, drop)) {
+            // Agents take a missing "DROP allowed" as no restriction, so the missing permission is spelled out.
+            assertThat(text(tools.call("list_connections")))
+                    .contains("ddl [ddl (no DROP, TRUNCATE or ALTER ... DROP)]")
+                    .contains("drop [ddl (DROP/TRUNCATE allowed)]");
             CallToolResult create = tools.call("execute_ddl", "connection", "ddl", "sql",
                     "CREATE TABLE ddl_new (id INT PRIMARY KEY, name VARCHAR(10))");
             assertThat(create.isError()).as(text(create)).isFalse();
-            assertThat(text(create)).contains("cannot be rolled back");
+            assertThat(text(create)).contains("cannot be rolled back")
+                    .contains("Undoing it needs DROP or ALTER ... DROP, which connection 'ddl' does not allow");
             assertThat(tools.call("execute_ddl", "connection", "ddl", "sql", "ALTER TABLE ddl_new ADD COLUMN extra INT")
                     .isError()).isFalse();
             assertThat(tools.call("execute_ddl", "connection", "ddl", "sql", "CREATE INDEX ix_name ON ddl_new (name)")
@@ -165,7 +170,9 @@ class WritePathIT {
                     .contains("allowDrop");
             assertThat(text(tools.call("execute_ddl", "connection", "ddl", "sql", "ALTER TABLE ddl_new DROP COLUMN extra")))
                     .contains("allowDrop");
-            assertThat(tools.call("execute_ddl", "connection", "drop", "sql", "DROP TABLE ddl_new").isError()).isFalse();
+            CallToolResult dropped = tools.call("execute_ddl", "connection", "drop", "sql", "DROP TABLE ddl_new");
+            assertThat(dropped.isError()).as(text(dropped)).isFalse();
+            assertThat(text(dropped)).contains("cannot be rolled back").doesNotContain("does not allow");
             assertThat(count(server, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'app' "
                     + "AND TABLE_NAME = 'ddl_new'")).isZero();
         }

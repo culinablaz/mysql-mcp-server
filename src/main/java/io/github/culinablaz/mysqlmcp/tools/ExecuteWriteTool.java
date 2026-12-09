@@ -33,13 +33,15 @@ public final class ExecuteWriteTool extends AbstractTool {
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props(
                         "connection", Schemas.enumOf(null, connections),
                         "sql", Schemas.string("One INSERT, UPDATE, DELETE or REPLACE statement"),
-                        "max_affected_rows", Schemas.integer("Roll back if more rows change (capped by the connection)",
+                        "max_affected_rows", Schemas.integer("Roll back if more rows change (can only lower the connection's limit)",
                                 1, 10_000_000),
                         "dry_run", Schemas.bool("Run, report affected rows, then roll back")),
                         "connection", "sql"))
                 .title("Execute write")
-                .description("Run one INSERT, UPDATE, DELETE or REPLACE in a transaction. UPDATE and DELETE need a "
-                        + "WHERE on a key column or a LIMIT. Rolled back if it changes more than max_affected_rows.")
+                .description("Run one INSERT, UPDATE, DELETE or REPLACE in its own transaction, committed when the call "
+                        + "returns: changes that must succeed together belong in one statement. UPDATE and DELETE "
+                        + "need a WHERE on a key column or a LIMIT. Rolled back if it changes more than "
+                        + "max_affected_rows.")
                 .outputSchema(Schemas.output(Schemas.props(
                         "affectedRows", Schemas.type("integer"),
                         "generatedKeys", Schemas.arrayOf(Schemas.type("string")),

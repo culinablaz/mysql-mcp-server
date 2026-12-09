@@ -5,6 +5,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -51,7 +52,10 @@ public final class ListConnectionsTool extends AbstractTool {
             Map<String, Object> c = new LinkedHashMap<>();
             c.put("name", p.name());
             c.put("description", p.description());
-            c.put("access", p.access().configName() + (p.allowDrop() ? " (DROP/TRUNCATE allowed)" : ""));
+            // Say what is missing too: agents read the absence of "DROP allowed" as no restriction.
+            String drop = p.access() != AccessLevel.DDL ? ""
+                    : p.allowDrop() ? " (DROP/TRUNCATE allowed)" : " (no DROP, TRUNCATE or ALTER ... DROP)";
+            c.put("access", p.access().configName() + drop);
             c.put("defaultSchema", p.database());
             c.put("serverVersion", runtime.serverVersion());
             c.put("status", status);

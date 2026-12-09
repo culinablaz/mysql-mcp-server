@@ -239,7 +239,8 @@ public final class QueryExecutor {
                         if (engine != null && !TRANSACTIONAL_ENGINES.contains(engine.toLowerCase(Locale.ROOT))) {
                             throw new SqlRejectedException("Table " + new TableRef(schema, target.name()) + " uses the "
                                     + engine + " engine, which cannot roll back, so the affected-row limit and dry_run "
-                                    + "cannot be enforced. Writes to it are not allowed.");
+                                    + "cannot be enforced. This server does not write to such tables (a rule of this server, not a MySQL "
+                                    + "permission).");
                         }
                     }
                 }

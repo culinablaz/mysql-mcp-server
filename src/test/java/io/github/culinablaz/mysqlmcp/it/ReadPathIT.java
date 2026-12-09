@@ -149,10 +149,16 @@ class ReadPathIT {
         ProfileRuntime runtime = server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
                 .maskColumns("email", "*password*").build(), "ro_pw");
         try (ToolHarness tools = new ToolHarness(runtime)) {
-            List<List<Object>> rows = rows(tools.call("run_query", "connection", "ro", "sql",
-                    "SELECT name, email, password_hash AS ph FROM customers ORDER BY id"));
+            CallToolResult result = tools.call("run_query", "connection", "ro", "sql",
+                    "SELECT name, email, password_hash AS ph FROM customers ORDER BY id");
+            List<List<Object>> rows = rows(result);
             assertThat(rows.get(0)).containsExactly("Ana", "***", "***");
             assertThat(rows.get(1)).containsExactly("Bo", null, "***");
+            // The agent is told that *** is the connection's doing, not the data.
+            assertThat(structured(result).get("note").toString()).contains("maskColumns: email, ph");
+            assertThat(text(result)).contains("maskColumns: email, ph");
+            assertThat(structured(tools.call("run_query", "connection", "ro", "sql", "SELECT name FROM customers")))
+                    .doesNotContainKey("note");
         }
     }
 
@@ -240,6 +246,11 @@ class ReadPathIT {
                     .contains("app.customers", "app.orders", "app.numbers")
                     .doesNotContain("app.integration_tokens", "other.t");
 
+            // Without a type, search_objects looks for tables.
+            CallToolResult untyped = tools.call("search_objects", "connection", "ro", "pattern", "orders");
+            assertThat(untyped.isError()).as(text(untyped)).isFalse();
+            assertThat(structured(untyped).get("objects")).asList().contains("app.orders").doesNotContain("app.customers");
+
             CallToolResult views = tools.call("search_objects", "connection", "ro", "type", "view", "detail", "summary");
             assertThat(text(views)).contains("app.paid_orders: type=VIEW");
 
@@ -275,7 +286,7 @@ class ReadPathIT {
 
             assertThat(tools.call("describe_table", "connection", "ro", "table", "app.paid_orders").isError()).isFalse();
             assertThat(text(tools.call("describe_table", "connection", "ro", "table", "integration_tokens")))
-                    .contains("not available");
+                    .contains("not available").contains("the connection's settings block it");
             assertThat(text(tools.call("describe_table", "connection", "ro", "table", "missing_table")))
                     .contains("was not found");
         }

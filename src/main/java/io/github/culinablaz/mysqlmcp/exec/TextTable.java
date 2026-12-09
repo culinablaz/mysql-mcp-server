@@ -39,6 +39,9 @@ public final class TextTable {
                     .append(" limit; add LIMIT or narrow the query");
         }
         sb.append(", ").append(result.elapsedMs()).append(" ms)");
+        if (result.maskNote() != null) {
+            sb.append('\n').append(result.maskNote());
+        }
         return sb.toString();
     }
 

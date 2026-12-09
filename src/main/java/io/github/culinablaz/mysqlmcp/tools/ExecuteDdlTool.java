@@ -37,7 +37,8 @@ public final class ExecuteDdlTool extends AbstractTool {
                         "sql", Schemas.string("One CREATE, ALTER, DROP, TRUNCATE or RENAME statement")),
                         "connection", "sql"))
                 .title("Execute DDL")
-                .description("Create, alter, drop, truncate or rename a table, view or index. " + NOTE)
+                .description("Create, alter, drop, truncate or rename a table, view or index. " + NOTE
+                        + " If the user expects to undo it, tell them before running it.")
                 .outputSchema(Schemas.output(Schemas.props(
                         "success", Schemas.type("boolean"),
                         "statementType", Schemas.type("string"),
@@ -63,10 +64,12 @@ public final class ExecuteDdlTool extends AbstractTool {
         structured.put("success", true);
         structured.put("statementType", c.label());
         structured.put("warnings", warnings);
-        structured.put("note", NOTE);
+        String note = runtime.profile().allowDrop() ? NOTE : NOTE + " Undoing it needs DROP or ALTER ... DROP, "
+                + "which connection '" + runtime.name() + "' does not allow.";
+        structured.put("note", note);
         structured.put("elapsedMs", elapsedMs);
         StringBuilder text = new StringBuilder(c.label()).append(" done in ").append(elapsedMs).append(" ms. ")
-                .append(NOTE);
+                .append(note);
         for (String w : warnings) {
             text.append("\nWarning: ").append(w);
         }

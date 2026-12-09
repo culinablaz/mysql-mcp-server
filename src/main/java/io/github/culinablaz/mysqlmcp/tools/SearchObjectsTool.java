@@ -37,13 +37,13 @@ public final class SearchObjectsTool extends AbstractTool {
     public McpSchema.Tool definition() {
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props(
                         "connection", Schemas.enumOf(null, connections),
-                        "type", Schemas.enumOf(null, "schema", "table", "view", "column", "index", "routine"),
+                        "type", Schemas.enumOf("Default table", "schema", "table", "view", "column", "index", "routine"),
                         "pattern", Schemas.string("Name pattern, SQL LIKE (% and _); without % it matches anywhere. "
                                 + "Default %"),
                         "schema", Schemas.string("Only search this schema"),
                         "detail", Schemas.enumOf("names (default), summary or full", "names", "summary", "full"),
                         "limit", Schemas.integer("Default 100", 1, 1000)),
-                        "connection", "type"))
+                        "connection"))
                 .title("Search database objects")
                 .description("Find schemas, tables, views, columns, indexes or routines by name. Start with "
                         + "detail=names, then ask for more on the few that matter.")
@@ -58,7 +58,7 @@ public final class SearchObjectsTool extends AbstractTool {
     protected CallToolResult execute(Invocation call)
             throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException {
         ProfileRuntime runtime = call.connection();
-        String type = call.requiredString("type");
+        String type = java.util.Objects.requireNonNullElse(call.optionalString("type"), "table");
         String pattern = call.optionalString("pattern");
         String schema = call.optionalString("schema");
         String detail = call.optionalString("detail");

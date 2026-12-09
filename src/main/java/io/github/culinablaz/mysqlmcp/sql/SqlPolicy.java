@@ -167,7 +167,8 @@ public final class SqlPolicy {
         for (TablePattern pattern : denyTables) {
             if (pattern.matches(schema, table.name())) {
                 throw new SqlRejectedException("Table " + new TableRef(schema, table.name())
-                        + " is not available on connection '" + connection + "'.");
+                        + " is not available on connection '" + connection + "': the connection's settings block "
+                        + "it. Only the user can change them.");
             }
         }
     }
