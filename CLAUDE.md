@@ -20,7 +20,7 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 | --- | --- |
 | `app` | `Main`, CLI flags, `LiveConfig` (applies config file changes to the running server) |
 | `config` | Config model, YAML loader and validation, secret resolvers, file permission checks |
-| `db` | Connection registry, HikariCP pools, forced driver settings, session guard, grant check, error scrubbing |
+| `db` | Connection registry, HikariCP pools, tunnels, forced driver settings, session guard, grant check, error scrubbing |
 | `sql` | MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, per-profile policy |
 | `exec` | Query executor (transaction wrappers, limits), value formatting, text tables |
 | `tools` | One class per MCP tool, with its schemas |
@@ -60,9 +60,16 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 - **A saved password only goes to the address it was saved for.** When host, port or user change, saving and testing
   need the password typed again (`UiApi.addressChanged`). Do not add a way around this for proposals.
 - **Proposals never carry secrets or access beyond the form's fields** (`ProposeConnectionTool`, `UiApi.propose`).
-  Changes that widen access are flagged and need the user's confirmation.
+  Changes that widen access are flagged and need the user's confirmation. A proposed tunnel must pass
+  `TunnelCommand.checkSuggested`, is always flagged, and runs (Test or Save) only after the user's tick.
+- **The privacy review never reads rows.** `PrivacyReview` steps use names, types and comments only; its findings
+  come back as a proposal the user approves.
+- **Tunnel output never reaches the agent.** It can name hosts and pods: it goes to the log and the setup page only.
 - **A change that waits for approval never runs unseen.** With `confirmChanges`, nothing runs without the user's
   answer (setup window, else MCP elicitation, else refuse). A change the agent stopped waiting for (cancelled call,
   timeout) is withdrawn and cannot be approved late, and an approved write rolls back if its row count differs from
   the one the user saw. The agent never gets the approval link; proposals cannot turn `confirmChanges` off.
+- **Whatever the agent must read goes in the structured result too.** Claude Code shows the model only
+  `structuredContent` when a tool declares an output schema, so a hint, note or message that lives only in the
+  text never reaches it (`AbstractTool.success` copies the data notice; tools put `message`/`note` themselves).
 - Keep tool descriptions short: `StdioEndToEndIT` caps the read-tier `tools/list` size (about 2k tokens).

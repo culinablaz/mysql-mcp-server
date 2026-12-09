@@ -26,7 +26,8 @@ public final class OpenSetupTool extends AbstractTool {
                 .title("Open setup page")
                 .description("Open the setup page in the user's browser so they can add or change connections and "
                         + "passwords. You never see what they type; saved changes apply without a restart.")
-                .outputSchema(Schemas.output(Schemas.props("opened", Schemas.type("boolean")), "opened"))
+                .outputSchema(Schemas.output(Schemas.props("opened", Schemas.type("boolean"),
+                        "message", Schemas.type("string")), "opened", "message"))
                 .annotations(ANNOTATIONS)
                 .build();
     }
@@ -34,7 +35,8 @@ public final class OpenSetupTool extends AbstractTool {
     @Override
     protected CallToolResult execute(Invocation call) {
         try {
-            return success(context.setup().open(), Map.of("opened", true));
+            String message = context.setup().open();
+            return success(message, Map.of("opened", true, "message", message));
         } catch (SetupHost.UnavailableException e) {
             return error(e.getMessage());
         }

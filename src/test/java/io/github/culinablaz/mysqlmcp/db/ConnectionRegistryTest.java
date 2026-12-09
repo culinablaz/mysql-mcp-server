@@ -40,6 +40,35 @@ class ConnectionRegistryTest {
     }
 
     @Test
+    void startingTheServerDoesNotStartTunnels() throws Exception {
+        registry = ConnectionRegistry.open(config("""
+                connections:
+                  k8s: {tunnel: "%s", user: u}
+                """.formatted(FakeTunnel.command("127.0.0.1", 1, "fail").replace("\"", "\\\""))), secrets, classifier);
+
+        assertThat(registry.probeAll(Duration.ofSeconds(5), false)).isEmpty();
+        assertThat(registry.get("k8s").tunnel().running()).isFalse();
+        assertThat(registry.get("k8s").grantState()).isEqualTo(ProfileRuntime.GrantState.UNCHECKED);
+    }
+
+    @Test
+    void aTunnelThatDoesNotStartTellsTheAgentWhyButNotItsOutput() throws Exception {
+        registry = ConnectionRegistry.open(config("""
+                connections:
+                  k8s: {tunnel: "%s", user: u}
+                """.formatted(FakeTunnel.command("127.0.0.1", 1, "fail").replace("\"", "\\\""))), secrets, classifier);
+        ProfileRuntime runtime = registry.get("k8s");
+
+        assertThatThrownBy(runtime::borrow).isInstanceOfSatisfying(java.sql.SQLException.class, e ->
+                assertThat(ErrorMessages.describe(e, runtime.profile()))
+                        .isEqualTo("The tunnel for connection 'k8s' did not start: the tunnel command exited with code "
+                                + "3. The user can see its output with Test on the setup page (open_setup)."));
+        // --check starts tunnels and reports the same.
+        assertThat(registry.probeAll(Duration.ofSeconds(20), true)).isEmpty();
+        assertThat(runtime.grantState()).isEqualTo(ProfileRuntime.GrantState.UNCHECKED);
+    }
+
+    @Test
     void unchangedConnectionsKeepTheirPools() throws Exception {
         registry = ConnectionRegistry.open(config("""
                 connections:

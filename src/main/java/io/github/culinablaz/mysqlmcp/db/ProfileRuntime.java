@@ -4,7 +4,12 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.time.Duration;
 import java.util.Properties;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -13,7 +18,9 @@ import com.zaxxer.hikari.HikariDataSource;
 
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
+import io.github.culinablaz.mysqlmcp.config.TunnelCommand;
 import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 
 /**
  * A connection profile at runtime: its pool, its SQL policy, and the result of the startup
@@ -33,18 +40,102 @@ public final class ProfileRuntime implements AutoCloseable {
         BLOCKED
     }
 
+    /** How long a tunnel stays up without queries. */
+    static final Duration TUNNEL_IDLE = Duration.ofMinutes(15);
+    private static final Duration TUNNEL_START = Duration.ofSeconds(30);
+    private static final ScheduledExecutorService IDLE_CHECKS = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "tunnel-idle");
+        t.setDaemon(true);
+        return t;
+    });
+
     private final ConnectionProfile profile;
     private final HikariDataSource dataSource;
     private final SqlPolicy policy;
+    private final Tunnel tunnel;
+    private final Duration tunnelIdle;
+    private final ScheduledFuture<?> idleCheck;
+    private volatile long lastUse = System.nanoTime();
     private volatile String serverVersion;
     private volatile ServerFlavor flavor = ServerFlavor.MYSQL;
     private volatile GrantState grantState = GrantState.UNCHECKED;
     private volatile String blockedReason;
 
     public ProfileRuntime(ConnectionProfile profile, HikariDataSource dataSource, SqlPolicy policy) {
+        this(profile, dataSource, policy, null, TUNNEL_IDLE);
+    }
+
+    ProfileRuntime(ConnectionProfile profile, HikariDataSource dataSource, SqlPolicy policy, Tunnel tunnel,
+            Duration tunnelIdle) {
         this.profile = profile;
         this.dataSource = dataSource;
         this.policy = policy;
+        this.tunnel = tunnel;
+        this.tunnelIdle = tunnelIdle;
+        long every = Math.max(1, Math.min(30, tunnelIdle.toSeconds() / 2));
+        this.idleCheck = tunnel == null ? null
+                : IDLE_CHECKS.scheduleWithFixedDelay(this::stopIdleTunnel, every, every, TimeUnit.SECONDS);
+    }
+
+    /** The pool, policy and (for a tunnel profile) tunnel for {@code profile}. Nothing connects yet. */
+    public static ProfileRuntime open(ConnectionProfile profile, String password, StatementClassifier classifier) {
+        return open(profile, password, classifier, TUNNEL_IDLE);
+    }
+
+    /** {@link #open(ConnectionProfile, String, StatementClassifier)} with another idle time, for tests. */
+    public static ProfileRuntime open(ConnectionProfile profile, String password, StatementClassifier classifier,
+            Duration tunnelIdle) {
+        SqlPolicy policy = new SqlPolicy(classifier, profile);
+        if (!profile.hasTunnel()) {
+            return new ProfileRuntime(profile, DataSourceFactory.create(profile, password), policy);
+        }
+        Tunnel tunnel = new Tunnel(profile.name(), TunnelCommand.parse(profile.tunnel()), Tunnel.freePort(),
+                TUNNEL_START);
+        return new ProfileRuntime(profile, DataSourceFactory.create(profile, password, tunnel.port()), policy, tunnel,
+                tunnelIdle);
+    }
+
+    /** The tunnel, or {@code null} when the profile connects directly. */
+    public Tunnel tunnel() {
+        return tunnel;
+    }
+
+    /** Starts the tunnel if the profile has one and it is not running. */
+    private void tunnelUp() throws ConnectionUnavailableException {
+        lastUse = System.nanoTime();
+        if (tunnel == null) {
+            return;
+        }
+        try {
+            tunnel.ensureUp();
+        } catch (Tunnel.TunnelException e) {
+            throw new ConnectionUnavailableException("The tunnel for connection '" + profile.name() + "' did not "
+                    + "start: " + e.getMessage() + ". The user can see its output with Test on the setup page "
+                    + "(open_setup).");
+        }
+        lastUse = System.nanoTime();
+    }
+
+    /** Stops a tunnel nobody has used for a while; the next call starts it again. */
+    private void stopIdleTunnel() {
+        try {
+            if (tunnel == null || !tunnel.running()
+                    || System.nanoTime() - lastUse < tunnelIdle.toNanos()
+                    || dataSource.getHikariPoolMXBean() == null
+                    || dataSource.getHikariPoolMXBean().getActiveConnections() > 0) {
+                return;
+            }
+            synchronized (tunnel) {
+                if (System.nanoTime() - lastUse < tunnelIdle.toNanos()) {
+                    return;
+                }
+                // Close idle pooled connections first: they would break once the tunnel is gone.
+                dataSource.getHikariPoolMXBean().softEvictConnections();
+                tunnel.stop();
+            }
+        } catch (RuntimeException e) {
+            LOG.debug("Idle check for connection '{}' failed", profile.name(), e);
+        }
     }
 
     public ConnectionProfile profile() {
@@ -87,6 +178,7 @@ public final class ProfileRuntime implements AutoCloseable {
         if (grantState == GrantState.BLOCKED) {
             throw new ConnectionUnavailableException(blockedReason);
         }
+        tunnelUp();
         return dataSource.getConnection();
     }
 
@@ -99,6 +191,13 @@ public final class ProfileRuntime implements AutoCloseable {
     public synchronized void probe() throws SQLException {
         if (grantState != GrantState.UNCHECKED) {
             return;
+        }
+        if (tunnel != null) {
+            try {
+                tunnelUp();
+            } catch (ConnectionUnavailableException e) {
+                throw new SQLException(e.getMessage(), "08001", e);
+            }
         }
         // Connect directly rather than through the pool: the pool retries a refused login until
         // its timeout, while a direct connection reports "access denied" at once.
@@ -162,6 +261,12 @@ public final class ProfileRuntime implements AutoCloseable {
 
     @Override
     public void close() {
+        if (idleCheck != null) {
+            idleCheck.cancel(false);
+        }
         dataSource.close();
+        if (tunnel != null) {
+            tunnel.close();
+        }
     }
 }

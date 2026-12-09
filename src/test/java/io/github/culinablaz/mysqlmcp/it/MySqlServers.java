@@ -19,9 +19,7 @@ import org.testcontainers.utility.DockerImageName;
 import io.github.culinablaz.mysqlmcp.TestProfiles;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
-import io.github.culinablaz.mysqlmcp.db.DataSourceFactory;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 
 /**
@@ -71,8 +69,7 @@ public final class MySqlServers {
         }
 
         public ProfileRuntime runtime(ConnectionProfile profile, String password) {
-            return new ProfileRuntime(profile, DataSourceFactory.create(profile, password),
-                    new SqlPolicy(new StatementClassifier(), profile));
+            return ProfileRuntime.open(profile, password, new StatementClassifier());
         }
 
         @Override

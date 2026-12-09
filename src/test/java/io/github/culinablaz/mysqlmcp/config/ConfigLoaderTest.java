@@ -105,6 +105,63 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void masksAreColumnNamesNotTableColumns() {
+        assertError("""
+                connections:
+                  a:
+                    host: h
+                    user: u
+                    maskColumns: [email, app_config.cfg_val]
+                """, "connections.a.maskColumns: 'app_config.cfg_val' names a table, but masks match column names in "
+                + "every table. Write cfg_val, or block the table's rows with denyTableData.");
+    }
+
+    @Test
+    void aTunnelReplacesHostAndPort() throws Exception {
+        ServerConfig config = loader.parse("""
+                connections:
+                  k8s:
+                    tunnel: "  kubectl port-forward -n db svc/mysql {port}:3306 "
+                    user: u
+                    sslMode: VERIFY_IDENTITY
+                  direct:
+                    host: h
+                    user: u
+                """, Path.of("config.yaml"));
+
+        ConnectionProfile k8s = config.connections().get("k8s");
+        assertThat(k8s.hasTunnel()).isTrue();
+        assertThat(k8s.tunnel()).isEqualTo("kubectl port-forward -n db svc/mysql {port}:3306");
+        assertThat(k8s.host()).isEqualTo("127.0.0.1");
+        assertThat(config.connections().get("direct").hasTunnel()).isFalse();
+        assertThat(warnings).singleElement().asString().contains("connections.k8s.sslMode", "VERIFY_CA");
+    }
+
+    @Test
+    void aTunnelNeedsItsPortAndNoHost() {
+        assertError("""
+                connections:
+                  a:
+                    tunnel: kubectl port-forward svc/mysql 3306:3306
+                    user: u
+                """, "connections.a.tunnel: put {port} in the tunnel command");
+        assertError("""
+                connections:
+                  a:
+                    tunnel: kubectl port-forward svc/mysql {port}:3306
+                    host: db
+                    user: u
+                """, "leave host and port out when tunnel is set");
+        assertError("""
+                connections:
+                  a:
+                    tunnel: kubectl port-forward svc/mysql {port}:3306
+                    port: 3307
+                    user: u
+                """, "leave host and port out when tunnel is set");
+    }
+
+    @Test
     void maskSecretsFalseKeepsOnlyTheProfilesOwnMasks() throws Exception {
         ServerConfig config = loader.parse("""
                 connections:

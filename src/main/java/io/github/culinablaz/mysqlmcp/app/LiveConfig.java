@@ -108,7 +108,7 @@ final class LiveConfig implements AutoCloseable {
                     update.removed().isEmpty() ? "" : ", removed: " + update.removed());
         }
         if (!update.added().isEmpty()) {
-            CompletableFuture.runAsync(() -> ConnectionRegistry.probe(update.added(), PROBE_WAIT));
+            CompletableFuture.runAsync(() -> ConnectionRegistry.probeWithoutTunnels(update.added(), PROBE_WAIT));
         }
         return update.failed();
     }

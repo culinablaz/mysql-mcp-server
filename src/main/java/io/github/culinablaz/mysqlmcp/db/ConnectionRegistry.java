@@ -28,7 +28,6 @@ import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.config.ServerConfig;
-import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 
 /**
@@ -157,7 +156,7 @@ public final class ConnectionRegistry implements AutoCloseable {
     }
 
     private static ProfileRuntime create(ConnectionProfile profile, String password, StatementClassifier classifier) {
-        return new ProfileRuntime(profile, DataSourceFactory.create(profile, password), new SqlPolicy(classifier, profile));
+        return ProfileRuntime.open(profile, password, classifier);
     }
 
     private static String fingerprint(String password) {
@@ -192,12 +191,20 @@ public final class ConnectionRegistry implements AutoCloseable {
      *
      * @return profiles the grant check disabled
      */
-    public List<ProfileRuntime> probeAll(Duration timeout) {
-        return probe(profiles.values(), timeout);
+    public List<ProfileRuntime> probeAll(Duration timeout, boolean includeTunnels) {
+        return probe(includeTunnels ? profiles.values()
+                : profiles.values().stream().filter(r -> !r.profile().hasTunnel()).toList(), timeout);
     }
 
-    /** Probes {@code runtimes} like {@link #probeAll}. */
-    public static List<ProfileRuntime> probe(Collection<ProfileRuntime> runtimes, Duration timeout) {
+    /**
+     * Probes {@code runtimes} like {@link #probeAll}, leaving out those with a tunnel: a tunnel starts
+     * on first use, not because an editor opened.
+     */
+    public static List<ProfileRuntime> probeWithoutTunnels(Collection<ProfileRuntime> runtimes, Duration timeout) {
+        return probe(runtimes.stream().filter(r -> !r.profile().hasTunnel()).toList(), timeout);
+    }
+
+    private static List<ProfileRuntime> probe(Collection<ProfileRuntime> runtimes, Duration timeout) {
         Map<ProfileRuntime, CompletableFuture<Void>> futures = new LinkedHashMap<>();
         for (ProfileRuntime runtime : runtimes) {
             futures.put(runtime, CompletableFuture.runAsync(() -> {
@@ -222,8 +229,12 @@ public final class ConnectionRegistry implements AutoCloseable {
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause() != null && e.getCause().getCause() != null
                         ? e.getCause().getCause() : e.getCause();
-                LOG.warn("Connection '{}': could not connect ({}); it will be checked on first use.",
-                        runtime.name(), ErrorMessages.connectionProblem(cause));
+                if (cause instanceof SQLException sql && sql.getCause() instanceof ConnectionUnavailableException u) {
+                    LOG.warn("{} It will be tried again on first use.", u.getMessage());
+                } else {
+                    LOG.warn("Connection '{}': could not connect ({}); it will be checked on first use.",
+                            runtime.name(), ErrorMessages.connectionProblem(cause));
+                }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 break;

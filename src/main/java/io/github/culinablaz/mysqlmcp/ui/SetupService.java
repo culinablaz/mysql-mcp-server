@@ -16,6 +16,7 @@ import org.slf4j.LoggerFactory;
 
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.tools.InvalidArgumentException;
+import io.github.culinablaz.mysqlmcp.tools.PrivacyReview;
 import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 
 /**
@@ -234,7 +235,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
         }
     }
 
-    private static Answer answer(Proposals.Pending pending, Proposals.Decision d) {
+    static Answer answer(Proposals.Pending pending, Proposals.Decision d) {
         return switch (d.status()) {
             case "approved" -> {
                 String text = "The user approved and saved connection '" + d.connection() + "' (access: " + d.access()
@@ -243,7 +244,14 @@ public final class SetupService implements SetupHost, AutoCloseable {
                     yield new Answer("approved", d.connection(), text + " The server could not load it, though: "
                             + d.problem() + ". The user can fix that in the setup page.");
                 }
-                yield new Answer("approved", d.connection(), text + " It is ready to use.");
+                if (pending.edit()) {
+                    yield new Answer("approved", d.connection(), text + " It is ready to use.");
+                }
+                // A new connection: the built-in masks catch the usual names, a look at the schema catches more.
+                yield new Answer("approved", d.connection(), text + " It is ready to use.\n\nNext, ask the user "
+                        + "whether you should review it for columns and tables that hold secrets or personal data, from "
+                        + "names and types only (no rows), and propose masks. If they agree:\n"
+                        + PrivacyReview.steps(d.connection()));
             }
             case "rejected" -> new Answer("rejected", null, "The user rejected the proposal for '" + pending.name()
                     + "'. Do not propose it again unless they ask.");

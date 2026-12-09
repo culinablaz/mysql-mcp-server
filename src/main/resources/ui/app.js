@@ -24,8 +24,9 @@
     denyTableData: 'Lets the agent read rows it could not read before.',
     maskColumns: 'Lets the agent see values that were masked.',
   };
+  const COMMAND_NOTE = 'Runs this command on your computer. Read it before you test or save.';
   const FIELD_LABELS = {
-    description: 'Description', host: 'Host', port: 'Port', user: 'User', database: 'Default database',
+    description: 'Description', host: 'Host', port: 'Port', tunnel: 'Tunnel command', user: 'User', database: 'Default database',
     access: 'Access', schemas: 'Databases allowed', sslMode: 'Encryption (TLS)', allowPublicKeyRetrieval: 'Public key retrieval',
     denyTableData: 'Tables whose rows are blocked', maskColumns: 'Masked columns',
   };
@@ -219,7 +220,7 @@
     const status = el('div', { class: 'card-status', hidden: true });
     const meta = el('dl', { class: 'card-meta' });
     const add = (k, v) => meta.append(el('dt', { text: k }), el('dd', { text: v }));
-    add('Server', c.host + ':' + (c.port || 3306));
+    if (c.tunnel) add('Tunnel', c.tunnel); else add('Server', c.host + ':' + (c.port || 3306));
     add('User', c.user || '');
     add('Database', c.database || '(whole server)');
     if (c.schemas && c.schemas.length) add('Limited to', c.schemas.join(', '));
@@ -237,6 +238,7 @@
         });
         status.className = 'card-status ' + (r.ok ? 'ok' : 'err');
         status.textContent = r.ok ? '✓ ' + r.product + ' ' + r.version + '. ' + r.advice : '✕ ' + r.error;
+        if (!r.ok) appendTunnelOutput(status, r.tunnelOutput);
       } catch (e) {
         if (e instanceof SignedOut) return;
         status.className = 'card-status err';
@@ -323,7 +325,7 @@
 
   function connectionFromSaved(c) {
     return {
-      name: c.name, description: c.description, host: c.host, port: c.port, database: c.database, user: c.user,
+      name: c.name, description: c.description, host: c.host, port: c.port, tunnel: c.tunnel, database: c.database, user: c.user,
       access: c.access, allowDrop: c.allowDrop, allowCall: c.allowCall, confirmChanges: c.confirmChanges, sslMode: c.sslMode,
       allowPublicKeyRetrieval: c.allowPublicKeyRetrieval, requireReadOnlyGrants: c.requireReadOnlyGrants,
       schemas: c.schemas, denyTableData: c.denyTableData, maskSecrets: c.maskSecrets, maskColumns: c.maskColumns, limits: c.limits,
@@ -358,6 +360,7 @@
         el('span', { class: 'to', text: show(ch.to) }));
       if (ch.flag === 'escalation') item.append(el('small', { text: ESCALATION_NOTES[ch.field] || 'Gives the agent more than before.' }));
       if (ch.flag === 'address') item.append(el('small', { text: 'A different server or account: you will type the password again.' }));
+      if (ch.flag === 'command') item.append(el('small', { text: COMMAND_NOTE + (p.edit ? ' You will type the password again.' : '') }));
       list.append(item);
     }
   }
@@ -383,6 +386,9 @@
     f.elements.description.value = c.description || '';
     f.elements.host.value = c.host || '';
     f.elements.port.value = c.port || 3306;
+    f.elements.useTunnel.checked = !!c.tunnel;
+    f.elements.tunnel.value = c.tunnel || '';
+    updateTunnelRows();
     f.elements.sslMode.value = (c.sslMode || 'PREFERRED').toUpperCase();
     f.elements.allowPublicKeyRetrieval.checked = !!c.allowPublicKeyRetrieval;
     f.elements.user.value = c.user || '';
@@ -414,6 +420,9 @@
     const e = wiz.existing;
     if (!e) return false;
     const f = form();
+    const tunnel = f.elements.useTunnel.checked ? f.elements.tunnel.value.trim() : '';
+    if (tunnel !== String(e.tunnel || '').trim()) return true;
+    if (tunnel) return f.elements.user.value !== (e.user || '');
     return f.elements.host.value.trim().toLowerCase() !== String(e.host || '').trim().toLowerCase()
       || Number(f.elements.port.value || 3306) !== Number(e.port || 3306)
       || f.elements.user.value !== (e.user || '');
@@ -517,6 +526,26 @@
     return all;
   }
 
+  function updateTunnelRows() {
+    const on = form().elements.useTunnel.checked;
+    $('#direct-row').hidden = on;
+    $('#tunnel-row').hidden = !on;
+  }
+
+  /** Whether the form would run a tunnel command the agent proposed before the user ticked the box. */
+  function proposedCommandUnconfirmed(c) {
+    const p = wiz.proposal;
+    if (!p || !c.tunnel || !p.needsConfirmation || $('#proposal-confirm').checked) return false;
+    const saved = wiz.existing ? String(wiz.existing.tunnel || '') : '';
+    return c.tunnel === String(p.connection.tunnel || '') && c.tunnel !== saved;
+  }
+
+  /** The tunnel command's last lines, under a failed test. */
+  function appendTunnelOutput(node, lines) {
+    if (!lines || !lines.length) return;
+    node.append(el('small', { text: 'Tunnel output:' }), el('pre', { class: 'tunnel-output', text: lines.join('\n') }));
+  }
+
   function connectionFromForm() {
     const f = form();
     const base = wiz.existing ? connectionFromSaved(wiz.existing) : {};
@@ -528,8 +557,9 @@
     return Object.assign(base, {
       name: f.elements.name.value.trim(),
       description: f.elements.description.value.trim(),
-      host: f.elements.host.value.trim(),
-      port: f.elements.port.value ? Number(f.elements.port.value) : 3306,
+      host: f.elements.useTunnel.checked ? '' : f.elements.host.value.trim(),
+      port: f.elements.useTunnel.checked ? null : f.elements.port.value ? Number(f.elements.port.value) : 3306,
+      tunnel: f.elements.useTunnel.checked ? f.elements.tunnel.value.trim() : '',
       sslMode: f.elements.sslMode.value,
       allowPublicKeyRetrieval: f.elements.allowPublicKeyRetrieval.checked,
       user: f.elements.user.value,
@@ -575,6 +605,10 @@
         wizardError('There is already a connection named "' + name + '".');
         return false;
       }
+      if (f.elements.useTunnel.checked && !f.elements.tunnel.value.includes('{port}')) {
+        wizardError('Put {port} in the tunnel command where the local port goes, for example: kubectl port-forward svc/mysql {port}:3306');
+        return false;
+      }
     }
     if (n === 1) {
       const s = secretFromForm();
@@ -601,9 +635,15 @@
     out.className = 'result';
     out.textContent = 'Connecting…';
     try {
-      const r = await api('POST', '/api/test', {
-        connection: connectionFromForm(), secret: secretFromForm(), original: wiz.original,
-      });
+      const body = { connection: connectionFromForm(), secret: secretFromForm(), original: wiz.original };
+      if (proposedCommandUnconfirmed(body.connection)) {
+        out.className = 'result err';
+        out.textContent = 'Test runs the proposed tunnel command. Read it, then tick the box to confirm the highlighted changes.';
+        $('#proposal-box').scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (wiz.proposal) body.confirmEscalation = $('#proposal-confirm').checked;
+      const r = await api('POST', '/api/test', body);
       out.replaceChildren();
       if (r.ok) {
         const risky = form().elements.access.value === 'read-only' && r.writePrivileges.length > 0;
@@ -614,6 +654,7 @@
       } else {
         out.className = 'result err';
         out.append(el('b', { text: '✕ Could not connect' }), r.error);
+        appendTunnelOutput(out, r.tunnelOutput);
       }
     } catch (e) {
       if (e instanceof SignedOut) return;
@@ -649,7 +690,8 @@
     const add = (k, v) => dl.append(el('dt', { text: k }), el('dd', { text: v }));
     add('Name', c.name);
     if (c.description) add('Description', c.description);
-    add('Server', c.host + ':' + c.port + (c.sslMode === 'PREFERRED' ? '' : ' (TLS ' + c.sslMode.toLowerCase().replace('_', ' ') + ')'));
+    const tls = c.sslMode === 'PREFERRED' ? '' : ' (TLS ' + c.sslMode.toLowerCase().replace('_', ' ') + ')';
+    if (c.tunnel) add('Tunnel', c.tunnel + tls); else add('Server', c.host + ':' + c.port + tls);
     add('User', c.user);
     const where = {
       file: 'saved on this computer, readable only by you',
@@ -952,6 +994,7 @@
     const f = form();
     for (const r of $$('input[name="storage"]', f)) r.addEventListener('change', updateStorageRows);
     for (const r of $$('input[name="access"]', f)) r.addEventListener('change', updateAccessRows);
+    f.elements.useTunnel.addEventListener('change', updateTunnelRows);
     f.elements.password.addEventListener('input', () => {
       // A new password typed while "keep" is selected would be ignored on save; move to secure storage.
       if (f.elements.storage.value === 'keep' && f.elements.password.value && wiz.existing

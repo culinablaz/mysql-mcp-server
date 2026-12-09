@@ -26,6 +26,7 @@ public final class TestProfiles {
         private final String name;
         private String host = "127.0.0.1";
         private int port = 3306;
+        private String tunnel;
         private String database = "app";
         private String user = "tester";
         private SecretRef password = new SecretRef.None();
@@ -46,6 +47,14 @@ public final class TestProfiles {
         public Builder host(String host, int port) {
             this.host = host;
             this.port = port;
+            return this;
+        }
+
+        /** Connects through {@code command} instead of {@code host}/{@code port}. */
+        public Builder tunnel(String command) {
+            this.tunnel = command;
+            this.host = "127.0.0.1";
+            this.port = 0;
             return this;
         }
 
@@ -107,7 +116,7 @@ public final class TestProfiles {
         }
 
         public ConnectionProfile build() {
-            return new ConnectionProfile(name, "test profile " + name, host, port, database, user, password, access,
+            return new ConnectionProfile(name, "test profile " + name, host, port, tunnel, database, user, password, access,
                     allowDrop, allowCall, confirmChanges, SslMode.PREFERRED, true, requireReadOnlyGrants, schemas,
                     denyTableData, maskColumns, false, limits, 2, 5);
         }

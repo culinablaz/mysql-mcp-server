@@ -24,6 +24,7 @@ import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.exec.QueryExecutor;
+import io.github.culinablaz.mysqlmcp.exec.TextTable;
 import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
@@ -138,6 +139,8 @@ class ReadPathIT {
             // The agent is told how to read the rest without being cut again.
             assertThat(structured(result).get("note").toString()).contains("(t_text)")
                     .contains("SUBSTRING(t_text, 1001, 1000), SUBSTRING(t_text, 2001, 1000)");
+            // Some clients show the model only the structured result: the data notice leads it too.
+            assertThat(structured(result).get("notice")).isEqualTo(TextTable.DATA_NOTICE);
             assertThat(r.get(19)).isEqualTo("{\"a\": [1, 2]}");
             assertThat(r.subList(20, 25)).containsExactly("b", "x,y", "<binary 2 bytes>", "<binary 5 bytes>",
                     "<binary 25 bytes>");
@@ -187,6 +190,25 @@ class ReadPathIT {
             assertThat(text(described)).containsPattern("token varchar\\(100\\)( DEFAULT NULL)? \\(masked\\)")
                     .contains("Masked on connection 'ro': token.");
             assertThat(structured(described).get("columns").toString()).contains("masked=true");
+
+            // Searches mark masked columns too, so a privacy review sees what is covered already.
+            CallToolResult columns = tools.call("search_objects", "connection", "ro", "type", "column", "pattern",
+                    "token", "detail", "full");
+            assertThat(structured(columns).get("objects").toString())
+                    .contains("name=app.integration_tokens.token, type=varchar(100)").contains("masked=true");
+            assertThat(text(tools.call("search_objects", "connection", "ro", "type", "column", "pattern", "token")))
+                    .contains("Masked on connection 'ro' (values show as ***): app.integration_tokens.token.");
+            assertThat(text(tools.call("search_objects", "connection", "ro", "type", "table", "pattern",
+                    "integration_tokens", "detail", "full"))).contains("token varchar(100) (masked)");
+            CallToolResult unmasked = tools.call("search_objects", "connection", "ro", "type", "column", "pattern",
+                    "name", "detail", "full");
+            assertThat(structured(unmasked).get("objects").toString()).doesNotContain("masked");
+
+            // list_connections says what is masked already, so a proposal can keep it.
+            CallToolResult listed = tools.call("list_connections");
+            assertThat(text(listed)).contains("masked: email, *password*, token");
+            assertThat(structured(listed).get("connections").toString())
+                    .contains("maskColumns=[email, *password*, token]", "secretMasks=false");
 
             // Copies of values in system tables are refused too.
             assertThat(tools.call("run_query", "connection", "ro", "sql",
@@ -277,6 +299,7 @@ class ReadPathIT {
             assertThat(structured(tables).get("objects")).asList()
                     .contains("app.customers", "app.orders", "app.numbers", "app.integration_tokens")
                     .doesNotContain("other.t");
+            assertThat(structured(tables).get("notice")).isEqualTo(TextTable.DATA_NOTICE);
 
             // Without a type, search_objects looks for tables.
             CallToolResult untyped = tools.call("search_objects", "connection", "ro", "pattern", "orders");

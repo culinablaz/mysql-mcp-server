@@ -97,6 +97,7 @@ public final class SearchObjectsTool extends AbstractTool {
         List<Object> objects = new ArrayList<>();
         boolean[] truncated = {false};
         Set<String> structureOnly = new TreeSet<>();
+        List<String> maskedNames = new ArrayList<>();
         List<String> otherKind = new ArrayList<>();
         String otherType = type.equals("column") ? "table" : type.equals("table") || type.equals("view") ? "column" : null;
         String searchedSchema = schema;
@@ -122,7 +123,10 @@ public final class SearchObjectsTool extends AbstractTool {
                 if (tableLevel && policy.isDataDenied(rowSchema, rowTable)) {
                     structureOnly.add(rowSchema + "." + rowTable);
                 }
-                objects.add(shape(type, level, row));
+                objects.add(shape(type, level, row, policy));
+                if (type.equals("column") && level.equals("names") && policy.isMasked((String) row.get("column_name"))) {
+                    maskedNames.add((String) shape(type, level, row, policy));
+                }
             }
             if (objects.isEmpty() && otherType != null) {
                 // Nothing of the asked kind: say whether the name belongs to another kind, which saves a second search.
@@ -130,7 +134,7 @@ public final class SearchObjectsTool extends AbstractTool {
                         : columnQuery(like, searchedSchema, policy, 10);
                 for (Map<String, Object> row : fetch(connection, runtime, other)) {
                     if (!isHidden(row, policy) && otherKind.size() < 10) {
-                        otherKind.add((String) shape(otherType, "names", row));
+                        otherKind.add((String) shape(otherType, "names", row, policy));
                     }
                 }
             }
@@ -150,6 +154,11 @@ public final class SearchObjectsTool extends AbstractTool {
         if (!otherKind.isEmpty()) {
             notes.add("No " + type + "s match '" + pattern + "'. " + capitalize(otherType) + "s that match: "
                     + String.join(", ", otherKind) + ".");
+        }
+        if (!maskedNames.isEmpty()) {
+            notes.add("Masked on connection '" + runtime.name() + "' (values show as ***): "
+                    + String.join(", ", maskedNames.subList(0, Math.min(20, maskedNames.size())))
+                    + (maskedNames.size() > 20 ? " and " + (maskedNames.size() - 20) + " more" : "") + ".");
         }
         if (!structureOnly.isEmpty()) {
             notes.add("Only the structure of " + String.join(", ", structureOnly) + " is available: the connection's "
@@ -298,7 +307,8 @@ public final class SearchObjectsTool extends AbstractTool {
                     if (t.get("schema_name").equals(c.get("schema_name")) && t.get("table_name").equals(c.get("table_name"))) {
                         @SuppressWarnings("unchecked")
                         List<String> cols = (List<String>) t.computeIfAbsent("columns", k -> new ArrayList<String>());
-                        cols.add(columnSummary(c));
+                        cols.add(columnSummary(c) + (runtime.policy().isMasked((String) c.get("column_name"))
+                                ? " (masked)" : ""));
                     }
                 }
             }
@@ -334,7 +344,7 @@ public final class SearchObjectsTool extends AbstractTool {
         return policy.isSchemaDenied((String) row.get("schema_name"));
     }
 
-    private static Object shape(String type, String detail, Map<String, Object> row) {
+    private static Object shape(String type, String detail, Map<String, Object> row, SqlPolicy policy) {
         String schema = (String) row.get("schema_name");
         String name = switch (type) {
             case "schema" -> schema;
@@ -367,11 +377,17 @@ public final class SearchObjectsTool extends AbstractTool {
                 }
             }
             case "column" -> {
+                boolean masked = policy.isMasked((String) row.get("column_name"));
                 out.put("type", row.get("column_type"));
                 out.put("nullable", "YES".equals(row.get("nullable")));
                 out.put("key", emptyToNull(row.get("column_key")));
+                if (masked) {
+                    out.put("masked", true);
+                }
                 if (full) {
-                    out.put("default", row.get("column_default"));
+                    Object def = row.get("column_default");
+                    // A masked column's default is a value too (MariaDB reports a missing one as "NULL").
+                    out.put("default", masked && def != null && !"NULL".equals(def) ? "***" : def);
                     out.put("extra", emptyToNull(row.get("extra")));
                     out.put("comment", emptyToNull(row.get("comment")));
                 }

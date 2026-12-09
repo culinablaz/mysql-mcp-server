@@ -86,7 +86,7 @@ class GrantCheckIT {
                 runtime(server, "mcp_ro", "ro_pw", true),
                 runtime(server, "bad_ro", "bad_pw", true),
                 runtime(server, "mcp_ro", "wrong-password", true)))) {
-            List<ProfileRuntime> blocked = registry.probeAll(Duration.ofSeconds(30));
+            List<ProfileRuntime> blocked = registry.probeAll(Duration.ofSeconds(30), false);
             assertThat(blocked).extracting(ProfileRuntime::name).containsExactly("bad_ro-true");
             assertThat(registry.all()).extracting(ProfileRuntime::grantState)
                     .containsExactly(GrantState.VERIFIED, GrantState.BLOCKED, GrantState.UNCHECKED);

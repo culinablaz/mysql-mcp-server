@@ -102,6 +102,13 @@ class StdioEndToEndIT {
                 assertThat(tool.annotations().readOnlyHint()).as(tool.name()).isTrue();
                 assertThat(tool.annotations().openWorldHint()).as(tool.name()).isFalse();
             }
+            // The privacy review is a prompt the user can start from the editor.
+            assertThat(client.listPrompts().prompts()).extracting(McpSchema.Prompt::name).containsExactly("review_privacy");
+            McpSchema.GetPromptResult review = client.getPrompt(new McpSchema.GetPromptRequest("review_privacy",
+                    Map.of("connection", "staging")));
+            assertThat(((McpSchema.TextContent) review.messages().get(0).content()).text())
+                    .contains("Privacy review of connection 'staging'", "do not read any rows",
+                            "search_objects connection=staging type=column detail=full");
         }
     }
 
@@ -180,6 +187,8 @@ class StdioEndToEndIT {
             McpSchema.CallToolResult listed = client.callTool(McpSchema.CallToolRequest.builder("list_connections")
                     .arguments(Map.of()).build());
             assertThat(text(listed)).contains("open_setup");
+            // Some clients show the model only the structured result, so the hint is there too.
+            assertThat(structured(listed).get("note").toString()).contains("open_setup");
         }
         assertThat(missing).doesNotExist();
     }
@@ -246,6 +255,8 @@ class StdioEndToEndIT {
             McpSchema.CallToolResult answer = proposed.get(30, TimeUnit.SECONDS);
             assertThat(answer.isError()).as(text(answer)).isFalse();
             assertThat(text(answer)).contains("approved", "ready to use").doesNotContain("ro_pw", server.host() + ":");
+            assertThat(structured(answer).get("message").toString())
+                    .contains("ready to use", "review it for columns and tables that hold secrets");
 
             List<String> names = client.listTools().tools().stream().map(McpSchema.Tool::name).toList();
             assertThat(names).contains("run_query", "search_objects", "open_setup");
@@ -606,6 +617,11 @@ class StdioEndToEndIT {
     private static List<String> connectionEnum(McpSchema.Tool tool) {
         Map<String, Object> props = (Map<String, Object>) tool.inputSchema().get("properties");
         return (List<String>) ((Map<String, Object>) props.get("connection")).get("enum");
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> structured(McpSchema.CallToolResult result) {
+        return (Map<String, Object>) result.structuredContent();
     }
 
     private static String text(McpSchema.CallToolResult result) {

@@ -37,6 +37,9 @@ public final class ProposeConnectionTool extends AbstractTool {
                 "description", Schemas.string(null),
                 "host", Schemas.string(null),
                 "port", Schemas.integer(null, 1, 65535),
+                "tunnel", Schemas.string("Instead of host/port: a kubectl/oc port-forward, ssh -N -L, cloud-sql-proxy "
+                        + "or aws ssm start-session command with {port} for the local port, e.g. "
+                        + "kubectl port-forward -n db svc/mysql {port}:3306"),
                 "user", Schemas.string(null),
                 "database", Schemas.string("Default schema"),
                 "access", Schemas.enumOf(null, Arrays.stream(AccessLevel.values()).map(AccessLevel::configName).toList()),
@@ -50,10 +53,12 @@ public final class ProposeConnectionTool extends AbstractTool {
                 .description("Propose a new connection, or changes to one, for the user to review in their browser. "
                         + "They enter the password and approve or reject; you never see it. Waits a few minutes for "
                         + "the answer. Omitted fields keep their current value. denyTableData: tables whose rows are "
-                        + "blocked; maskColumns: column patterns shown as ***. Lists replace the current ones.")
+                        + "blocked; maskColumns: column-name patterns (no table part) shown as ***. Lists replace "
+                        + "the current ones.")
                 .outputSchema(Schemas.output(Schemas.props(
                         "status", Schemas.enumOf(null, "approved", "rejected", "pending"),
-                        "connection", Schemas.type("string")), "status"))
+                        "connection", Schemas.type("string"),
+                        "message", Schemas.type("string")), "status", "message"))
                 .annotations(ANNOTATIONS)
                 .build();
     }
@@ -66,7 +71,7 @@ public final class ProposeConnectionTool extends AbstractTool {
             throw new InvalidArgumentException("'reason' must be at most " + MAX_REASON + " characters.");
         }
         Map<String, Object> fields = new LinkedHashMap<>();
-        for (String key : List.of("description", "host", "user", "database", "access", "sslMode")) {
+        for (String key : List.of("description", "host", "tunnel", "user", "database", "access", "sslMode")) {
             String value = call.optionalString(key);
             if (value != null) {
                 fields.put(key, value);
@@ -94,6 +99,8 @@ public final class ProposeConnectionTool extends AbstractTool {
         if (answer.connection() != null) {
             structured.put("connection", answer.connection());
         }
+        // Some clients show the model only the structured result: the message must be in it.
+        structured.put("message", answer.message());
         return success(answer.message(), structured);
     }
 }

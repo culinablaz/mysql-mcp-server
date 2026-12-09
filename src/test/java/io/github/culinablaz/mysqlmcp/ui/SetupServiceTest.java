@@ -231,9 +231,25 @@ class SetupServiceTest {
         assertThat(a.connection()).isEqualTo("reporting");
         assertThat(a.message()).contains("ready to use").doesNotContain("typed-by-user", "replica.internal",
                 "reporter", "127.0.0.1");
+        // A new connection: the agent offers to look for sensitive columns, from names and types only.
+        assertThat(a.message()).contains("ask the user whether you should review it",
+                "search_objects connection=reporting type=column detail=full", "do not read any rows",
+                "key-value tables", "propose_connection");
         assertThat(progress).isNotEmpty();
         assertThat(saves.get()).isEqualTo(1);
         assertThat(Files.readString(dir.resolve("secrets").resolve("reporting"))).isEqualTo("typed-by-user");
+    }
+
+    @Test
+    void anApprovedEditIsNotFollowedByAnotherReviewOffer() {
+        Proposals proposals = new Proposals();
+        Proposals.Pending edit = proposals.add("shop", true, Map.of(), "Mask the API keys.", List.of(), false, false);
+        SetupHost.Answer a = SetupService.answer(edit, new Proposals.Decision("approved", "shop", "read-only", null));
+        assertThat(a.message()).isEqualTo("The user approved and saved connection 'shop' (access: read-only). It is "
+                + "ready to use.");
+        Proposals.Pending added = proposals.add("shop2", false, Map.of(), "why", List.of(), false, false);
+        assertThat(SetupService.answer(added, new Proposals.Decision("approved", "shop2", "read-only",
+                "unknown database 'x'")).message()).doesNotContain("review");
     }
 
     @Test

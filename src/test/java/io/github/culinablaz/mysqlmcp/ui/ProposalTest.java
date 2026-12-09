@@ -224,6 +224,112 @@ class ProposalTest {
         assertThat(Files.readString(dir.resolve("secrets").resolve("staging"))).isEqualTo("old-pw");
     }
 
+    private static final String K8S = "kubectl port-forward -n db svc/mysql {port}:3306";
+
+    private static Map<String, Object> tunnelForm(String name, String tunnel, String user) {
+        Map<String, Object> c = form(name, "", user);
+        c.remove("port");
+        c.put("tunnel", tunnel);
+        return c;
+    }
+
+    @Test
+    void aProposedTunnelIsShownWordForWordAndRunsOnlyAfterTheTick() throws Exception {
+        saveStaging();
+        Proposals.Pending p = api.propose("staging", "The database is only reachable in the cluster.",
+                Map.of("tunnel", "  " + K8S));
+        assertThat(change("tunnel")).containsEntry("from", null).containsEntry("to", K8S).containsEntry("flag", "command");
+        assertThat(change("host")).containsEntry("from", "db.internal").containsEntry("to", null)
+                .containsEntry("flag", "address");
+        assertThat(shownProposal()).containsEntry("needsConfirmation", true).containsEntry("addressChanged", true);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> shown = (Map<String, Object>) shownProposal().get("connection");
+        assertThat(shown).containsEntry("tunnel", K8S).doesNotContainKeys("host", "port");
+
+        Map<String, Object> f = tunnelForm("staging", K8S, "reader");
+        // Test runs the command, so it waits for the tick like a save.
+        Map<String, Object> test = body(f, "file", "pw", "staging");
+        assertThatThrownBy(() -> api.test(test)).hasMessageContaining("Tick the box");
+        test.put("confirmEscalation", true);
+        assertThat(api.test(test)).containsEntry("ok", false).extractingByKey("error").asString()
+                .startsWith("The tunnel did not start");
+
+        Map<String, Object> keep = body(f, "keep", "", "staging");
+        keep.put("proposal", p.id());
+        keep.put("confirmEscalation", true);
+        assertThatThrownBy(() -> api.saveConnection("staging", keep)).hasMessageContaining("Enter the password");
+        Map<String, Object> save = body(f, "file", "new-pw", "staging");
+        save.put("proposal", p.id());
+        assertThatThrownBy(() -> api.saveConnection("staging", save)).hasMessageContaining("Tick the box");
+        save.put("confirmEscalation", true);
+        api.saveConnection("staging", save);
+        assertThat(p.decision().getNow(null).status()).isEqualTo("approved");
+        String yaml = Files.readString(config);
+        assertThat(yaml).contains("tunnel: \"" + K8S + "\"").doesNotContain("db.internal");
+    }
+
+    @Test
+    void aMaskThatNamesATableGoesBackToTheAgent() throws Exception {
+        saveStaging();
+        assertThatThrownBy(() -> api.propose("staging", "API keys.", Map.of("maskColumns", List.of("api.sak_value"))))
+                .hasMessageContaining("Write sak_value");
+        assertThat(shownProposal()).isNull();
+    }
+
+    @Test
+    void theAgentCanOnlySuggestTheUsualTunnels() throws Exception {
+        assertThatThrownBy(() -> api.propose("x", "why", Map.of("user", "u", "tunnel", "sh -c 'nc -l {port}'")))
+                .hasMessageContaining("A suggested tunnel can only be");
+        assertThatThrownBy(() -> api.propose("x", "why", Map.of("user", "u",
+                "tunnel", "kubectl port-forward --address 0.0.0.0 svc/mysql {port}:3306")))
+                .hasMessageContaining("--address is not allowed");
+        assertThatThrownBy(() -> api.propose("x", "why", Map.of("user", "u",
+                "tunnel", "ssh -N -L {port}:db:3306 -o ProxyCommand=nc bastion")))
+                .hasMessageContaining("ProxyCommand");
+        assertThatThrownBy(() -> api.propose("x", "why", Map.of("user", "u", "tunnel", "kubectl port-forward svc/m")))
+                .hasMessageContaining("put {port}");
+        assertThat(shownProposal()).isNull();
+    }
+
+    @Test
+    void aTunnelTheUserTypedStaysWhenTheAgentProposesOtherChanges() throws Exception {
+        String own = "socat TCP-LISTEN:{port},bind=127.0.0.1 TCP:db.internal:3306";
+        api.saveConnection("staging", body(tunnelForm("staging", own, "reader"), "file", "pw", null));
+
+        api.propose("staging", "These hold API keys.", Map.of("maskColumns", List.of("cfg_val")));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> shown = (Map<String, Object>) shownProposal().get("connection");
+        assertThat(shown).containsEntry("tunnel", own);
+        assertThat(shownProposal()).containsEntry("needsConfirmation", false).containsEntry("addressChanged", false);
+        assertThat(api.state().toString()).doesNotContain("\"flag\":\"command\"");
+
+        // Going back to a direct connection is an address change, not a command.
+        api.propose("staging", "The database is public now.", Map.of("host", "db.example.net"));
+        assertThat(change("tunnel")).containsEntry("from", own).containsEntry("to", null)
+                .containsEntry("flag", "address");
+        @SuppressWarnings("unchecked")
+        Map<String, Object> direct = (Map<String, Object>) shownProposal().get("connection");
+        assertThat(direct).doesNotContainKey("tunnel").containsEntry("host", "db.example.net");
+    }
+
+    @Test
+    void changingTheTunnelByHandNeedsThePasswordAgain() throws Exception {
+        api.saveConnection("staging", body(tunnelForm("staging", K8S, "reader"), "file", "old-pw", null));
+        Map<String, Object> other = tunnelForm("staging", "kubectl port-forward -n other svc/mysql {port}:3306",
+                "reader");
+        assertThatThrownBy(() -> api.saveConnection("staging", body(other, "keep", "", "staging")))
+                .hasMessageContaining("Enter the password");
+        assertThatThrownBy(() -> api.test(body(other, "file", "", "staging"))).hasMessageContaining("Enter the password");
+        assertThatThrownBy(() -> api.saveConnection("staging",
+                body(form("staging", "127.0.0.1", "reader"), "keep", "", "staging")))
+                .hasMessageContaining("Enter the password");
+
+        Map<String, Object> same = tunnelForm("staging", K8S, "reader");
+        same.put("description", "via the cluster");
+        api.saveConnection("staging", body(same, "keep", "", "staging"));
+        assertThat(Files.readString(dir.resolve("secrets").resolve("staging"))).isEqualTo("old-pw");
+    }
+
     @Test
     void rejectingTellsTheAgentOnce() throws Exception {
         Proposals.Pending p = api.propose("reporting", "why", Map.of("host", "h", "user", "u"));

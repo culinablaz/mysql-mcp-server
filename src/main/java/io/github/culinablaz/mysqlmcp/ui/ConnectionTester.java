@@ -12,24 +12,52 @@ import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
+import io.github.culinablaz.mysqlmcp.config.TunnelCommand;
 import io.github.culinablaz.mysqlmcp.db.DataSourceFactory;
 import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
 import io.github.culinablaz.mysqlmcp.db.GrantChecker;
 import io.github.culinablaz.mysqlmcp.db.GrantReport;
 import io.github.culinablaz.mysqlmcp.db.ServerFlavor;
+import io.github.culinablaz.mysqlmcp.db.Tunnel;
 
 /** "Test connection" in the UI: connects once and reports version, grants and databases. */
 final class ConnectionTester {
 
     private static final Set<String> SYSTEM_SCHEMAS = Set.of("mysql", "sys", "information_schema",
             "performance_schema");
+    private static final java.time.Duration TUNNEL_START = java.time.Duration.ofSeconds(30);
 
     private ConnectionTester() {
     }
 
     static Map<String, Object> test(ConnectionProfile profile, String password) {
+        if (!profile.hasTunnel()) {
+            return test(profile, password, profile.port());
+        }
+        // A tunnel of its own, stopped afterwards: the server's tunnel may not be running, and the
+        // command being tested may not be saved yet.
+        try (Tunnel tunnel = new Tunnel(profile.name(), TunnelCommand.parse(profile.tunnel()), Tunnel.freePort(),
+                TUNNEL_START)) {
+            try {
+                tunnel.ensureUp();
+            } catch (Tunnel.TunnelException e) {
+                Map<String, Object> out = new LinkedHashMap<>();
+                out.put("ok", false);
+                out.put("error", "The tunnel did not start: " + e.getMessage() + ".");
+                out.put("tunnelOutput", e.output());
+                return out;
+            }
+            Map<String, Object> out = test(profile, password, tunnel.port());
+            if (!Boolean.TRUE.equals(out.get("ok"))) {
+                out.put("tunnelOutput", tunnel.lastOutput());
+            }
+            return out;
+        }
+    }
+
+    private static Map<String, Object> test(ConnectionProfile profile, String password, int port) {
         Map<String, Object> out = new LinkedHashMap<>();
-        try (Connection c = DataSourceFactory.connectDirectly(profile, password)) {
+        try (Connection c = DataSourceFactory.connectDirectly(profile, password, port)) {
             String version;
             try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT VERSION()")) {
                 version = rs.next() ? rs.getString(1) : "";

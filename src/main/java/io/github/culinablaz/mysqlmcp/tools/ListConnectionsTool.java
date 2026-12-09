@@ -28,12 +28,17 @@ public final class ListConnectionsTool extends AbstractTool {
                 "access", Schemas.type("string"),
                 "defaultSchema", Schemas.type("string"),
                 "serverVersion", Schemas.type("string"),
-                "status", Schemas.type("string")), "name", "access", "status");
+                "status", Schemas.type("string"),
+                "rowsBlocked", Schemas.arrayOf(Schemas.type("string")),
+                "maskColumns", Schemas.arrayOf(Schemas.type("string")),
+                "secretMasks", Schemas.type("boolean")), "name", "access", "status");
+        Map<String, Object> output = Schemas.props("connections", Schemas.arrayOf(connection),
+                "note", Schemas.type("string"));
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props()))
                 .title("List connections")
                 .description("List the database connections you can use and what each allows "
                         + "(read-only, read-write or ddl). Call this first.")
-                .outputSchema(Schemas.output(Schemas.props("connections", Schemas.arrayOf(connection)), "connections"))
+                .outputSchema(Schemas.output(output, "connections"))
                 .annotations(READ_ONLY)
                 .build();
     }
@@ -59,6 +64,11 @@ public final class ListConnectionsTool extends AbstractTool {
             c.put("defaultSchema", p.database());
             c.put("serverVersion", runtime.serverVersion());
             c.put("status", status);
+            // What is already blocked and masked, so a proposal can add to it (proposed lists replace these).
+            c.put("rowsBlocked", p.denyTableData().isEmpty() ? null : p.denyTableData());
+            List<String> masks = p.ownMaskColumns();
+            c.put("maskColumns", masks.isEmpty() ? null : masks);
+            c.put("secretMasks", p.maskSecrets());
             c.values().removeIf(v -> v == null);
             connections.add(c);
             text.append("- ").append(p.name()).append(" [").append(c.get("access")).append("]");
@@ -74,11 +84,19 @@ public final class ListConnectionsTool extends AbstractTool {
             if (!p.description().isBlank()) {
                 text.append(": ").append(p.description());
             }
+            if (!p.denyTableData().isEmpty()) {
+                text.append("; rows blocked: ").append(String.join(", ", p.denyTableData()));
+            }
+            List<String> masked = new ArrayList<>(p.maskSecrets() ? List.of("secret-looking names") : List.of());
+            masked.addAll(masks);
+            text.append("; masked: ").append(masked.isEmpty() ? "none" : String.join(", ", masked));
             text.append('\n');
         }
         if (connections.isEmpty()) {
-            text.append(context.setup() == SetupHost.NONE ? "No connections are configured."
-                    : "No connections yet. Call open_setup so the user can add one.");
+            String note = context.setup() == SetupHost.NONE ? "No connections are configured."
+                    : "No connections yet. Call open_setup so the user can add one.";
+            text.append(note);
+            return success(note, Map.of("connections", connections, "note", note));
         }
         return success(text.toString().strip(), Map.of("connections", connections));
     }

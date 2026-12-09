@@ -204,6 +204,8 @@ details.advanced summary { cursor: pointer; font-weight: 600; font-size: 14px; p
 .result.err { background: var(--danger-soft); color: var(--danger); }
 .result.warn { background: var(--warn-soft); color: var(--warn); }
 .result b { display: block; margin-bottom: 2px; }
+.tunnel-output { margin: 6px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); color: var(--text); font-size: 12px; white-space: pre-wrap; word-break: break-all; max-height: 180px; overflow: auto; }
+.card-status small, .result small { display: block; margin-top: 6px; }
 
 .summary { display: grid; grid-template-columns: 170px 1fr; gap: 8px 14px; margin: 14px 0; font-size: 14px; }
 .summary dt { color: var(--muted); }
@@ -239,6 +241,8 @@ details.advanced summary { cursor: pointer; font-weight: 600; font-size: 14px; p
 .changes li .to { font-family: var(--mono); font-size: 12.5px; }
 .changes li.flag-escalation { background: var(--danger-soft); color: var(--danger); }
 .changes li.flag-address { background: var(--warn-soft); color: var(--warn); }
+.changes li.flag-command { background: var(--danger-soft); color: var(--danger); }
+.changes li.flag-command .to { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; word-break: break-all; }
 .changes li small { display: block; font-size: 12px; opacity: .9; }
 .check.confirm { font-weight: 600; color: var(--danger); }
 

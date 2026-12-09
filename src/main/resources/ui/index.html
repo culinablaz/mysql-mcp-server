@@ -197,10 +197,13 @@
         <label>Name<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" placeholder="staging" spellcheck="false">
           <span class="hint">What the agent sees and asks for. Letters, digits, - and _.</span></label>
         <label>Description<input name="description" placeholder="Staging replica, read only"></label>
-        <div class="grid two-one">
+        <label class="check"><input type="checkbox" name="useTunnel"> Reach it through a tunnel command <span class="hint inline">(kubectl port-forward, ssh -L, cloud-sql-proxy…)</span></label>
+        <div class="grid two-one" id="direct-row">
           <label>Host<input name="host" required placeholder="127.0.0.1" spellcheck="false"></label>
           <label>Port<input name="port" type="number" min="1" max="65535" value="3306"></label>
         </div>
+        <label id="tunnel-row" hidden>Tunnel command<input name="tunnel" required maxlength="1000" spellcheck="false" autocomplete="off" placeholder="kubectl port-forward -n db svc/mysql {port}:3306">
+          <span class="hint">Put {port} where the local port goes; the server picks a free one. The command starts when the connection is first used and stops after 15 idle minutes. It runs without a shell, so pipes and &amp;&amp; don't work.</span></label>
         <label>Encryption (TLS)
           <select name="sslMode">
             <option value="PREFERRED">Preferred: use TLS when the server offers it</option>
@@ -256,7 +259,7 @@
           <summary>Privacy and limits</summary>
           <label>Block the rows of these tables; their columns stay visible (one per line, * allowed)<textarea name="denyTableData" rows="2" placeholder="*.payment_methods" spellcheck="false"></textarea></label>
           <label class="check"><input type="checkbox" name="maskSecrets"> Mask columns that look like secrets (password, token, api_key, secret, pin, …)</label>
-          <label>Also mask these columns (one per line, * allowed)<textarea name="maskColumns" rows="2" placeholder="email&#10;*_iban" spellcheck="false"></textarea></label>
+          <label>Also mask these columns (column names, one per line, * allowed; they apply in every table)<textarea name="maskColumns" rows="2" placeholder="email&#10;*_iban" spellcheck="false"></textarea></label>
           <p class="hint">Masked columns show as *** and can't be used in WHERE, ORDER BY or joins.</p>
           <div class="grid">
             <label>Max rows per query<input type="number" min="1" max="10000" name="limit_maxRows" placeholder="default"></label>

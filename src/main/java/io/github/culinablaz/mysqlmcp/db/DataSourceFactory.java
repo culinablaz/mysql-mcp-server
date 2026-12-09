@@ -21,10 +21,15 @@ public final class DataSourceFactory {
     }
 
     public static HikariDataSource create(ConnectionProfile profile, String password) {
+        return create(profile, password, profile.port());
+    }
+
+    /** A pool for {@code profile} that connects to {@code port} (a tunnel's local port) instead of the profile's. */
+    public static HikariDataSource create(ConnectionProfile profile, String password, int port) {
         HikariConfig config = new HikariConfig();
         config.setPoolName("mysql-" + profile.name());
         config.setDriverClassName("com.mysql.cj.jdbc.Driver");
-        config.setJdbcUrl(jdbcUrl(profile));
+        config.setJdbcUrl(jdbcUrl(profile, port));
         config.setUsername(profile.user());
         config.setPassword(password);
         forcedProperties(profile).forEach(config::addDataSourceProperty);
@@ -47,13 +52,19 @@ public final class DataSourceFactory {
      */
     public static java.sql.Connection connectDirectly(ConnectionProfile profile, String password)
             throws java.sql.SQLException {
+        return connectDirectly(profile, password, profile.port());
+    }
+
+    /** {@link #connectDirectly(ConnectionProfile, String)} to {@code port} instead of the profile's. */
+    public static java.sql.Connection connectDirectly(ConnectionProfile profile, String password, int port)
+            throws java.sql.SQLException {
         java.util.Properties props = new java.util.Properties();
         props.putAll(forcedProperties(profile));
         props.setProperty("user", profile.user());
         if (password != null) {
             props.setProperty("password", password);
         }
-        java.sql.Connection c = new com.mysql.cj.jdbc.Driver().connect(jdbcUrl(profile), props);
+        java.sql.Connection c = new com.mysql.cj.jdbc.Driver().connect(jdbcUrl(profile, port), props);
         if (c == null) {
             throw new java.sql.SQLException("the MySQL driver did not accept the connection URL");
         }
@@ -62,12 +73,16 @@ public final class DataSourceFactory {
 
     /** {@code jdbc:mysql://host:port/database}, with no URL parameters. */
     static String jdbcUrl(ConnectionProfile profile) {
+        return jdbcUrl(profile, profile.port());
+    }
+
+    static String jdbcUrl(ConnectionProfile profile, int port) {
         String host = profile.host().indexOf(':') >= 0 && !profile.host().startsWith("[")
                 ? "[" + profile.host() + "]"
                 : profile.host();
         String database = profile.database() == null ? ""
                 : URLEncoder.encode(profile.database(), StandardCharsets.UTF_8).replace("+", "%20");
-        return "jdbc:mysql://" + host + ":" + profile.port() + "/" + database;
+        return "jdbc:mysql://" + host + ":" + port + "/" + database;
     }
 
     /** Connector/J settings applied to every connection, whatever the profile says. */

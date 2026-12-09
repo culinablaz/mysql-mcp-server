@@ -8,8 +8,10 @@ import java.util.List;
  *
  * @param name profile name, used as the {@code connection} tool argument
  * @param description short text shown by {@code list_connections}
- * @param host MySQL host
- * @param port MySQL port
+ * @param host MySQL host ({@code 127.0.0.1} when {@code tunnel} is set)
+ * @param port MySQL port ({@code 0} when {@code tunnel} is set: the server picks the local port)
+ * @param tunnel command that opens a tunnel to the database, with {@code {port}} for the local port, or
+ *     {@code null}; see {@code TunnelCommand}
  * @param database default schema, or {@code null}
  * @param user MySQL account
  * @param password reference to the password
@@ -36,6 +38,7 @@ public record ConnectionProfile(
         String description,
         String host,
         int port,
+        String tunnel,
         String database,
         String user,
         SecretRef password,
@@ -58,6 +61,20 @@ public record ConnectionProfile(
         schemas = List.copyOf(schemas);
         denyTableData = List.copyOf(denyTableData);
         maskColumns = List.copyOf(maskColumns);
+    }
+
+    /** Whether the connection goes through a tunnel command. */
+    /** The masks the profile itself lists, without the secret-looking defaults. */
+    public List<String> ownMaskColumns() {
+        if (!maskSecrets) {
+            return maskColumns;
+        }
+        List<String> defaults = SecretColumns.PATTERNS.stream().map(m -> m.toLowerCase(java.util.Locale.ROOT)).toList();
+        return maskColumns.stream().filter(m -> !defaults.contains(m.toLowerCase(java.util.Locale.ROOT))).toList();
+    }
+
+    public boolean hasTunnel() {
+        return tunnel != null;
     }
 
     /** Never prints host, user or password. */

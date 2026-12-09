@@ -22,7 +22,7 @@ public final class SecretColumns {
             "*api_key*", "*apikey*", "*auth_key*", "*private_key*", "*access_key*", "*signing_key*",
             "*encryption_key*", "*credential*",
             "salt", "*_salt",
-            "pin", "*_pin", "pin_*", "pincode", "*_pincode",
+            "pin", "*_pin", "pin_code", "pin_hash", "pincode", "*_pincode",
             "otp", "*_otp", "otp_*", "totp*",
             "cvv", "*_cvv", "cvc", "*_cvc", "*card_number*", "*cardnumber*");
 

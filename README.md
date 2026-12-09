@@ -82,15 +82,16 @@ used to leave tables out of search and describe too, which only made agents gues
 Masked columns come back as `***`, and the result says which ones. Every connection masks names that
 look like secrets unless `maskSecrets: false`: `*password*`, `*passwd*`, `pwd`, `secret`, `*_secret`,
 `token`, `*_token`, `*api_key*`, `*apikey*`, `*auth_key*`, `*private_key*`, `*access_key*`,
-`*signing_key*`, `*encryption_key*`, `*credential*`, `salt`, `pin`, `*_pin`, `pincode`, `otp`, `totp*`,
+`*signing_key*`, `*encryption_key*`, `*credential*`, `salt`, `pin`, `*_pin`, `pin_code`, `pincode`, `otp`, `totp*`,
 `cvv`, `cvc`, `*card_number*` and a few variants (the list is `SecretColumns.PATTERNS`). They are
-narrow on purpose: `pin` but not `shipping`, `*_token` but not `prompt_tokens`. `maskColumns` adds
-more, such as `email`. A `***` alone would not keep a value private, since `WHERE token LIKE 'a%'`
+narrow on purpose: `pin` but not `shipping` or `pin_to_top`, `*_token` but not `prompt_tokens`.
+`maskColumns` adds more, such as `email`. A `***` alone would not keep a value private, since `WHERE token LIKE 'a%'`
 or `LEFT(token, 4)` reveal it a step at a time, so a statement may not name a masked column anywhere
 except as the column a write sets (`UPDATE ... SET token = NULL`, an `INSERT` column list). `SELECT *`
 still works in the outermost `SELECT`; inside a subquery, CTE, `UNION`, view or `INSERT ... SELECT` it
 is refused, as are `ORDER BY 2` next to `*` and `NATURAL JOIN`, which use columns without naming them.
-`describe_table` marks masked columns. For rows rather than columns (only some customers, say), give
+`describe_table` and `search_objects` mark masked columns, and `list_connections` lists the blocked
+tables and masks. For rows rather than columns (only some customers, say), give
 the account a view with a `WHERE` and grant it that view instead of the table.
 
 A connection with any of these settings also refuses the places where the server keeps copies of
@@ -105,7 +106,7 @@ connection with `maskSecrets: false` and no other limits reads them as before.
 
 | Tool | Tier | Inputs | Returns |
 | --- | --- | --- | --- |
-| `list_connections` | read | none | Name, description, access level, default schema, server version, status. Never host, user or password. |
+| `list_connections` | read | none | Name, description, access level, default schema, server version, status, blocked tables and masks. Never host, user or password. |
 | `search_objects` | read | `connection`, `type?` (schema, table (default), view, column, index, routine), `pattern` (or `query`), `schema?`, `detail` (names, summary, full), `limit` | Matching objects. Start with names and ask for more detail on the few that matter. When nothing matches, the answer names tables or columns that do. |
 | `describe_table` | read | `connection`, `table`, `schema?` | Columns, types, nullability, defaults, keys, indexes, foreign keys, row estimate |
 | `run_query` | read | `connection`, `sql`, `max_rows?` | `{columns: [{name, type}], rows: [[...]], truncated, rowCount, elapsedMs}` |
@@ -113,7 +114,7 @@ connection with `maskSecrets: false` and no other limits reads them as before.
 | `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back. Each call is its own transaction. A dry run also shows the rows it would change, before and after. On a connection with `confirmChanges`, the user's answer. |
 | `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately (and, without `allowDrop`, that this connection cannot undo it). On a connection with `confirmChanges`, the user's answer. |
 | `open_setup` | setup | none | Opens the setup page in the user's browser. The agent never gets the link. |
-| `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `denyTableData?`, `maskColumns?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Only with `setup.agentProposals: true`. |
+| `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `tunnel?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `denyTableData?`, `maskColumns?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Only with `setup.agentProposals: true`. |
 
 `execute_write` and `execute_ddl` are only registered when at least one connection allows them, and
 their `connection` argument only lists those connections. When there is only one connection, the read
@@ -123,6 +124,23 @@ run reads without asking and ask before writes.
 
 The tool list follows the config file while the server runs (see below), and the server sends
 `notifications/tools/list_changed` when it changes.
+
+### Privacy review
+
+The default masks catch the usual names. They miss secrets under harmless names: a key-value table
+(`cfg_key`, `cfg_val`) whose values are API keys, another system's connection settings, a JSON
+`config` column, recovery codes. The agent can look for those from names, types and comments only,
+without reading a row, and propose blocked tables and masks for you to approve:
+
+- After you approve a new connection it proposed, the agent is told to offer this review.
+- At any time, run the `review_privacy` prompt from your editor (in Claude Code,
+  `/mcp__mysql__review_privacy <connection>`).
+
+The agent lists every column in one `search_objects` call, checks which ones the masks already cover,
+looks for key-value tables, credential tables and config blobs, checks that each pattern it suggests
+matches only what it should (`*pin*` would also mask `shipping_fee`), shows you a table of findings,
+and sends the ones you pick through `propose_connection`. Personal data (email, phone, IBAN) is listed
+for you to decide, not masked by default.
 
 ### Approving changes
 
@@ -248,11 +266,16 @@ The agent can bring the setup page up itself, so you do not have to find the rig
   config file: the server starts without connections, offers only `list_connections` and
   `open_setup`, and gains the other tools as soon as you save a connection.
 - With `setup.agentProposals: true` (a checkbox under Settings), `propose_connection` lets the agent
-  fill in a connection for you: host, port, user, database, access, schemas, tables whose rows are
-  blocked, masked columns, TLS. It cannot turn off the secret masks or the approval of changes. The
+  fill in a connection for you: host, port or a tunnel command, user, database, access, schemas,
+  tables whose rows are blocked, masked columns, TLS. It cannot turn off the secret masks or the
+  approval of changes. A proposed tunnel can only be `kubectl`/`oc port-forward`, `ssh -N -L`,
+  `cloud-sql-proxy` or `aws ssm start-session` with their usual options (no paths, no `ProxyCommand`,
+  no remote commands); it is shown word for word, and neither Test nor Save runs it until you tick the
+  box. The
   page opens with its suggestion, the agent's message in a box marked as unchecked, and a list of what
   changes. Changes that give the agent more (higher access, more schemas, fewer blocked tables or
-  masked columns, weaker TLS, public key retrieval) are highlighted and need a tick before you can save. Nothing is saved until you type the password
+  masked columns, weaker TLS, public key retrieval, a tunnel command) are highlighted and need a tick
+  before you can test or save. Nothing is saved until you type the password
   and save; Reject tells the agent no. The tool waits up to three minutes for your answer, then
   tells the agent to check `list_connections` later; the proposal stays open for 15 minutes. A new
   proposal replaces the previous one. The window opened for a proposal closes itself once you have
@@ -260,9 +283,9 @@ The agent can bring the setup page up itself, so you do not have to find the rig
 
 The agent never sees the page's link or anything typed there: the server opens the browser itself
 (through `BROWSER` when set) with a fresh one-time code, so the agent cannot sign in and approve its
-own proposal. A saved password is only used for the address it was saved for: when the host, port or
-user of a connection changes, in a proposal or by hand, the password must be typed again, so a
-proposal cannot redirect a saved password to another server.
+own proposal. A saved password is only used for the address it was saved for: when the host, port,
+tunnel command or user of a connection changes, in a proposal or by hand, the password must be typed
+again, so a proposal cannot redirect a saved password to another server.
 
 This protects you from an agent that can only use this server's tools. An agent that can run shell
 commands as you can edit `config.yaml` directly; approval in the browser is no boundary against it.
@@ -310,6 +333,11 @@ connections:
     schemas: [orders, catalog]
     denyTableData: ["*.integration_tokens", "*.user_secrets"]
     maskColumns: ["email", "*_iban"]   # added to the secret-looking defaults
+  prod-k8s:
+    description: Production replica in Kubernetes, read only
+    tunnel: kubectl port-forward -n db svc/mysql-replica {port}:3306
+    user: mcp_ro
+    password: file:~/.config/mysql-mcp-server/secrets/prod-k8s
 ```
 
 Unknown keys are errors, so a typo cannot silently switch a check off. Run
@@ -322,6 +350,7 @@ profile and check its grants.
 | --- | --- | --- |
 | `description` | empty | Shown by `list_connections` |
 | `host`, `port` | –, 3306 | Server address |
+| `tunnel` | none | Instead of `host`/`port`: a command that forwards a local port to the server, with `{port}` where the local port goes (see Tunnels) |
 | `database` | none | Default schema for unqualified table names |
 | `user`, `password` | –, none | Account. `password` is a reference, see below |
 | `access` | `read-only` | `read-only`, `read-write` or `ddl`; decides which tools accept the connection |
@@ -334,10 +363,31 @@ profile and check its grants.
 | `schemas` | all | Schemas the agent may touch (`information_schema` is always readable) |
 | `denyTableData` | none | `schema.table` glob patterns, case-insensitive (`*.secrets` or bare `secrets` match any schema); the structure of these tables stays visible, statements that use their rows are refused. `denyTables` is read as the same list |
 | `maskSecrets` | true | Mask columns whose names look like secrets (see Data reach) |
-| `maskColumns` | none | More column-name globs to mask: values come back as `***`, and statements may not use them except as columns a write sets |
+| `maskColumns` | none | More column-name globs to mask, in every table (`cfg_val`, not `app_config.cfg_val`): values come back as `***`, and statements may not use them except as columns a write sets |
 | `poolSize` | 2 | Maximum pooled connections |
 | `connectTimeoutSeconds` | 10 | TCP connect timeout |
 | any key from `defaults` | `defaults` | Per-connection limit override |
+
+### Tunnels
+
+For a database you reach through `kubectl port-forward`, `ssh -L`, `cloud-sql-proxy` or similar, give
+the command instead of `host` and `port`, with `{port}` where the local port goes:
+
+```yaml
+    tunnel: kubectl port-forward -n db svc/mysql {port}:3306
+    # tunnel: ssh -N -L {port}:db.internal:3306 bastion
+    # tunnel: cloud-sql-proxy --port {port} my-project:europe-west1:orders
+```
+
+The server picks a free port on 127.0.0.1, starts the command when the connection is first used (not
+when the editor starts; `--check` starts it too), waits until the port accepts connections, and then
+connects to it. It starts the command again if it has exited, stops it after 15 minutes without
+queries, and stops it when the server exits. The command runs without a shell (quotes group words,
+`~` at the start of a word means your home folder; pipes, `&&` and `$VARS` do not work), from PATH or
+the usual install folders, with your own logins (kubeconfig, SSH agent, cloud credentials). Its
+output goes to the log and to Test on the setup page, never to the agent, since it can name hosts and
+pods. `sslMode: VERIFY_IDENTITY` will usually fail through a tunnel, because the certificate names
+the real host, not 127.0.0.1.
 
 ### Secrets
 

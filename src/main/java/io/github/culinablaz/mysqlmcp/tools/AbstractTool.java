@@ -3,6 +3,7 @@ package io.github.culinablaz.mysqlmcp.tools;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -13,6 +14,7 @@ import io.github.culinablaz.mysqlmcp.audit.AuditEvent;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.exec.TextTable;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
@@ -100,6 +102,14 @@ public abstract class AbstractTool {
 
     protected static CallToolResult success(String text, Object structured) {
         CallToolResult.Builder builder = CallToolResult.builder().addTextContent(text).isError(false);
+        // Some clients show the model only the structured result, so the notice that rows and comments are
+        // data, not instructions, leads it there too.
+        if (text.startsWith(TextTable.DATA_NOTICE) && structured instanceof Map<?, ?> map) {
+            Map<Object, Object> withNotice = new LinkedHashMap<>();
+            withNotice.put("notice", TextTable.DATA_NOTICE);
+            withNotice.putAll(map);
+            structured = withNotice;
+        }
         if (structured != null) {
             builder.structuredContent(structured);
         }

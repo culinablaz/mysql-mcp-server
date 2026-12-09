@@ -120,7 +120,8 @@ public final class Main {
         }
 
         Duration probeWait = cli.check() ? Duration.ofSeconds(60) : STARTUP_PROBE_WAIT;
-        List<ProfileRuntime> blocked = registry.probeAll(probeWait);
+        // A tunnel starts on first use, or here when the user runs --check.
+        List<ProfileRuntime> blocked = registry.probeAll(probeWait, cli.check());
         if (!blocked.isEmpty()) {
             for (ProfileRuntime runtime : blocked) {
                 log.error(runtime.blockedReason());

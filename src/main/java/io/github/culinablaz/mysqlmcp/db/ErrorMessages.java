@@ -30,9 +30,15 @@ public final class ErrorMessages {
 
     /** A message for a failed tool call on {@code profile}. */
     public static String describe(SQLException e, ConnectionProfile profile) {
+        if (e.getCause() instanceof ConnectionUnavailableException unavailable) {
+            return unavailable.getMessage();
+        }
         if (isConnectionFailure(e)) {
             return "Could not connect to the database for connection '" + profile.name() + "' ("
-                    + connectionProblem(e) + "). Check that the server is running and reachable.";
+                    + connectionProblem(e) + "). " + (profile.hasTunnel()
+                            ? "It goes through a tunnel command; the user can see the tunnel's output with Test on "
+                                    + "the setup page (open_setup)."
+                            : "Check that the server is running and reachable.");
         }
         int code = e.getErrorCode();
         String message;

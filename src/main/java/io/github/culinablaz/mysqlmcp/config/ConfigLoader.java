@@ -42,7 +42,7 @@ public final class ConfigLoader {
     private static final Set<String> PROFILE_KEYS = union(LIMIT_KEYS, Set.of("description", "host", "port",
             "database", "user", "password", "access", "allowDrop", "allowCall", "confirmChanges", "sslMode",
             "allowPublicKeyRetrieval", "requireReadOnlyGrants", "schemas", "denyTables", "denyTableData", "maskColumns",
-            "maskSecrets", "poolSize", "connectTimeoutSeconds"));
+            "maskSecrets", "tunnel", "poolSize", "connectTimeoutSeconds"));
 
     private static final YAMLMapper YAML = YAMLMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -115,11 +115,29 @@ public final class ConfigLoader {
         checkKeys(node, path, PROFILE_KEYS);
 
         String description = optString(node, "description", path, "");
-        String host = requiredString(node, "host", path).trim();
-        if (!HOST.matcher(host).matches()) {
-            throw new ConfigException(path + ".host must be a host name or IP address, without scheme, port or path");
+        String tunnel = optString(node, "tunnel", path, null);
+        String host;
+        int port;
+        if (tunnel != null) {
+            try {
+                tunnel = TunnelCommand.parse(tunnel).text();
+            } catch (IllegalArgumentException e) {
+                throw new ConfigException(path + ".tunnel: " + e.getMessage());
+            }
+            if (node.has("host") || node.has("port")) {
+                throw new ConfigException(path + ": leave host and port out when tunnel is set; the server connects "
+                        + "to the tunnel's local port on 127.0.0.1");
+            }
+            host = "127.0.0.1";
+            port = 0;
+        } else {
+            host = requiredString(node, "host", path).trim();
+            if (!HOST.matcher(host).matches()) {
+                throw new ConfigException(path + ".host must be a host name or IP address, without scheme, port or "
+                        + "path");
+            }
+            port = optInt(node, "port", path, 3306, 1, 65535);
         }
-        int port = optInt(node, "port", path, 3306, 1, 65535);
         String database = optString(node, "database", path, null);
         String user = requiredString(node, "user", path);
 
@@ -162,6 +180,10 @@ public final class ConfigLoader {
             throw new ConfigException(path + ".sslMode " + e.getMessage());
         }
         boolean allowPublicKeyRetrieval = optBool(node, "allowPublicKeyRetrieval", path, false);
+        if (tunnel != null && sslMode == SslMode.VERIFY_IDENTITY) {
+            warnings.accept(path + ".sslMode VERIFY_IDENTITY checks the certificate against 127.0.0.1, the tunnel's "
+                    + "end, which it rarely names. Use VERIFY_CA with a tunnel.");
+        }
 
         List<String> schemas = optStringList(node, "schemas", path);
         List<String> denyTables = optStringList(node, "denyTables", path);
@@ -170,6 +192,15 @@ public final class ConfigLoader {
         boolean maskSecrets = optBool(node, "maskSecrets", path, true);
         checkTablePatterns(denyTables, path + ".denyTables");
         checkTablePatterns(denyTableData, path + ".denyTableData");
+        for (String mask : maskColumns) {
+            // Masks match column names in every table, so "app_config.cfg_val" would match nothing at all.
+            if (mask.contains(".")) {
+                String column = mask.substring(mask.lastIndexOf('.') + 1);
+                throw new ConfigException(path + ".maskColumns: '" + mask + "' names a table, but masks match column "
+                        + "names in every table. Write " + (column.isEmpty() ? "the column name" : column)
+                        + ", or block the table's rows with denyTableData.");
+            }
+        }
         if (!denyTables.isEmpty()) {
             // denyTables used to hide tables from search_objects and describe_table, which agents handled badly
             // (they guessed columns, or said the table did not exist) and which never hid the names anyway:
@@ -190,7 +221,7 @@ public final class ConfigLoader {
         int poolSize = optInt(node, "poolSize", path, 2, 1, 20);
         int connectTimeoutSeconds = optInt(node, "connectTimeoutSeconds", path, 10, 1, 120);
 
-        return new ConnectionProfile(name, description, host, port, database, user, password, access,
+        return new ConnectionProfile(name, description, host, port, tunnel, database, user, password, access,
                 allowDrop, allowCall, confirmChanges, sslMode, allowPublicKeyRetrieval, requireReadOnlyGrants, schemas,
                 denyTableData, SecretColumns.effective(maskColumns, maskSecrets), maskSecrets, limits, poolSize,
                 connectTimeoutSeconds);

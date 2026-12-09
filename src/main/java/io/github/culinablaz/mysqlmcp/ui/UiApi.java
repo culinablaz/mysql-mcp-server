@@ -16,10 +16,10 @@ import io.github.culinablaz.mysqlmcp.config.ConfigException;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.FilePermissions;
 import io.github.culinablaz.mysqlmcp.config.Limits;
-import io.github.culinablaz.mysqlmcp.config.SecretColumns;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.config.SslMode;
+import io.github.culinablaz.mysqlmcp.config.TunnelCommand;
 import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 
 /**
@@ -225,10 +225,32 @@ final class UiApi {
         String password;
         synchronized (this) {
             doc.refresh();
+            checkProposedTunnel(profile, str(body.get("original")), body);
             password = passwordForTest(secret, str(body.get("original")), form);
         }
         // Outside the lock: connecting can take a while.
         return ConnectionTester.test(profile, password);
+    }
+
+    /**
+     * Test runs the tunnel command, so a command the agent proposed runs only once the user has
+     * ticked the box, as a save would need.
+     */
+    private void checkProposedTunnel(ConnectionProfile profile, String original, Map<String, Object> body)
+            throws ApiException {
+        if (!profile.hasTunnel() || proposals == null) {
+            return;
+        }
+        Map<String, Object> saved = original == null ? Map.of() : asMap(doc.connections().get(original));
+        if (profile.tunnel().equals(str(saved.get("tunnel")))) {
+            return;
+        }
+        Proposals.Pending p = proposals.current();
+        if (p != null && profile.tunnel().equals(str(p.connection().get("tunnel")))
+                && !Boolean.TRUE.equals(body.get("confirmEscalation"))) {
+            throw new ApiException(409, "Test runs the proposed tunnel command. Tick the box to confirm the "
+                    + "highlighted changes first.");
+        }
     }
 
     private String passwordForTest(Map<String, Object> secret, String original, Map<String, Object> form)
@@ -521,8 +543,8 @@ final class UiApi {
 
     // ---------------------------------------------------------------- proposals
 
-    private static final List<String> PROPOSAL_KEYS = List.of("description", "host", "port", "user", "database",
-            "access", "schemas", "denyTableData", "maskColumns", "sslMode", "allowPublicKeyRetrieval");
+    private static final List<String> PROPOSAL_KEYS = List.of("description", "host", "port", "tunnel", "user",
+            "database", "access", "schemas", "denyTableData", "maskColumns", "sslMode", "allowPublicKeyRetrieval");
 
     /**
      * Records the agent's proposal for the user to review. Checks it the way a save would, so the
@@ -551,6 +573,23 @@ final class UiApi {
                 after.put(key, fields.get(key));
             }
         }
+        // A tunnel replaces host and port; a host without a tunnel means connecting directly again.
+        String tunnel = str(fields.get("tunnel"));
+        if (tunnel != null && !tunnel.isBlank()) {
+            tunnel = tunnel.strip();
+            after.put("tunnel", tunnel);
+            after.remove("host");
+            after.remove("port");
+            if (!tunnel.equals(str(saved.get("tunnel")))) {
+                try {
+                    TunnelCommand.parse(tunnel).checkSuggested();
+                } catch (IllegalArgumentException e) {
+                    throw new ApiException(400, e.getMessage());
+                }
+            }
+        } else if (fields.containsKey("tunnel") || fields.containsKey("host")) {
+            after.remove("tunnel");
+        }
         // Flags that the proposed access level does not allow go, as they do in the form.
         String access = Objects.toString(after.get("access"), "read-only");
         if (!"ddl".equals(access)) {
@@ -578,7 +617,12 @@ final class UiApi {
                 continue;
             }
             String flag = null;
-            if (edit && List.of("host", "port", "user").contains(key)) {
+            if (key.equals("tunnel") && to != null) {
+                // It runs on the user's computer: always shown, always needs the tick.
+                flag = "command";
+                escalates = true;
+                addressChanged |= edit;
+            } else if (edit && List.of("host", "port", "user", "tunnel").contains(key)) {
                 flag = "address";
                 addressChanged = true;
             } else if (escalates(key, current, proposed)) {
@@ -602,14 +646,15 @@ final class UiApi {
     private static Object value(ConnectionProfile p, String key) {
         return switch (key) {
             case "description" -> p.description();
-            case "host" -> p.host();
-            case "port" -> p.port();
+            case "host" -> p.hasTunnel() ? null : p.host();
+            case "port" -> p.hasTunnel() ? null : p.port();
+            case "tunnel" -> p.tunnel();
             case "user" -> p.user();
             case "database" -> p.database();
             case "access" -> p.access().configName();
             case "schemas" -> p.schemas();
             case "denyTableData" -> p.denyTableData();
-            case "maskColumns" -> ownMasks(p);
+            case "maskColumns" -> p.ownMaskColumns();
             case "sslMode" -> p.sslMode().name();
             case "allowPublicKeyRetrieval" -> p.allowPublicKeyRetrieval();
             default -> throw new IllegalArgumentException(key);
@@ -634,21 +679,23 @@ final class UiApi {
         };
     }
 
-    /** The profile's own masks, without the secret-looking defaults. */
-    private static List<String> ownMasks(ConnectionProfile p) {
-        if (!p.maskSecrets()) {
-            return p.maskColumns();
-        }
-        List<String> defaults = lower(SecretColumns.PATTERNS);
-        return p.maskColumns().stream().filter(m -> !defaults.contains(m.toLowerCase(Locale.ROOT))).toList();
-    }
-
     private static List<String> lower(List<String> items) {
         return items.stream().map(s -> s.toLowerCase(Locale.ROOT)).toList();
     }
 
-    /** Whether host, port or user in {@code form} differ from the saved connection. */
+    /**
+     * Whether host, port, tunnel or user in {@code form} differ from the saved connection. A tunnel
+     * command decides where the password goes, so changing it counts too.
+     */
     private static boolean addressChanged(Map<String, Object> saved, Map<String, Object> form) {
+        String savedTunnel = Objects.toString(saved.get("tunnel"), "").strip();
+        String formTunnel = Objects.toString(form.get("tunnel"), "").strip();
+        if (!savedTunnel.equals(formTunnel)) {
+            return true;
+        }
+        if (!formTunnel.isEmpty()) {
+            return !Objects.equals(Objects.toString(saved.get("user"), ""), Objects.toString(form.get("user"), ""));
+        }
         String savedHost = Objects.toString(saved.get("host"), "").strip();
         String formHost = Objects.toString(form.get("host"), "").strip();
         Integer savedPort;
@@ -679,10 +726,16 @@ final class UiApi {
     static Map<String, Object> profileMap(Map<String, Object> form, String passwordRef) throws ApiException {
         Map<String, Object> p = new LinkedHashMap<>();
         putText(p, "description", form.get("description"));
-        putText(p, "host", form.get("host"));
-        Integer port = integer(form.get("port"), "port");
-        if (port != null && port != 3306) {
-            p.put("port", port);
+        String tunnel = str(form.get("tunnel"));
+        if (tunnel != null && !tunnel.isBlank()) {
+            // The server connects to the tunnel's local port; host and port are not used.
+            p.put("tunnel", tunnel.strip());
+        } else {
+            putText(p, "host", form.get("host"));
+            Integer port = integer(form.get("port"), "port");
+            if (port != null && port != 3306) {
+                p.put("port", port);
+            }
         }
         putText(p, "database", form.get("database"));
         putText(p, "user", form.get("user"));
