@@ -21,6 +21,7 @@ import java.util.List;
  * @param requireReadOnlyGrants refuse the profile if its account can write (needs {@code read-only})
  * @param schemas schemas the agent may touch; empty means no restriction beyond the grants
  * @param denyTables {@code schema.table} glob patterns the agent may not touch
+ * @param denyTableData {@code schema.table} glob patterns whose structure the agent may see but whose rows it may not use
  * @param maskColumns column-name glob patterns whose values are masked in results
  * @param limits effective limits (defaults plus profile overrides)
  * @param poolSize maximum pooled connections
@@ -42,6 +43,7 @@ public record ConnectionProfile(
         boolean requireReadOnlyGrants,
         List<String> schemas,
         List<String> denyTables,
+        List<String> denyTableData,
         List<String> maskColumns,
         Limits limits,
         int poolSize,
@@ -50,6 +52,7 @@ public record ConnectionProfile(
     public ConnectionProfile {
         schemas = List.copyOf(schemas);
         denyTables = List.copyOf(denyTables);
+        denyTableData = List.copyOf(denyTableData);
         maskColumns = List.copyOf(maskColumns);
     }
 

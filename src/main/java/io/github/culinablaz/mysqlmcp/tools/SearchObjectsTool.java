@@ -8,6 +8,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
@@ -40,10 +42,11 @@ public final class SearchObjectsTool extends AbstractTool {
                         "type", Schemas.enumOf("Default table", "schema", "table", "view", "column", "index", "routine"),
                         "pattern", Schemas.string("Name pattern, SQL LIKE (% and _); without % it matches anywhere. "
                                 + "Default %"),
+                        "query", Schemas.string("Same as pattern"),
                         "schema", Schemas.string("Only search this schema"),
                         "detail", Schemas.enumOf("names (default), summary or full", "names", "summary", "full"),
                         "limit", Schemas.integer("Default 100", 1, 1000)),
-                        "connection"))
+                        Schemas.readRequired(connections)))
                 .title("Search database objects")
                 .description("Find schemas, tables, views, columns, indexes or routines by name. Start with "
                         + "detail=names, then ask for more on the few that matter.")
@@ -57,9 +60,12 @@ public final class SearchObjectsTool extends AbstractTool {
     @Override
     protected CallToolResult execute(Invocation call)
             throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException {
-        ProfileRuntime runtime = call.connection();
+        ProfileRuntime runtime = call.readConnection(connections);
         String type = java.util.Objects.requireNonNullElse(call.optionalString("type"), "table");
         String pattern = call.optionalString("pattern");
+        if (pattern == null) {
+            pattern = call.optionalString("query");
+        }
         String schema = call.optionalString("schema");
         String detail = call.optionalString("detail");
         int limit = call.optionalInt("limit", 100, 1, 1000);
@@ -90,6 +96,11 @@ public final class SearchObjectsTool extends AbstractTool {
         String level = detail;
         List<Object> objects = new ArrayList<>();
         boolean[] truncated = {false};
+        Set<String> hiddenTables = new TreeSet<>();
+        Set<String> structureOnly = new TreeSet<>();
+        List<String> otherKind = new ArrayList<>();
+        String otherType = type.equals("column") ? "table" : type.equals("table") || type.equals("view") ? "column" : null;
+        String searchedSchema = schema;
         context.executor().inReadTransaction(runtime, connection -> {
             List<Map<String, Object>> rows = fetch(connection, runtime, query);
             if (rows.size() > limit) {
@@ -102,11 +113,30 @@ public final class SearchObjectsTool extends AbstractTool {
             if (level.equals("full") && type.equals("routine")) {
                 addParameters(connection, runtime, rows);
             }
+            boolean tableLevel = !type.equals("schema") && !type.equals("routine");
             for (Map<String, Object> row : rows) {
+                String rowSchema = (String) row.get("schema_name");
+                String rowTable = (String) row.get("table_name");
                 if (isHidden(type, row, policy)) {
+                    if (tableLevel && !policy.isSchemaDenied(rowSchema) && policy.isTableDenied(rowSchema, rowTable)) {
+                        hiddenTables.add(rowSchema + "." + rowTable);
+                    }
                     continue;
                 }
+                if (tableLevel && policy.isDataDenied(rowSchema, rowTable)) {
+                    structureOnly.add(rowSchema + "." + rowTable);
+                }
                 objects.add(shape(type, level, row));
+            }
+            if (objects.isEmpty() && otherType != null) {
+                // Nothing of the asked kind: say whether the name belongs to another kind, which saves a second search.
+                Query other = otherType.equals("table") ? tableQuery("table", like, searchedSchema, policy, 10)
+                        : columnQuery(like, searchedSchema, policy, 10);
+                for (Map<String, Object> row : fetch(connection, runtime, other)) {
+                    if (!isHidden(otherType, row, policy) && otherKind.size() < 10) {
+                        otherKind.add((String) shape(otherType, "names", row));
+                    }
+                }
             }
             return null;
         });
@@ -120,9 +150,26 @@ public final class SearchObjectsTool extends AbstractTool {
             text.append(", more exist: narrow the pattern or raise limit");
         }
         text.append(')');
+        List<String> notes = new ArrayList<>();
+        if (!otherKind.isEmpty()) {
+            notes.add("No " + type + "s match '" + pattern + "'. " + capitalize(otherType) + "s that match: "
+                    + String.join(", ", otherKind) + ".");
+        }
+        if (objects.isEmpty() && !hiddenTables.isEmpty()) {
+            notes.add("Matches hidden by connection '" + runtime.name() + "' settings: " + String.join(", ", hiddenTables)
+                    + ". " + SqlPolicy.ONLY_THE_USER);
+        }
+        if (!structureOnly.isEmpty()) {
+            notes.add("Only the structure of " + String.join(", ", structureOnly) + " is available: the connection's "
+                    + "settings refuse statements that use " + (structureOnly.size() == 1 ? "its" : "their") + " rows.");
+        }
         Map<String, Object> structured = new LinkedHashMap<>();
         structured.put("objects", objects);
         structured.put("truncated", truncated[0]);
+        if (!notes.isEmpty()) {
+            text.append('\n').append(String.join("\n", notes));
+            structured.put("note", String.join(" ", notes));
+        }
         return success(text.toString(), structured);
     }
 
@@ -284,6 +331,10 @@ public final class SearchObjectsTool extends AbstractTool {
                 r.put("parameters", params);
             }
         }
+    }
+
+    private static String capitalize(String s) {
+        return Character.toUpperCase(s.charAt(0)) + s.substring(1);
     }
 
     private static boolean isHidden(String type, Map<String, Object> row, SqlPolicy policy) {

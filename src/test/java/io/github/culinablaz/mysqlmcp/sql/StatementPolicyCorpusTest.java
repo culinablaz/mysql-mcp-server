@@ -173,13 +173,45 @@ class StatementPolicyCorpusTest {
                 Arguments.of("EXPLAIN SELECT * FROM t", "EXPLAIN SELECT"),
                 Arguments.of("EXPLAIN FORMAT=JSON SELECT * FROM t", "EXPLAIN SELECT"),
                 Arguments.of("EXPLAIN FORMAT = TREE SELECT * FROM t", "EXPLAIN SELECT"),
-                Arguments.of("EXPLAIN ANALYZE SELECT * FROM t", "EXPLAIN ANALYZE SELECT"));
+                Arguments.of("EXPLAIN ANALYZE SELECT * FROM t", "EXPLAIN ANALYZE SELECT"),
+                // Without schemas, denyTables or denyTableData nothing is hidden, so system tables stay readable.
+                Arguments.of("SELECT histogram FROM information_schema.COLUMN_STATISTICS", "SELECT"),
+                Arguments.of("SELECT * FROM performance_schema.events_statements_current", "SELECT"),
+                Arguments.of("SHOW FULL PROCESSLIST", "SHOW"));
     }
 
     @ParameterizedTest(name = "[{index}] {0}")
     @MethodSource("acceptedByRunQuery")
     void runQueryAccepts(String sql, String label) throws Exception {
         assertThat(readOnly.check(sql, Tier.READ).label()).isEqualTo(label);
+    }
+
+    /** With hidden tables, the places that keep copies of values are refused; structure stays readable. */
+    static Stream<Arguments> withHiddenTables() {
+        return Stream.of(
+                Arguments.of("SELECT histogram FROM information_schema.COLUMN_STATISTICS", false),
+                Arguments.of("SELECT CAST(min_value AS CHAR) FROM mysql.column_stats", false),
+                Arguments.of("SELECT sql_text FROM performance_schema.events_statements_history", false),
+                Arguments.of("SELECT * FROM sys.x$statement_analysis", false),
+                Arguments.of("SELECT info FROM information_schema.PROCESSLIST", false),
+                Arguments.of("SHOW PROCESSLIST", false),
+                Arguments.of("SELECT * FROM t", true),
+                Arguments.of("SELECT table_name FROM information_schema.TABLES", true),
+                Arguments.of("SELECT column_name FROM information_schema.COLUMNS", true),
+                Arguments.of("SHOW TABLES", true),
+                Arguments.of("SHOW VARIABLES LIKE 'max%'", true));
+    }
+
+    @ParameterizedTest(name = "[{index}] {0}")
+    @MethodSource("withHiddenTables")
+    void hiddenTablesCloseTheValueCopies(String sql, boolean accepted) throws Exception {
+        SqlPolicy hiding = new SqlPolicy(classifier, TestProfiles.builder("hiding").denyTables("secrets").build());
+        if (accepted) {
+            assertThat(hiding.check(sql, Tier.READ)).isNotNull();
+        } else {
+            assertThatThrownBy(() -> hiding.check(sql, Tier.READ)).isInstanceOf(SqlRejectedException.class)
+                    .hasMessageContaining("hiding");
+        }
     }
 
     /**

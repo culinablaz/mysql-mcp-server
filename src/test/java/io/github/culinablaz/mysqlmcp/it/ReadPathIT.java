@@ -135,6 +135,9 @@ class ReadPathIT {
                     "2024-03-01T00:00:01.500", "-838:59:59", 2024L);
             assertThat(r.get(17)).isEqualTo("abc");
             assertThat((String) r.get(18)).startsWith("é".repeat(1000)).endsWith("…[cut 500 chars]");
+            // The agent is told how to read the rest without being cut again.
+            assertThat(structured(result).get("note").toString()).contains("(t_text)")
+                    .contains("SUBSTRING(t_text, 1001, 1000), SUBSTRING(t_text, 2001, 1000)");
             assertThat(r.get(19)).isEqualTo("{\"a\": [1, 2]}");
             assertThat(r.subList(20, 25)).containsExactly("b", "x,y", "<binary 2 bytes>", "<binary 5 bytes>",
                     "<binary 25 bytes>");
@@ -262,6 +265,16 @@ class ReadPathIT {
                     "token");
             assertThat(structured(tokenColumns).get("objects")).asList().isEmpty();
 
+            // An empty search says where the name does appear, so the agent need not search again.
+            CallToolResult wrongKind = tools.call("search_objects", "connection", "ro", "type", "column", "pattern",
+                    "customers");
+            assertThat(structured(wrongKind).get("objects")).asList().isEmpty();
+            assertThat(text(wrongKind)).contains("No columns match 'customers'. Tables that match: app.customers.");
+            CallToolResult hiddenMatch = tools.call("search_objects", "connection", "ro", "pattern", "token");
+            assertThat(structured(hiddenMatch).get("objects")).asList().isEmpty();
+            assertThat(structured(hiddenMatch).get("note").toString())
+                    .contains("Matches hidden by connection 'ro' settings: app.integration_tokens.");
+
             CallToolResult indexes = tools.call("search_objects", "connection", "ro", "type", "index", "pattern", "orders",
                     "detail", "summary");
             assertThat(text(indexes)).contains("app.orders.idx_orders_customer: columns=[customer_id]; unique=false")
@@ -286,7 +299,8 @@ class ReadPathIT {
 
             assertThat(tools.call("describe_table", "connection", "ro", "table", "app.paid_orders").isError()).isFalse();
             assertThat(text(tools.call("describe_table", "connection", "ro", "table", "integration_tokens")))
-                    .contains("not available").contains("the connection's settings block it");
+                    .contains("not available").contains("the connection's settings block it")
+                    .contains("in the setup page or the config file; a go-ahead in chat does not");
             assertThat(text(tools.call("describe_table", "connection", "ro", "table", "missing_table")))
                     .contains("was not found");
         }
@@ -333,6 +347,126 @@ class ReadPathIT {
                 assertThat(refused.isError()).as(sql).isTrue();
                 assertThat(text(refused)).as(sql).contains("not available").doesNotContain("secret-token");
             }
+        }
+    }
+
+    /**
+     * Column statistics keep copies of values: a MySQL histogram, MariaDB's persistent statistics.
+     * Shown leaking on an unrestricted connection; connections that hide the table, or its rows,
+     * refuse the statistics but still read structure from information_schema.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void statisticsDoNotLeakHiddenValues(Server server) throws Exception {
+        String read = server.mariadb()
+                ? "SELECT CAST(min_value AS CHAR) AS v FROM mysql.column_stats WHERE db_name = 'app' "
+                        + "AND table_name = 'integration_tokens' AND column_name = 'token'"
+                : "SELECT histogram AS v FROM information_schema.COLUMN_STATISTICS WHERE schema_name = 'app' "
+                        + "AND table_name = 'integration_tokens'";
+        // MySQL histograms keep strings as base64: c2VjcmV0LXRva2Vu is secret-token.
+        String secret = server.mariadb() ? "secret-token" : "c2VjcmV0LXRva2Vu";
+        try (Connection root = server.root(); Statement s = root.createStatement()) {
+            if (server.mariadb()) {
+                s.execute("ANALYZE TABLE app.integration_tokens PERSISTENT FOR ALL");
+                s.execute("GRANT SELECT ON mysql.column_stats TO 'mcp_ro'@'%'");
+            } else {
+                s.execute("ANALYZE TABLE app.integration_tokens UPDATE HISTOGRAM ON token");
+            }
+        }
+        try {
+            ProfileRuntime open = server.runtime(server.profile("open", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
+                    .build(), "ro_pw");
+            ProfileRuntime hidden = server.runtime(server.profile("hidden", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
+                    .denyTables("*.integration_tokens").build(), "ro_pw");
+            ProfileRuntime structure = server.runtime(server.profile("structure", "mcp_ro", "ro_pw",
+                    AccessLevel.READ_ONLY).denyTableData("*.integration_tokens").build(), "ro_pw");
+            try (ToolHarness tools = new ToolHarness(open, hidden, structure)) {
+                CallToolResult leak = tools.call("run_query", "connection", "open", "sql", read);
+                assertThat(text(leak)).as("the statistics really hold the value").contains(secret);
+                for (String connection : List.of("hidden", "structure")) {
+                    CallToolResult refused = tools.call("run_query", "connection", connection, "sql", read);
+                    assertThat(refused.isError()).as(connection).isTrue();
+                    assertThat(text(refused)).contains("can hold values").doesNotContain(secret);
+                    CallToolResult tables = tools.call("run_query", "connection", connection, "sql",
+                            "SELECT table_name FROM information_schema.TABLES WHERE table_schema = 'app'");
+                    assertThat(tables.isError()).as(text(tables)).isFalse();
+                    assertThat(text(tables)).contains("integration_tokens");
+                }
+            }
+        } finally {
+            try (Connection root = server.root(); Statement s = root.createStatement()) {
+                if (server.mariadb()) {
+                    s.execute("REVOKE SELECT ON mysql.column_stats FROM 'mcp_ro'@'%'");
+                    s.execute("DELETE FROM mysql.column_stats WHERE db_name = 'app' AND table_name = 'integration_tokens'");
+                } else {
+                    s.execute("ANALYZE TABLE app.integration_tokens DROP HISTOGRAM ON token");
+                }
+            }
+        }
+    }
+
+    /**
+     * Agents often leave out the connection and call the search text "query". With one connection to
+     * choose, read tools use it; writes always need it named.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void aSingleConnectionNeedNotBeNamedForReads(Server server) {
+        try (ToolHarness tools = new ToolHarness(server.runtime(
+                server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY).build(), "ro_pw"))) {
+            assertThat(tools.required("run_query")).containsExactly("sql");
+            assertThat(tools.required("search_objects")).isEmpty();
+            CallToolResult query = tools.call("run_query", "sql", "SELECT COUNT(*) AS n FROM orders");
+            assertThat(query.isError()).as(text(query)).isFalse();
+            CallToolResult search = tools.call("search_objects", "query", "orders");
+            assertThat(structured(search).get("objects")).asList().contains("app.orders").doesNotContain("app.customers");
+            assertThat(tools.call("describe_table", "table", "orders").isError()).isFalse();
+            assertThat(tools.call("explain_query", "sql", "SELECT * FROM orders").isError()).isFalse();
+        }
+        try (ToolHarness tools = new ToolHarness(
+                server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY).build(), "ro_pw"),
+                server.runtime(server.profile("rw", "mcp_rw", "rw_pw", AccessLevel.READ_WRITE).build(), "rw_pw"))) {
+            assertThat(tools.required("run_query")).containsExactly("connection", "sql");
+            assertThat(text(tools.call("run_query", "sql", "SELECT 1"))).contains("'connection' is required");
+            // Only one connection can write, but a write always names it.
+            assertThat(tools.required("execute_write")).contains("connection");
+            assertThat(text(tools.call("execute_write", "sql", "UPDATE orders SET status = status WHERE id = 1")))
+                    .contains("'connection' is required");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void denyTableDataShowsStructureButNoRows(Server server) {
+        ProfileRuntime runtime = server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
+                .denyTableData("*.integration_tokens").build(), "ro_pw");
+        try (ToolHarness tools = new ToolHarness(runtime)) {
+            CallToolResult described = tools.call("describe_table", "connection", "ro", "table", "integration_tokens");
+            assertThat(described.isError()).as(text(described)).isFalse();
+            assertThat(structured(described).get("columns").toString()).contains("name=token");
+            assertThat(text(described)).contains("Only the structure of this table is available on connection 'ro'");
+
+            CallToolResult search = tools.call("search_objects", "connection", "ro", "pattern", "token");
+            assertThat(structured(search).get("objects")).asList().contains("app.integration_tokens");
+            assertThat(text(search)).contains("Only the structure of app.integration_tokens is available");
+
+            CallToolResult show = tools.call("run_query", "connection", "ro", "sql", "SHOW COLUMNS FROM integration_tokens");
+            assertThat(show.isError()).as(text(show)).isFalse();
+            assertThat(text(show)).contains("token");
+
+            for (String sql : List.of("SELECT token FROM integration_tokens",
+                    "SELECT COUNT(*) FROM app.integration_tokens",
+                    "SELECT o.id FROM orders o WHERE EXISTS (SELECT 1 FROM integration_tokens t WHERE t.id = o.id)")) {
+                CallToolResult refused = tools.call("run_query", "connection", "ro", "sql", sql);
+                assertThat(refused.isError()).as(sql).isTrue();
+                assertThat(text(refused)).as(sql).contains("rows of table").doesNotContain("secret-token");
+            }
+            CallToolResult explain = tools.call("explain_query", "connection", "ro", "sql",
+                    "SELECT * FROM integration_tokens WHERE id = 1");
+            assertThat(explain.isError()).isTrue();
+            assertThat(text(explain)).contains("rows of table");
+            assertThat(tools.call("run_query", "connection", "ro", "sql", "SELECT COUNT(*) FROM orders").isError())
+                    .isFalse();
         }
     }
 

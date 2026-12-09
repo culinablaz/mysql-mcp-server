@@ -41,7 +41,7 @@ public final class ConfigLoader {
     private static final Set<String> AUDIT_KEYS = Set.of("enabled", "file", "logSql");
     private static final Set<String> PROFILE_KEYS = union(LIMIT_KEYS, Set.of("description", "host", "port",
             "database", "user", "password", "access", "allowDrop", "allowCall", "sslMode",
-            "allowPublicKeyRetrieval", "requireReadOnlyGrants", "schemas", "denyTables", "maskColumns",
+            "allowPublicKeyRetrieval", "requireReadOnlyGrants", "schemas", "denyTables", "denyTableData", "maskColumns",
             "poolSize", "connectTimeoutSeconds"));
 
     private static final YAMLMapper YAML = YAMLMapper.builder()
@@ -164,13 +164,10 @@ public final class ConfigLoader {
 
         List<String> schemas = optStringList(node, "schemas", path);
         List<String> denyTables = optStringList(node, "denyTables", path);
+        List<String> denyTableData = optStringList(node, "denyTableData", path);
         List<String> maskColumns = optStringList(node, "maskColumns", path);
-        for (String pattern : denyTables) {
-            if (pattern.chars().filter(c -> c == '.').count() > 1) {
-                throw new ConfigException(path + ".denyTables: '" + pattern
-                        + "' should look like schema.table or *.table (globs * and ? allowed)");
-            }
-        }
+        checkTablePatterns(denyTables, path + ".denyTables");
+        checkTablePatterns(denyTableData, path + ".denyTableData");
         if (database != null && !schemas.isEmpty() && !schemas.contains(database)) {
             throw new ConfigException(path + ".database '" + database + "' must be one of its schemas " + schemas);
         }
@@ -181,7 +178,16 @@ public final class ConfigLoader {
 
         return new ConnectionProfile(name, description, host, port, database, user, password, access,
                 allowDrop, allowCall, sslMode, allowPublicKeyRetrieval, requireReadOnlyGrants, schemas,
-                denyTables, maskColumns, limits, poolSize, connectTimeoutSeconds);
+                denyTables, denyTableData, maskColumns, limits, poolSize, connectTimeoutSeconds);
+    }
+
+    private static void checkTablePatterns(List<String> patterns, String path) throws ConfigException {
+        for (String pattern : patterns) {
+            if (pattern.chars().filter(c -> c == '.').count() > 1) {
+                throw new ConfigException(path + ": '" + pattern
+                        + "' should look like schema.table or *.table (globs * and ? allowed)");
+            }
+        }
     }
 
     /** Reads limit keys from {@code node} (a defaults block or a profile), falling back to {@code base}. */

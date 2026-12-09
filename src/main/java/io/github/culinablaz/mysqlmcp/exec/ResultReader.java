@@ -33,6 +33,8 @@ public final class ResultReader {
     private final int maxCellChars;
     private final long maxChars;
     private final List<GlobPattern> maskColumns;
+    /** Set by {@link #cut} when it shortened the value it was given. */
+    private boolean lastCut;
 
     /**
      * @param maxRows rows to return; the statement should fetch one more to detect truncation
@@ -64,6 +66,7 @@ public final class ResultReader {
             used += label.length() + typeName.length() + 24;
         }
         List<List<Object>> rows = new ArrayList<>();
+        boolean[] cutColumn = new boolean[n];
         boolean truncated = false;
         String truncatedBy = null;
         while (rs.next()) {
@@ -75,9 +78,12 @@ public final class ResultReader {
             List<Object> row = new ArrayList<>(n);
             long size = 2;
             for (int i = 0; i < n; i++) {
+                lastCut = false;
                 Object value = value(rs, i + 1, kinds[i]);
                 if (masked[i] && value != null) {
                     value = MASK;
+                } else if (lastCut) {
+                    cutColumn[i] = true;
                 }
                 row.add(value);
                 size += sizeOf(value) + 1;
@@ -89,6 +95,12 @@ public final class ResultReader {
             }
             rows.add(row);
             used += size;
+        }
+        for (int i = 0; i < n; i++) {
+            if (cutColumn[i]) {
+                ColumnInfo c = columns.get(i);
+                columns.set(i, new ColumnInfo(c.name(), c.type(), c.masked(), maxCellChars));
+            }
         }
         long elapsedMs = (System.nanoTime() - startNanos) / 1_000_000;
         return new QueryResult(columns, rows, truncated, truncatedBy, elapsedMs);
@@ -167,6 +179,7 @@ public final class ResultReader {
         if (Character.isHighSurrogate(s.charAt(end - 1))) {
             end--;
         }
+        lastCut = true;
         return s.substring(0, end) + "…[cut " + (s.length() - end) + " chars]";
     }
 

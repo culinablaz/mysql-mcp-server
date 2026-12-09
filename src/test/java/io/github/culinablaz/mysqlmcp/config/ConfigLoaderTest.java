@@ -49,6 +49,7 @@ class ConfigLoaderTest {
                 requireReadOnlyGrants: true
                 schemas: [orders, catalog]
                 denyTables: ["*.integration_tokens", "*.user_secrets"]
+                denyTableData: [orders.payment_methods]
                 maskColumns: ["*password*", "*token*", "email"]
             """;
 
@@ -77,6 +78,8 @@ class ConfigLoaderTest {
         assertThat(staging.requireReadOnlyGrants()).isTrue();
         assertThat(staging.schemas()).containsExactly("orders", "catalog");
         assertThat(staging.denyTables()).containsExactly("*.integration_tokens", "*.user_secrets");
+        assertThat(staging.denyTableData()).containsExactly("orders.payment_methods");
+        assertThat(config.connections().get("local").denyTableData()).isEmpty();
         assertThat(staging.maskColumns()).containsExactly("*password*", "*token*", "email");
         assertThat(warnings).isEmpty();
     }
@@ -130,6 +133,8 @@ class ConfigLoaderTest {
         assertError("defaults: {maxRows: 0}\nconnections: {a: {host: db, user: u}}", "between 1 and 10000");
         assertError("connections: {a: {host: db, user: u}}\nconnections: {b: {host: db, user: u}}", "not valid YAML");
         assertError("setup: {agentProposal: true}", "unknown key 'agentProposal'");
+        assertError("connections: {a: {host: db, user: u, denyTableData: [a.b.c]}}",
+                "connections.a.denyTableData: 'a.b.c' should look like schema.table");
         assertError("setup: {agentProposals: yes please}", "agentProposals");
     }
 

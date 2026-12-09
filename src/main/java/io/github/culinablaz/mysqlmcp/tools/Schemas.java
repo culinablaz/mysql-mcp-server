@@ -22,6 +22,20 @@ final class Schemas {
         return s;
     }
 
+    /**
+     * The required arguments of a read tool: {@code connection} first, unless there is only one
+     * connection to choose, which {@link AbstractTool.Invocation#readConnection} then uses.
+     */
+    static String[] readRequired(List<String> connections, String... others) {
+        if (connections.size() == 1) {
+            return others;
+        }
+        String[] out = new String[others.length + 1];
+        out[0] = "connection";
+        System.arraycopy(others, 0, out, 1, others.length);
+        return out;
+    }
+
     /** An output object schema; extra properties are allowed so the server can add fields later. */
     static Map<String, Object> output(Map<String, Object> properties, String... required) {
         Map<String, Object> s = new LinkedHashMap<>();

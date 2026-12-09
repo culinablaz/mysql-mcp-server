@@ -26,4 +26,34 @@ class QueryResultTest {
         assertThat(result.toStructured()).doesNotContainKey("note");
         assertThat(TextTable.render(result)).doesNotContain("maskColumns");
     }
+
+    @Test
+    void cutTextComesWithTheWayToReadTheRest() {
+        QueryResult result = new QueryResult(List.of(new ColumnInfo("slug", "VARCHAR"),
+                new ColumnInfo("body", "TEXT", false, 1000)), List.of(List.of("returns", "x…[cut 2812 chars]")),
+                false, null, 3);
+        String note = result.cutNote();
+        assertThat(note).contains("over 1000 characters was cut (body)")
+                .contains("SUBSTRING(body, 1001, 1000), SUBSTRING(body, 2001, 1000)");
+        assertThat(result.toStructured().get("note")).isEqualTo(note);
+        assertThat(TextTable.render(result)).endsWith(note);
+    }
+
+    @Test
+    void cutExpressionsGetAPlaceholderAndNotesCombine() {
+        QueryResult result = new QueryResult(List.of(new ColumnInfo("email", "VARCHAR", true),
+                new ColumnInfo("SUBSTRING(body, 1, 2000)", "TEXT", false, 1000)), List.of(List.of("***", "x")),
+                false, null, 3);
+        assertThat(result.cutNote()).contains("SUBSTRING(<column>, 1001, 1000)");
+        assertThat(result.notes()).hasSize(2);
+        assertThat(result.toStructured().get("note").toString()).contains("maskColumns: email").contains("was cut");
+        assertThat(TextTable.render(result)).contains(result.maskNote() + "\n" + result.cutNote());
+    }
+
+    @Test
+    void readerMarksCutColumnsButNotMaskedOnes() {
+        ResultReader reader = new ResultReader(10, 5, 10_000, List.of());
+        assertThat(reader.cut("abcdefgh")).isEqualTo("abcde…[cut 3 chars]");
+        assertThat(reader.cut("abc")).isEqualTo("abc");
+    }
 }

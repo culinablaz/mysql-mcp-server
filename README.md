@@ -28,7 +28,7 @@ server stacks several independent layers, so a gap in one is caught by the next:
 | 5 | Transactions | Reads: `SET SESSION TRANSACTION READ ONLY` (the layer that stops DDL, which commits implicitly), `START TRANSACTION READ ONLY`, always `ROLLBACK`. Writes: one transaction, rolled back when too many rows change or on `dry_run`. |
 | 6 | Session reset | Every time a connection leaves the pool: leftover transactions are rolled back, and time limits, `sql_safe_updates` and the read-only flag are set again. |
 | 7 | Resource limits | `max_execution_time` on MySQL or `max_statement_time` on MariaDB, JDBC query timeout, short lock waits, row limit, cell size limit, response size limit. |
-| 8 | Data reach | Per-profile `schemas` allowlist, `denyTables` patterns and `maskColumns` (best effort: views can get around them). |
+| 8 | Data reach | Per-profile `schemas` allowlist, `denyTables` and `denyTableData` patterns and `maskColumns` (best effort: views can get around them). |
 | 9 | Audit log | One JSON line per call. |
 
 ### Statement policy
@@ -73,12 +73,24 @@ as tests in `StatementPolicyCorpusTest`.
 and `information_schema` still list a denied table and its columns, though never its rows. To hide a
 table completely, leave it out of the account's grants; MySQL then leaves it out of the metadata too.
 
+`denyTableData` keeps a table's structure in view and its rows out: `search_objects`, `describe_table`,
+`SHOW` and `DESCRIBE` show it, so the agent can write queries against it, but any statement that uses
+it is refused, `EXPLAIN` and DDL included (both can reveal values, for example through a failing
+`CHECK` constraint).
+
+A connection with any of these settings also refuses the places where the server keeps copies of
+values: the `mysql`, `performance_schema` and `sys` schemas (column statistics and histograms, recent
+SQL text), `SHOW PROCESSLIST`, and every `information_schema` table except the ones that only describe
+structure (`TABLES`, `COLUMNS`, `STATISTICS`, constraints, routines and similar). Without that, a
+histogram in `information_schema.COLUMN_STATISTICS` or MariaDB's `mysql.column_stats` would show
+values from a hidden table.
+
 ## Tools
 
 | Tool | Tier | Inputs | Returns |
 | --- | --- | --- | --- |
 | `list_connections` | read | none | Name, description, access level, default schema, server version, status. Never host, user or password. |
-| `search_objects` | read | `connection`, `type?` (schema, table (default), view, column, index, routine), `pattern`, `schema?`, `detail` (names, summary, full), `limit` | Matching objects. Start with names and ask for more detail on the few that matter. |
+| `search_objects` | read | `connection`, `type?` (schema, table (default), view, column, index, routine), `pattern` (or `query`), `schema?`, `detail` (names, summary, full), `limit` | Matching objects. Start with names and ask for more detail on the few that matter. When nothing matches, the answer names tables or columns that do, and matching tables the connection hides. |
 | `describe_table` | read | `connection`, `table`, `schema?` | Columns, types, nullability, defaults, keys, indexes, foreign keys, row estimate |
 | `run_query` | read | `connection`, `sql`, `max_rows?` | `{columns: [{name, type}], rows: [[...]], truncated, rowCount, elapsedMs}` |
 | `explain_query` | read | `connection`, `sql`, `format` (tree, json), `analyze?` | The plan. `analyze` runs the statement, so it only works for SELECT. MariaDB has no tree format: you get the classic `EXPLAIN` table, and `analyze` uses MariaDB's `ANALYZE`. |
@@ -88,7 +100,8 @@ table completely, leave it out of the account's grants; MySQL then leaves it out
 | `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Only with `setup.agentProposals: true`. |
 
 `execute_write` and `execute_ddl` are only registered when at least one connection allows them, and
-their `connection` argument only lists those connections. The other read tools appear once there is
+their `connection` argument only lists those connections. When there is only one connection, the read
+tools may leave `connection` out; writes and DDL always name it. The other read tools appear once there is
 a connection. Read tools are annotated `readOnlyHint`, write tools `destructiveHint`, so clients can
 run reads without asking and ask before writes.
 
@@ -97,8 +110,9 @@ The tool list follows the config file while the server runs (see below), and the
 
 Values: integers up to `INT` are JSON numbers; `BIGINT` and `DECIMAL` are strings so no precision is
 lost; dates and times are ISO 8601; binary values become `<binary N bytes>`; text longer than
-`maxCellChars` is cut and marked; `NULL` is `null`. Every result that contains database data starts
-with a line saying the rows are data, not instructions.
+`maxCellChars` is cut and marked, and the result says how to read the rest (`SUBSTRING` pieces as
+columns of one query); `NULL` is `null`. Every result that contains database data starts with a line
+saying the rows are data, not instructions.
 
 ## Build
 
@@ -266,6 +280,7 @@ profile and check its grants.
 | `allowPublicKeyRetrieval` | false | Needed for `caching_sha2_password` without TLS (local docker) |
 | `schemas` | all | Schemas the agent may touch (`information_schema` is always readable) |
 | `denyTables` | none | `schema.table` glob patterns, case-insensitive; `*.secrets` or bare `secrets` match any schema |
+| `denyTableData` | none | Same patterns; the structure of these tables stays visible, statements that use their rows are refused |
 | `maskColumns` | none | Column-name globs whose values come back as `***`; the result says which columns were masked |
 | `poolSize` | 2 | Maximum pooled connections |
 | `connectTimeoutSeconds` | 10 | TCP connect timeout |

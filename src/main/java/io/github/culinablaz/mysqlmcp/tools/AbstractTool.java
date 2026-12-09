@@ -154,6 +154,21 @@ public abstract class AbstractTool {
             return runtime;
         }
 
+        /**
+         * Resolves {@code connection} for a read tool: when it is left out and the tool offers a single
+         * connection, that one. Write and DDL tools always need it named.
+         */
+        ProfileRuntime readConnection(List<String> connections)
+                throws InvalidArgumentException, ConnectionUnavailableException {
+            String name = optionalString("connection");
+            if ((name == null || name.isBlank()) && connections.size() == 1) {
+                connectionName = connections.get(0);
+                runtime = context.registry().get(connectionName);
+                return runtime;
+            }
+            return connection();
+        }
+
         String requiredString(String name) throws InvalidArgumentException {
             String value = optionalString(name);
             if (value == null || value.isBlank()) {

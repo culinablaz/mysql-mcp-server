@@ -11,10 +11,14 @@ import java.util.Set;
  */
 final class ShowAnalyzer {
 
-    /** SHOW forms that never name a schema or table. */
+    /**
+     * SHOW forms that never name a schema or table. PROCESSLIST is not one of them: it shows the SQL
+     * other sessions run, which can carry values from any table, so a profile that limits reach
+     * refuses it like any other form whose tables are unknown.
+     */
     private static final Set<String> NO_OBJECTS = Set.of(
             "DATABASES", "SCHEMAS", "VARIABLES", "STATUS", "WARNINGS", "ERRORS", "COUNT", "GRANTS", "ENGINES",
-            "CHARACTER", "CHARSET", "COLLATION", "PROCESSLIST", "PLUGINS", "PRIVILEGES", "PROFILES", "PROFILE");
+            "CHARACTER", "CHARSET", "COLLATION", "PLUGINS", "PRIVILEGES", "PROFILES", "PROFILE");
 
     private ShowAnalyzer() {
     }

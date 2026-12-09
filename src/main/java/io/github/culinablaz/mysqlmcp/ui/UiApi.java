@@ -609,6 +609,7 @@ final class UiApi {
         putFlag(p, "requireReadOnlyGrants", form.get("requireReadOnlyGrants"));
         putList(p, "schemas", form.get("schemas"));
         putList(p, "denyTables", form.get("denyTables"));
+        putList(p, "denyTableData", form.get("denyTableData"));
         putList(p, "maskColumns", form.get("maskColumns"));
         Map<String, Object> limits = asMap(form.get("limits"));
         for (String key : LIMIT_KEYS) {

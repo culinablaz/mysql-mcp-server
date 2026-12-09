@@ -32,7 +32,7 @@ public final class RunQueryTool extends AbstractTool {
                         "sql", Schemas.string("One SELECT, WITH, TABLE, VALUES, SHOW, DESCRIBE or EXPLAIN statement"),
                         "max_rows", Schemas.integer("Return at most this many rows (capped by the connection)", 1,
                                 10_000)),
-                        "connection", "sql"))
+                        Schemas.readRequired(connections, "sql")))
                 .title("Run read-only query")
                 .description("Run one read-only SQL statement. Always add LIMIT. Rows come back as arrays in "
                         + "column order; BIGINT and DECIMAL as strings.")
@@ -44,7 +44,7 @@ public final class RunQueryTool extends AbstractTool {
     @Override
     protected CallToolResult execute(Invocation call)
             throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException {
-        ProfileRuntime runtime = call.connection();
+        ProfileRuntime runtime = call.readConnection(connections);
         String sql = call.requiredString("sql");
         call.recordSql(sql);
         int cap = runtime.profile().limits().maxRows();

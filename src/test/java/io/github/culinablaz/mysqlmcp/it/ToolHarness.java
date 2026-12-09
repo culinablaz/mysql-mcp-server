@@ -40,6 +40,13 @@ final class ToolHarness implements AutoCloseable {
         return t.call(null, McpSchema.CallToolRequest.builder(tool).arguments(args).build());
     }
 
+    /** The tool's required arguments, as tools/list shows them. */
+    @SuppressWarnings("unchecked")
+    List<String> required(String tool) {
+        Object required = tools.get(tool).definition().inputSchema().get("required");
+        return required == null ? List.of() : (List<String>) required;
+    }
+
     boolean has(String tool) {
         return tools.containsKey(tool);
     }

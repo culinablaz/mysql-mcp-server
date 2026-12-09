@@ -35,7 +35,7 @@ public final class ExplainQueryTool extends AbstractTool {
                         "sql", Schemas.string("The statement, without EXPLAIN"),
                         "format", Schemas.enumOf("Default tree", "tree", "json"),
                         "analyze", Schemas.bool("Run a SELECT and report actual times and rows")),
-                        "connection", "sql"))
+                        Schemas.readRequired(connections, "sql")))
                 .title("Explain query")
                 .description("Show the execution plan for a statement. Use before heavy joins. On MariaDB, tree "
                         + "gives the classic EXPLAIN table.")
@@ -50,7 +50,7 @@ public final class ExplainQueryTool extends AbstractTool {
     @Override
     protected CallToolResult execute(Invocation call)
             throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException {
-        ProfileRuntime runtime = call.connection();
+        ProfileRuntime runtime = call.readConnection(connections);
         String sql = call.requiredString("sql");
         call.recordSql(sql);
         String format = call.optionalString("format");

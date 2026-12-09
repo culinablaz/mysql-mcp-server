@@ -64,6 +64,7 @@ class UiApiTest {
         c.put("sslMode", "PREFERRED");
         c.put("schemas", List.of());
         c.put("denyTables", List.of());
+        c.put("denyTableData", List.of());
         c.put("maskColumns", List.of());
         c.put("limits", Map.of());
         return c;
@@ -297,6 +298,22 @@ class UiApiTest {
         assertThat(saved.get("staging")).isEqualTo(Map.of(
                 "host", "db.internal", "user", "reader", "access", "read-only",
                 "schemas", List.of("shop", "analytics"), "maxRows", 50));
+    }
+
+    @Test
+    void savesTablesWhoseRowsAreHidden() throws Exception {
+        Map<String, Object> c = connection("staging");
+        c.put("denyTables", List.of("*.db_settings"));
+        c.put("denyTableData", List.of("*.payment_methods", " "));
+        api().saveConnection("staging", body(c, "none", "", null));
+
+        Map<String, Object> saved = ConfigDocument.load(config).connections();
+        assertThat(saved.get("staging")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-only",
+                "denyTables", List.of("*.db_settings"), "denyTableData", List.of("*.payment_methods")));
+        @SuppressWarnings("unchecked")
+        Map<String, Object> described = ((List<Map<String, Object>>) api().state().get("connections")).get(0);
+        assertThat(described.get("denyTableData")).isEqualTo(List.of("*.payment_methods"));
     }
 
     @Test

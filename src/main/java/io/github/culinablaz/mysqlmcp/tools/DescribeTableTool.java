@@ -12,6 +12,7 @@ import java.util.regex.Pattern;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.exec.TextTable;
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -35,7 +36,7 @@ public final class DescribeTableTool extends AbstractTool {
                         "connection", Schemas.enumOf(null, connections),
                         "table", Schemas.string("Table or view name, optionally schema.table"),
                         "schema", Schemas.string("Defaults to the connection's schema")),
-                        "connection", "table"))
+                        Schemas.readRequired(connections, "table")))
                 .title("Describe table")
                 .description("Columns, types, keys, indexes, foreign keys and row estimate of one table or view.")
                 .outputSchema(Schemas.output(Schemas.props(
@@ -51,7 +52,7 @@ public final class DescribeTableTool extends AbstractTool {
     @Override
     protected CallToolResult execute(Invocation call)
             throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException {
-        ProfileRuntime runtime = call.connection();
+        ProfileRuntime runtime = call.readConnection(connections);
         String table = call.requiredString("table").strip();
         String schema = call.optionalString("schema");
         Matcher qualified = QUALIFIED.matcher(table);
@@ -106,6 +107,10 @@ public final class DescribeTableTool extends AbstractTool {
         if (description == null) {
             return error("Table " + schema + "." + table + " was not found, or the account cannot see it. Use "
                     + "search_objects to find the right name.");
+        }
+        if (runtime.policy().isDataDenied(schema, table)) {
+            description.put("note", "Only the structure of this table is available on connection '" + runtime.name()
+                    + "': its settings refuse statements that use its rows. " + SqlPolicy.ONLY_THE_USER);
         }
         return success(render(description), description);
     }
@@ -236,6 +241,9 @@ public final class DescribeTableTool extends AbstractTool {
                         .append(String.join(", ", (List<String>) f.get("referencedColumns"))).append(") on delete ")
                         .append(f.get("onDelete")).append('\n');
             }
+        }
+        if (d.get("note") != null) {
+            sb.append(d.get("note")).append('\n');
         }
         return sb.toString().strip();
     }

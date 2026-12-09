@@ -10,15 +10,46 @@ import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 /**
  * Applies one connection profile's rules to a classified statement: the tool's tier, the
  * profile's access level, {@code allowDrop} and {@code allowCall}, the {@code schemas}
- * allowlist, {@code denyTables}, and the system schemas that writes and DDL may never touch.
+ * allowlist, {@code denyTables}, {@code denyTableData}, and the system schemas that writes and
+ * DDL may never touch.
  *
  * <p>Data reach is best effort: a view or stored routine can reach tables the statement does
  * not name. The MySQL grants are what actually limit the account.
  */
 public final class SqlPolicy {
 
+    /**
+     * Ends every message about the connection's settings. Agents read a bare "only the user can change
+     * them" as "the user can allow it in chat", and offer that.
+     */
+    public static final String ONLY_THE_USER = "Only the user can change them, in the setup page or the config "
+            + "file; a go-ahead in chat does not.";
+
     /** Schemas whose objects writes and DDL may never change. */
     public static final Set<String> SYSTEM_SCHEMAS = Set.of("mysql", "sys", "information_schema", "performance_schema");
+
+    /**
+     * Schemas that can hold values copied from any table: column statistics and histograms
+     * ({@code mysql.column_stats}), recent SQL text ({@code performance_schema}) and views over both
+     * ({@code sys}). A profile that limits reach may not read them.
+     */
+    private static final Set<String> VALUE_HOLDING_SCHEMAS = Set.of("mysql", "sys", "performance_schema");
+
+    /**
+     * The {@code information_schema} tables that only describe structure. With limited reach the
+     * others are refused: some hold values (COLUMN_STATISTICS has histograms, PROCESSLIST and
+     * INNODB_TRX the SQL other sessions run, MariaDB's INNODB_LOCKS key values), and new ones appear
+     * with new server versions.
+     */
+    private static final Set<String> STRUCTURE_VIEWS = Set.of(
+            "SCHEMATA", "SCHEMATA_EXTENSIONS", "TABLES", "TABLES_EXTENSIONS", "COLUMNS", "COLUMNS_EXTENSIONS",
+            "STATISTICS", "KEY_COLUMN_USAGE", "REFERENTIAL_CONSTRAINTS", "TABLE_CONSTRAINTS",
+            "TABLE_CONSTRAINTS_EXTENSIONS", "CHECK_CONSTRAINTS", "VIEWS", "VIEW_TABLE_USAGE", "VIEW_ROUTINE_USAGE",
+            "ROUTINES", "PARAMETERS", "TRIGGERS", "EVENTS", "PARTITIONS", "ENGINES", "CHARACTER_SETS", "COLLATIONS",
+            "COLLATION_CHARACTER_SET_APPLICABILITY", "KEYWORDS", "SQL_FUNCTIONS", "PLUGINS", "TABLE_PRIVILEGES",
+            "COLUMN_PRIVILEGES", "SCHEMA_PRIVILEGES", "USER_PRIVILEGES", "ENABLED_ROLES", "APPLICABLE_ROLES",
+            "ST_GEOMETRY_COLUMNS", "ST_SPATIAL_REFERENCE_SYSTEMS", "ST_UNITS_OF_MEASURE", "GEOMETRY_COLUMNS",
+            "SPATIAL_REF_SYS");
 
     private final StatementClassifier classifier;
     private final String connection;
@@ -28,6 +59,7 @@ public final class SqlPolicy {
     private final String defaultSchema;
     private final List<String> schemas;
     private final List<TablePattern> denyTables;
+    private final List<TablePattern> denyTableData;
 
     public SqlPolicy(StatementClassifier classifier, ConnectionProfile profile) {
         this.classifier = classifier;
@@ -38,11 +70,12 @@ public final class SqlPolicy {
         this.defaultSchema = profile.database();
         this.schemas = profile.schemas();
         this.denyTables = profile.denyTables().stream().map(TablePattern::new).toList();
+        this.denyTableData = profile.denyTableData().stream().map(TablePattern::new).toList();
     }
 
-    /** True when the profile limits which schemas or tables the agent may use. */
+    /** True when the profile limits which schemas, tables or rows the agent may use. */
     public boolean restrictsReach() {
-        return !schemas.isEmpty() || !denyTables.isEmpty();
+        return !schemas.isEmpty() || !denyTables.isEmpty() || !denyTableData.isEmpty();
     }
 
     /** Checks a statement for {@code run_query} ({@link Tier#READ}), {@code execute_write} or {@code execute_ddl}. */
@@ -123,8 +156,10 @@ public final class SqlPolicy {
     }
 
     private void checkReach(Classification c) throws SqlRejectedException {
+        // SHOW and DESCRIBE <table> only read definitions; everything else may read rows.
+        boolean readsRows = c.kind() != StatementKind.SHOW && c.kind() != StatementKind.DESCRIBE;
         for (String cte : c.cteNames()) {
-            for (TablePattern pattern : denyTables) {
+            for (TablePattern pattern : readsRows ? concat(denyTables, denyTableData) : denyTables) {
                 if (pattern.matchesTableName(cte)) {
                     // Inside its own definition (and outside its scope) the name means the real table.
                     throw new SqlRejectedException("The CTE name `" + cte + "` matches a table that is not available "
@@ -141,7 +176,7 @@ public final class SqlPolicy {
             }
         } else {
             for (TableRef table : tables) {
-                checkTable(table);
+                checkTable(table, readsRows);
             }
         }
         for (TableRef target : c.targets()) {
@@ -152,7 +187,7 @@ public final class SqlPolicy {
         }
     }
 
-    private void checkTable(TableRef table) throws SqlRejectedException {
+    private void checkTable(TableRef table, boolean readsRows) throws SqlRejectedException {
         String schema = table.schemaOr(defaultSchema);
         if (!schemas.isEmpty()) {
             if (schema == null) {
@@ -168,14 +203,63 @@ public final class SqlPolicy {
             if (pattern.matches(schema, table.name())) {
                 throw new SqlRejectedException("Table " + new TableRef(schema, table.name())
                         + " is not available on connection '" + connection + "': the connection's settings block "
-                        + "it. Only the user can change them.");
+                        + "it. " + ONLY_THE_USER);
+            }
+        }
+        if (!readsRows) {
+            return;
+        }
+        if (schema != null && restrictsReach()) {
+            String lower = schema.toLowerCase(Locale.ROOT);
+            if (VALUE_HOLDING_SCHEMAS.contains(lower)
+                    || (lower.equals("information_schema") && !STRUCTURE_VIEWS.contains(table.name().toUpperCase(Locale.ROOT)))) {
+                throw new SqlRejectedException(new TableRef(schema, table.name()) + " is not available on connection '"
+                        + connection + "': it can hold values from tables the connection's settings block. Use "
+                        + "search_objects, describe_table or information_schema's structure tables (TABLES, COLUMNS, "
+                        + "STATISTICS and similar).");
+            }
+        }
+        for (TablePattern pattern : denyTableData) {
+            if (pattern.matches(schema, table.name())) {
+                throw new SqlRejectedException("The rows of table " + new TableRef(schema, table.name())
+                        + " are not available on connection '" + connection + "': the connection's settings allow "
+                        + "only its structure (describe_table). " + ONLY_THE_USER);
             }
         }
     }
 
     /** Applies the schema allowlist and {@code denyTables} to one table, as describe_table does. */
     public void checkTableAccess(String schema, String table) throws SqlRejectedException {
-        checkTable(new TableRef(schema, table));
+        checkTable(new TableRef(schema, table), false);
+    }
+
+    /** Whether the profile shows this table's structure but refuses statements that use its rows. */
+    public boolean isDataDenied(String schema, String table) {
+        for (TablePattern pattern : denyTableData) {
+            if (pattern.matches(schema, table)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether {@code denyTables} (not the schema allowlist) hides this table. */
+    public boolean isTableDenied(String schema, String table) {
+        for (TablePattern pattern : denyTables) {
+            if (pattern.matches(schema, table)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<TablePattern> concat(List<TablePattern> a, List<TablePattern> b) {
+        if (b.isEmpty()) {
+            return a;
+        }
+        List<TablePattern> out = new java.util.ArrayList<>(a);
+        out.addAll(b);
+        return out;
     }
 
     /** Whether a schema is outside the allowlist ({@code information_schema} is always allowed). */

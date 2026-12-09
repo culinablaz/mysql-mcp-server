@@ -312,7 +312,7 @@
       name: c.name, description: c.description, host: c.host, port: c.port, database: c.database, user: c.user,
       access: c.access, allowDrop: c.allowDrop, allowCall: c.allowCall, sslMode: c.sslMode,
       allowPublicKeyRetrieval: c.allowPublicKeyRetrieval, requireReadOnlyGrants: c.requireReadOnlyGrants,
-      schemas: c.schemas, denyTables: c.denyTables, maskColumns: c.maskColumns, limits: c.limits,
+      schemas: c.schemas, denyTables: c.denyTables, denyTableData: c.denyTableData, maskColumns: c.maskColumns, limits: c.limits,
       poolSize: c.poolSize, connectTimeoutSeconds: c.connectTimeoutSeconds,
     };
   }
@@ -380,6 +380,7 @@
     f.elements.allowDrop.checked = !!c.allowDrop;
     f.elements.allowCall.checked = !!c.allowCall;
     f.elements.denyTables.value = (c.denyTables || []).join('\n');
+    f.elements.denyTableData.value = (c.denyTableData || []).join('\n');
     f.elements.maskColumns.value = (c.maskColumns || []).join('\n');
     const limits = c.limits || {};
     for (const k of ['maxRows', 'queryTimeoutSeconds', 'maxAffectedRows']) {
@@ -523,6 +524,7 @@
       allowDrop: f.elements.allowDrop.checked,
       allowCall: f.elements.allowCall.checked,
       denyTables: lines(f.elements.denyTables.value),
+      denyTableData: lines(f.elements.denyTableData.value),
       maskColumns: lines(f.elements.maskColumns.value),
       limits,
     });
@@ -647,6 +649,7 @@
     if (c.requireReadOnlyGrants) extras.push('refuses accounts that can write');
     add('Access', accessLabel(c.access) + (extras.length ? ' · ' + extras.join(', ') : ''));
     if (c.denyTables.length) add('Hidden tables', c.denyTables.join(', '));
+    if (c.denyTableData.length) add('Tables with hidden rows', c.denyTableData.join(', '));
     if (c.maskColumns.length) add('Masked columns', c.maskColumns.join(', '));
     $('#summary-config').textContent = state.configPath;
   }

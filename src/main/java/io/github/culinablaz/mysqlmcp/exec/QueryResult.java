@@ -31,8 +31,39 @@ public record QueryResult(List<ColumnInfo> columns, List<List<Object>> rows, boo
         List<String> masked = maskedColumns();
         return masked.isEmpty() ? null : "*** marks values this connection hides (maskColumns: "
                 + String.join(", ", masked) + "). They exist in the database; only the user can change the "
-                + "connection's settings.";
+                + "connection's settings, in the setup page or the config file.";
     }
+
+    /**
+     * Explains cut text and how to read the rest, or {@code null} when nothing was cut. Agents that
+     * were not told ask for pieces longer than the limit, which are cut again.
+     */
+    public String cutNote() {
+        List<ColumnInfo> cut = columns.stream().filter(c -> c.cutAt() > 0).toList();
+        if (cut.isEmpty()) {
+            return null;
+        }
+        int n = cut.get(0).cutAt();
+        String name = cut.get(0).name();
+        String col = SIMPLE_NAME.matcher(name).matches() ? name : "<column>";
+        return "Text over " + n + " characters was cut (" + String.join(", ", cut.stream().map(ColumnInfo::name).toList())
+                + "). To read the rest, select the next pieces as columns of one query: SUBSTRING(" + col + ", "
+                + (n + 1) + ", " + n + "), SUBSTRING(" + col + ", " + (2 * n + 1) + ", " + n + "), and so on.";
+    }
+
+    /** The notes that go with the rows: masked values, then cut text. */
+    public List<String> notes() {
+        List<String> notes = new ArrayList<>(2);
+        if (maskNote() != null) {
+            notes.add(maskNote());
+        }
+        if (cutNote() != null) {
+            notes.add(cutNote());
+        }
+        return notes;
+    }
+
+    private static final java.util.regex.Pattern SIMPLE_NAME = java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
 
     /** Structured content shaped as {@code {columns, rows, truncated, rowCount, elapsedMs}}. */
     public Map<String, Object> toStructured() {
@@ -49,8 +80,9 @@ public record QueryResult(List<ColumnInfo> columns, List<List<Object>> rows, boo
         out.put("truncated", truncated);
         out.put("rowCount", rows.size());
         out.put("elapsedMs", elapsedMs);
-        if (maskNote() != null) {
-            out.put("note", maskNote());
+        List<String> notes = notes();
+        if (!notes.isEmpty()) {
+            out.put("note", String.join(" ", notes));
         }
         return out;
     }
