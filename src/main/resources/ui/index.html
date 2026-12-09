@@ -23,7 +23,7 @@
 
   <nav class="tabs" id="tabs" hidden>
     <button class="tab active" data-view="connections" type="button">Connections</button>
-    <button class="tab" data-view="editor" type="button">Editor setup</button>
+    <button class="tab" data-view="editor" type="button">Editors</button>
     <button class="tab" data-view="settings" type="button">Settings</button>
   </nav>
 
@@ -71,49 +71,26 @@
         <button class="btn primary" id="empty-add-btn" type="button">Add a connection</button>
       </div>
       <div class="cards" id="cards"></div>
-      <p class="footnote muted" id="config-path"></p>
+      <div class="later">
+        <p><b>Later:</b> to add or change a connection, ask your agent to <i>open the MySQL setup</i>, or run this in a terminal:</p>
+        <div class="copy-row"><code class="code-inline" id="setup-command"></code><button class="btn small" data-copy="setup-command" type="button">Copy</button></div>
+        <p class="footnote muted" id="config-path"></p>
+      </div>
     </section>
 
     <section class="view" id="view-editor" hidden>
       <div class="view-head">
         <div>
-          <h1>Editor setup</h1>
-          <p class="muted">Point your AI editor at this server. After changing the editor's settings, restart the <code>mysql</code> server in the editor.</p>
+          <h1>Editors</h1>
+          <p class="muted">Add this server to the AI tools you use, then restart the tool or reload its MCP servers.</p>
         </div>
       </div>
-      <div class="panel">
-        <div class="panel-head">
-          <h2>Cursor</h2>
-          <span class="badge" id="cursor-status"></span>
-        </div>
-        <p class="muted">Adds a <code>mysql</code> entry to <code id="cursor-file"></code>, keeping your other servers. The old file is kept as <code>mcp.json.bak</code>.</p>
-        <div class="row-actions">
-          <button class="btn primary" id="cursor-btn" type="button">Add to Cursor</button>
-          <button class="btn" data-copy="cursor-snippet" type="button">Copy JSON</button>
-        </div>
-        <pre class="code" id="cursor-snippet"></pre>
-      </div>
-      <div class="panel">
-        <div class="panel-head"><h2>Claude Code</h2></div>
-        <p class="muted">Run this once in a terminal:</p>
-        <div class="row-actions">
-          <button class="btn" data-copy="claude-command" type="button">Copy command</button>
-        </div>
-        <pre class="code" id="claude-command"></pre>
-        <p class="muted small">Then allow the read tools (<code>mcp__mysql__run_query</code>, <code>mcp__mysql__search_objects</code>, <code>mcp__mysql__describe_table</code>, <code>mcp__mysql__explain_query</code>, <code>mcp__mysql__list_connections</code>, <code>mcp__mysql__open_setup</code>) and keep the write tools on ask.</p>
-      </div>
-      <div class="panel" id="launcher-panel">
-        <div class="panel-head">
-          <h2>App launcher</h2>
-          <span class="badge" id="launcher-status"></span>
-        </div>
-        <p class="muted" id="launcher-text"></p>
-        <div class="row-actions">
-          <button class="btn primary" id="launcher-add" type="button">Add to app launcher</button>
-          <button class="btn" id="launcher-remove" type="button">Remove</button>
-        </div>
-        <p class="muted small" id="launcher-location"></p>
-      </div>
+      <div class="panel editor-list" id="editor-list"></div>
+      <details class="advanced">
+        <summary>Another tool, or set it up by hand</summary>
+        <p class="muted">Any MCP client can start the server with this command (stdio transport):</p>
+        <div class="copy-row"><pre class="code" id="editor-command"></pre><button class="btn small" data-copy="editor-command" type="button">Copy</button></div>
+      </details>
     </section>
 
     <section class="view" id="view-change" hidden>
@@ -147,26 +124,29 @@
       <div class="view-head">
         <div>
           <h1>Settings</h1>
-          <p class="muted">Limits apply to every connection unless the connection sets its own.</p>
+          <p class="muted">These apply to every connection.</p>
         </div>
       </div>
       <form class="panel" id="settings-form" autocomplete="off">
-        <h2>Limits</h2>
-        <div class="grid">
-          <label>Max rows per query<input type="number" min="1" max="10000" name="maxRows"></label>
-          <label>Query timeout (seconds)<input type="number" min="1" max="3600" name="queryTimeoutSeconds"></label>
-          <label>Max text per cell (characters)<input type="number" min="10" name="maxCellChars"></label>
-          <label>Max response size (KB)<input type="number" min="1" max="10240" name="maxResponseKb"></label>
-          <label>Lock wait timeout (seconds)<input type="number" min="1" max="3600" name="lockWaitTimeoutSeconds"></label>
-          <label>Max rows a write may change<input type="number" min="1" name="maxAffectedRows"></label>
-        </div>
+        <h2>Agent</h2>
+        <label class="check"><input type="checkbox" name="agentProposals"> Let the agent propose connections</label>
+        <p class="hint">The agent can fill in a connection for you. This page then opens with its suggestion, and nothing is saved until you check it, type the password and save. The agent never sees passwords.</p>
         <h2>Audit log</h2>
         <label class="check"><input type="checkbox" name="auditEnabled"> Write one line per tool call</label>
         <label class="check"><input type="checkbox" name="logSql"> Include the SQL text</label>
         <label>Log file<input type="text" name="auditFile" spellcheck="false"></label>
-        <h2>Agent</h2>
-        <label class="check"><input type="checkbox" name="agentProposals"> Let the agent propose connections</label>
-        <p class="hint">The agent can always open this page. With this on, it can also fill in a connection for you: the page opens with its suggestion, and nothing is saved until you check it, type the password and save. The agent never sees passwords.</p>
+        <details class="advanced">
+          <summary>Limits for every connection</summary>
+          <div class="grid">
+            <label>Max rows per query<input type="number" min="1" max="10000" name="maxRows"></label>
+            <label>Query timeout (seconds)<input type="number" min="1" max="3600" name="queryTimeoutSeconds"></label>
+            <label>Max text per cell (characters)<input type="number" min="10" name="maxCellChars"></label>
+            <label>Max response size (KB)<input type="number" min="1" max="10240" name="maxResponseKb"></label>
+            <label>Lock wait timeout (seconds)<input type="number" min="1" max="3600" name="lockWaitTimeoutSeconds"></label>
+            <label>Max rows a write may change<input type="number" min="1" name="maxAffectedRows"></label>
+          </div>
+          <p class="hint">A connection can set its own under Edit › Access › Privacy and limits.</p>
+        </details>
         <div class="row-actions end"><button class="btn primary" type="submit">Save settings</button></div>
       </form>
     </section>
@@ -186,53 +166,56 @@
         <label class="check confirm" id="proposal-confirm-row" hidden><input type="checkbox" id="proposal-confirm"> I checked the highlighted changes</label>
       </section>
       <ol class="stepper" id="stepper">
-        <li data-step="0">Server</li>
-        <li data-step="1">Sign-in</li>
-        <li data-step="2">Databases</li>
-        <li data-step="3">Access</li>
-        <li data-step="4">Review</li>
+        <li data-step="0">Connect</li>
+        <li data-step="1">Databases</li>
+        <li data-step="2">Access</li>
+        <li data-step="3">Review</li>
       </ol>
 
       <div class="step" data-step="0">
-        <label>Name<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" placeholder="staging" spellcheck="false">
-          <span class="hint">What the agent sees and asks for. Letters, digits, - and _.</span></label>
-        <label>Description<input name="description" placeholder="Staging replica, read only"></label>
-        <label class="check"><input type="checkbox" name="useTunnel"> Reach it through a tunnel command <span class="hint inline">(kubectl port-forward, ssh -L, cloud-sql-proxy…)</span></label>
+        <div class="grid two-one">
+          <label>Name<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" placeholder="staging" spellcheck="false">
+            <span class="hint">What the agent sees and asks for.</span></label>
+          <label>Description<input name="description" placeholder="Staging replica"></label>
+        </div>
         <div class="grid two-one" id="direct-row">
           <label>Host<input name="host" required placeholder="127.0.0.1" spellcheck="false"></label>
           <label>Port<input name="port" type="number" min="1" max="65535" value="3306"></label>
         </div>
         <label id="tunnel-row" hidden>Tunnel command<input name="tunnel" required maxlength="1000" spellcheck="false" autocomplete="off" placeholder="kubectl port-forward -n db svc/mysql {port}:3306">
-          <span class="hint">Put {port} where the local port goes; the server picks a free one. The command starts when the connection is first used and stops after 15 idle minutes. It runs without a shell, so pipes and &amp;&amp; don't work.</span></label>
-        <label>Encryption (TLS)
-          <select name="sslMode">
-            <option value="PREFERRED">Preferred: use TLS when the server offers it</option>
-            <option value="REQUIRED">Required</option>
-            <option value="VERIFY_CA">Required, verify the certificate</option>
-            <option value="VERIFY_IDENTITY">Required, verify certificate and host name</option>
-            <option value="DISABLED">Off</option>
-          </select>
-        </label>
-        <label class="check"><input type="checkbox" name="allowPublicKeyRetrieval"> Allow public key retrieval <span class="hint inline">(only for local Docker databases without TLS)</span></label>
+          <span class="hint">Put {port} where the local port goes; the server picks a free one. It starts on first use and stops after 15 idle minutes. No shell, so pipes and &amp;&amp; don't work.</span></label>
+        <label class="check small-check"><input type="checkbox" name="useTunnel"> Reach it through a tunnel command <span class="hint inline">(kubectl port-forward, ssh -L, cloud-sql-proxy…)</span></label>
+        <div class="grid">
+          <label>User<input name="user" required spellcheck="false" autocomplete="off"></label>
+          <label>Password<input name="password" type="password" autocomplete="new-password" spellcheck="false"></label>
+        </div>
+        <p class="hint" id="password-hint"></p>
+        <div class="row-actions"><button class="btn" type="button" id="test-btn">Test connection</button></div>
+        <div class="result" id="test-result" hidden></div>
+        <details class="advanced" id="connect-more">
+          <summary>More options: password storage, encryption</summary>
+          <fieldset class="choices compact" id="storage">
+            <legend>Where to keep the password</legend>
+            <label class="choice" data-mode="file"><input type="radio" name="storage" value="file"><span><b>Save it on this computer</b><small>In its own file next to the config, readable only by your user account (like ~/.pgpass). Recommended.</small></span></label>
+            <label class="choice" data-mode="env"><input type="radio" name="storage" value="env"><span><b>Environment variable</b><small>Your editor must start the server with it set.</small></span></label>
+            <label class="choice" data-mode="keep" hidden><input type="radio" name="storage" value="keep"><span><b>Keep the current setting</b><small id="keep-detail"></small></span></label>
+            <label class="choice" data-mode="none"><input type="radio" name="storage" value="none"><span><b>No password</b><small>For accounts without one.</small></span></label>
+          </fieldset>
+          <label id="env-name-row" hidden>Variable name<input name="envName" placeholder="MYSQL_STAGING_PASSWORD" spellcheck="false"></label>
+          <label>Encryption (TLS)
+            <select name="sslMode">
+              <option value="PREFERRED">Preferred: use TLS when the server offers it</option>
+              <option value="REQUIRED">Required</option>
+              <option value="VERIFY_CA">Required, verify the certificate</option>
+              <option value="VERIFY_IDENTITY">Required, verify certificate and host name</option>
+              <option value="DISABLED">Off</option>
+            </select>
+          </label>
+          <label class="check"><input type="checkbox" name="allowPublicKeyRetrieval"> Allow public key retrieval <span class="hint inline">(only for local Docker databases without TLS)</span></label>
+        </details>
       </div>
 
       <div class="step" data-step="1" hidden>
-        <label>User<input name="user" required spellcheck="false" autocomplete="off"></label>
-        <label>Password<input name="password" type="password" autocomplete="new-password" spellcheck="false">
-          <span class="hint" id="password-hint"></span></label>
-        <fieldset class="choices" id="storage">
-          <legend>Where to keep the password</legend>
-          <label class="choice" data-mode="file"><input type="radio" name="storage" value="file"><span><b>Save it on this computer</b><small>In its own file next to the config, readable only by your user account (like ~/.pgpass). Recommended.</small></span></label>
-          <label class="choice" data-mode="env"><input type="radio" name="storage" value="env"><span><b>Environment variable</b><small>Your editor must start the server with it set.</small></span></label>
-          <label class="choice" data-mode="keep" hidden><input type="radio" name="storage" value="keep"><span><b>Keep the current setting</b><small id="keep-detail"></small></span></label>
-          <label class="choice" data-mode="none"><input type="radio" name="storage" value="none"><span><b>No password</b><small>For accounts without one.</small></span></label>
-        </fieldset>
-        <label id="env-name-row" hidden>Variable name<input name="envName" placeholder="MYSQL_STAGING_PASSWORD" spellcheck="false"></label>
-        <div class="row-actions"><button class="btn" type="button" id="test-btn">Test connection</button></div>
-        <div class="result" id="test-result" hidden></div>
-      </div>
-
-      <div class="step" data-step="2" hidden>
         <label>Default database<input name="database" list="schema-list" placeholder="none: the agent writes schema.table" spellcheck="false">
           <span class="hint">Used for table names without a schema. Leave empty to cover the whole server.</span></label>
         <datalist id="schema-list"></datalist>
@@ -244,7 +227,7 @@
         </fieldset>
       </div>
 
-      <div class="step" data-step="3" hidden>
+      <div class="step" data-step="2" hidden>
         <fieldset class="choices">
           <legend>What the agent may do</legend>
           <label class="choice"><input type="radio" name="access" value="read-only"><span><b>Read only</b><small>Queries, search and explain. Recommended.</small></span></label>
@@ -258,9 +241,8 @@
         <details class="advanced">
           <summary>Privacy and limits</summary>
           <label>Block the rows of these tables; their columns stay visible (one per line, * allowed)<textarea name="denyTableData" rows="2" placeholder="*.payment_methods" spellcheck="false"></textarea></label>
-          <label class="check"><input type="checkbox" name="maskSecrets"> Mask columns that look like secrets (password, token, api_key, secret, pin, …)</label>
-          <label>Also mask these columns (column names, one per line, * allowed; they apply in every table)<textarea name="maskColumns" rows="2" placeholder="email&#10;*_iban" spellcheck="false"></textarea></label>
-          <p class="hint">Masked columns show as *** and can't be used in WHERE, ORDER BY or joins.</p>
+          <label>Mask these columns (column names, one per line, * allowed; they apply in every table)<textarea name="maskColumns" rows="2" placeholder="email&#10;*_iban" spellcheck="false"></textarea></label>
+          <p class="hint">Masked columns show as *** and can't be used in WHERE, ORDER BY or joins. Not sure what to put here? Ask your agent to review this connection for secrets: it looks at column names only and proposes both lists for you to approve.</p>
           <div class="grid">
             <label>Max rows per query<input type="number" min="1" max="10000" name="limit_maxRows" placeholder="default"></label>
             <label>Query timeout (s)<input type="number" min="1" max="3600" name="limit_queryTimeoutSeconds" placeholder="default"></label>
@@ -270,7 +252,7 @@
         </details>
       </div>
 
-      <div class="step" data-step="4" hidden>
+      <div class="step" data-step="3" hidden>
         <dl class="summary" id="summary"></dl>
         <p class="hint">Saving writes <code id="summary-config"></code> (the previous version is kept as a .bak file). The password itself goes into its own file, not into the config.</p>
       </div>

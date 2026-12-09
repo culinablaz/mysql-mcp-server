@@ -34,13 +34,13 @@ class UiApiTest {
 
     private Path config;
     private Path secrets;
-    private Path cursor;
+    private Path home;
 
     @BeforeEach
     void paths() {
         config = dir.resolve("conf").resolve("config.yaml");
         secrets = dir.resolve("conf").resolve("secrets");
-        cursor = dir.resolve("home").resolve(".cursor").resolve("mcp.json");
+        home = dir.resolve("home");
     }
 
     private UiApi api() {
@@ -49,7 +49,7 @@ class UiApiTest {
 
     private UiApi api(Map<String, String> env) {
         return new UiApi(ConfigDocument.load(config), new SecretResolver(env, Duration.ofSeconds(5), w -> { }),
-                new ClientSetup("/opt/jdk/bin/java", "/tools/mysql-mcp-server.jar", config, cursor));
+                new ClientSetup("/opt/jdk/bin/java", "/tools/mysql-mcp-server.jar", config, ClientSetupTest.host(home)));
     }
 
     private static Map<String, Object> connection(String name) {
@@ -228,6 +228,26 @@ class UiApiTest {
     }
 
     @Test
+    void aSavedFileWrittenAnotherWayIsStillTheSameFile() throws Exception {
+        api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
+        String other = "file:" + secrets.resolve("..").resolve("secrets").resolve("staging");
+        Files.writeString(config, configText() + """
+                  copy:
+                    host: 127.0.0.1
+                    user: root
+                    password: "%s"
+                """.formatted(other));
+        String state = JsonMapper.builder().build().writeValueAsString(api().state());
+        assertThat(state.split("\"managed\":true", -1)).hasSize(2); // staging only: copy is not named after its file
+
+        // The file is still used by "copy", so deleting "staging" keeps it.
+        api().deleteConnection("staging");
+        assertThat(secrets.resolve("staging")).exists();
+        api().deleteConnection("copy");
+        assertThat(secrets.resolve("staging")).doesNotExist();
+    }
+
+    @Test
     void passwordFilesOutsideTheSecretsFolderAreNeverDeleted() throws Exception {
         Path mine = dir.resolve("my-password");
         Files.writeString(mine, "pw");
@@ -340,20 +360,13 @@ class UiApiTest {
     }
 
     @Test
-    void writesTheSecretMaskSettingOnlyWhenItIsTurnedOff() throws Exception {
+    void writesOnlyTheMasksTheUserGave() throws Exception {
         Map<String, Object> c = connection("m");
         c.put("maskSecrets", true);
         c.put("maskColumns", List.of("email"));
         api().saveConnection("m", body(c, "none", "", null));
         assertThat(ConfigDocument.load(config).connections().get("m")).isEqualTo(Map.of(
                 "host", "db.internal", "user", "reader", "access", "read-only", "maskColumns", List.of("email")));
-        assertThat(loadConfig().connections().get("m").maskColumns()).contains("*password*", "token", "email");
-
-        c.put("maskSecrets", false);
-        api().saveConnection("m", body(c, "none", "", "m"));
-        assertThat(ConfigDocument.load(config).connections().get("m")).isEqualTo(Map.of(
-                "host", "db.internal", "user", "reader", "access", "read-only", "maskSecrets", false,
-                "maskColumns", List.of("email")));
         assertThat(loadConfig().connections().get("m").maskColumns()).containsExactly("email");
     }
 
@@ -424,11 +437,12 @@ class UiApiTest {
     // ---------------------------------------------------------------- editor setup
 
     @Test
-    void cursorSetupKeepsOtherServersAndABackup() throws Exception {
+    void addsTheServerToAnEditorWithTheConfigItEdits() throws Exception {
+        Path cursor = home.resolve(".cursor").resolve("mcp.json");
         Files.createDirectories(cursor.getParent());
         Files.writeString(cursor, "{\"mcpServers\": {\"other\": {\"command\": \"x\"}}, \"keep\": 1}");
 
-        api().writeCursor();
+        Map<String, Object> described = api().editor("cursor", Map.of("action", "add"));
 
         Map<?, ?> written = JsonMapper.builder().build().readValue(cursor.toFile(), Map.class);
         Map<?, ?> servers = (Map<?, ?>) written.get("mcpServers");
@@ -438,25 +452,36 @@ class UiApiTest {
         assertThat(args).containsSubsequence("-jar", "/tools/mysql-mcp-server.jar", "--config",
                 config.toAbsolutePath().toString());
         assertThat(cursor.resolveSibling("mcp.json.bak")).exists();
-        @SuppressWarnings("unchecked")
-        Map<String, Object> client = (Map<String, Object>) api().state().get("client");
-        assertThat(client.get("cursorConfigured")).isEqualTo(true);
+        assertThat(described.get("clients").toString()).contains("id=cursor, label=Cursor, found=true, state=added");
     }
 
     @Test
-    void refusesToRewriteABrokenCursorFile() throws Exception {
+    void editorErrorsComeBackAsMessages() throws Exception {
+        Path cursor = home.resolve(".cursor").resolve("mcp.json");
         Files.createDirectories(cursor.getParent());
         Files.writeString(cursor, "{ not json");
 
-        assertThatThrownBy(() -> api().writeCursor()).hasMessageContaining("not valid JSON");
+        assertThatThrownBy(() -> api().editor("cursor", Map.of("action", "add")))
+                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("not valid JSON");
         assertThat(Files.readString(cursor)).isEqualTo("{ not json");
+        assertThatThrownBy(() -> api().editor("emacs", Map.of("action", "add")))
+                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("Unknown editor");
     }
 
     @Test
-    void claudeCommandQuotesPathsWithSpaces() {
-        ClientSetup setup = new ClientSetup("/Library/Java/My JDK/bin/java", "/tools/it's.jar", config, cursor);
-        assertThat((String) setup.describe().get("claudeCommand"))
-                .startsWith("claude mcp add mysql -s user -- '/Library/Java/My JDK/bin/java' -Xmx64m")
-                .contains("'/tools/it'\\''s.jar'");
+    void editorsNeedTheServerToRunFromItsJar() {
+        UiApi fromClasses = new UiApi(ConfigDocument.load(config), new SecretResolver(),
+                new ClientSetup("java", ClientSetup.PLACEHOLDER_JAR, config, ClientSetupTest.host(home)));
+        assertThatThrownBy(() -> fromClasses.editor("cursor", Map.of("action", "add")))
+                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("from its jar");
+        assertThat(home.resolve(".cursor")).doesNotExist();
+    }
+
+    @Test
+    void theStateTellsHowToComeBackLater() {
+        ClientSetup setup = new ClientSetup("/Library/Java/My JDK/bin/java", "/tools/it's.jar", config,
+                ClientSetupTest.host(home));
+        assertThat((String) setup.describe().get("setupCommand"))
+                .startsWith("'/Library/Java/My JDK/bin/java' -jar '/tools/it'\\''s.jar' --ui --config ");
     }
 }

@@ -1,6 +1,8 @@
 package io.github.culinablaz.mysqlmcp.ui;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -9,38 +11,94 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import io.github.culinablaz.mysqlmcp.app.Main;
 import io.github.culinablaz.mysqlmcp.config.FilePermissions;
+import io.github.culinablaz.mysqlmcp.db.Tunnel;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.json.JsonReadFeature;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Editor setup: the command an MCP client should run, as a Cursor {@code mcp.json} entry and a
- * Claude Code command. It uses the absolute path of the running {@code java}, so clients started
- * from the Dock (which do not see the shell's PATH) still find it.
+ * Editor setup: adds this server to the AI tools on this computer (Claude Code, Cursor, VS Code,
+ * GitHub Copilot CLI, Codex, Claude Desktop), or removes it again. Each gets the absolute path of the
+ * running {@code java}, so tools started from the Dock or Start menu (which do not see the shell's
+ * PATH) still find it. Another server that happens to be called {@value #SERVER_NAME} is never
+ * replaced or removed without the user asking for it.
  */
 final class ClientSetup {
 
     static final String SERVER_NAME = "mysql";
     static final String PLACEHOLDER_JAR = "/path/to/mysql-mcp-server.jar";
     private static final List<String> JVM_FLAGS = List.of("-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1");
-    private static final JsonMapper JSON = JsonMapper.builder().build();
+    /** Tools Claude Code may run without asking: they read, or open the setup page where the user decides. */
+    static final List<String> CLAUDE_ALLOWED = List.of("list_connections", "search_objects", "describe_table",
+            "run_query", "explain_query", "open_setup", "propose_connection");
+    private static final JsonMapper JSON = JsonMapper.builder()
+            .enable(JsonReadFeature.ALLOW_JAVA_COMMENTS, JsonReadFeature.ALLOW_TRAILING_COMMA).build();
     private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
     };
+
+    enum Os { LINUX, MAC, WINDOWS, OTHER }
+
+    /** Runs a command with the given standard input; returns its exit code and output. */
+    @FunctionalInterface
+    interface Runner {
+        Result run(List<String> command, String stdin) throws IOException, InterruptedException;
+
+        record Result(int exitCode, String output) {
+        }
+    }
+
+    /** Where the editors keep their settings and how to run their command-line tools; replaced in tests. */
+    record Host(Path home, Os os, Map<String, String> env, Function<String, Path> which, Runner runner) {
+
+        static Host current() {
+            return new Host(Path.of(System.getProperty("user.home")), ClientSetup.os(System.getProperty("os.name", "")),
+                    System.getenv(), Tunnel::which, ClientSetup::exec);
+        }
+
+        /** The per-user settings folder: Application Support, AppData\Roaming or XDG_CONFIG_HOME. */
+        Path appData() {
+            return switch (os) {
+                case MAC -> home.resolve("Library").resolve("Application Support");
+                case WINDOWS -> env.get("APPDATA") != null && !env.get("APPDATA").isBlank() ? Path.of(env.get("APPDATA"))
+                        : home.resolve("AppData").resolve("Roaming");
+                default -> env.get("XDG_CONFIG_HOME") != null && !env.get("XDG_CONFIG_HOME").isBlank()
+                        ? Path.of(env.get("XDG_CONFIG_HOME")) : home.resolve(".config");
+            };
+        }
+
+        Path envOr(String var, Path fallback) {
+            String v = env.get(var);
+            return v == null || v.isBlank() ? fallback : Path.of(v);
+        }
+    }
+
+    private enum Kind { JSON_FILE, CODEX_TOML, CLAUDE_CLI }
+
+    /** One AI tool: where its MCP servers are listed and what an entry looks like there. */
+    private record Client(String id, String label, Kind kind, Path file, String key, Map<String, Object> extra,
+            Path folder, String program) {
+    }
 
     private final String java;
     private final String jar;
     private final Path config;
-    private final Path cursorFile;
+    private final Host host;
 
-    ClientSetup(String java, String jar, Path config, Path cursorFile) {
+    ClientSetup(String java, String jar, Path config, Host host) {
         this.java = java;
         this.jar = jar;
         this.config = config;
-        this.cursorFile = cursorFile;
+        this.host = host;
     }
 
     static ClientSetup detect(Path config) {
@@ -54,8 +112,21 @@ final class ClientSetup {
         } catch (URISyntaxException | RuntimeException e) {
             // Keep the placeholder; the UI shows it.
         }
-        return new ClientSetup(java, jar, config.toAbsolutePath(),
-                Path.of(System.getProperty("user.home"), ".cursor", "mcp.json"));
+        return new ClientSetup(java, jar, config.toAbsolutePath(), Host.current());
+    }
+
+    static Os os(String osName) {
+        String os = osName.toLowerCase(Locale.ROOT);
+        if (os.startsWith("windows")) {
+            return Os.WINDOWS;
+        }
+        if (os.startsWith("mac")) {
+            return Os.MAC;
+        }
+        if (os.contains("linux") || os.contains("bsd")) {
+            return Os.LINUX;
+        }
+        return Os.OTHER;
     }
 
     List<String> args() {
@@ -64,83 +135,415 @@ final class ClientSetup {
         return args;
     }
 
-    /** The arguments that open the setup page for the same config, as an app launcher runs them. */
-    List<String> uiArgs() {
-        List<String> args = new ArrayList<>(JVM_FLAGS);
-        args.addAll(List.of("-jar", jar, "--ui", "--config", config.toString()));
-        return args;
+    /** The terminal command that opens the setup page for this config. */
+    String setupCommand() {
+        return shell(java) + " -jar " + shell(jar) + " --ui --config " + shell(config.toString());
     }
 
-    String java() {
-        return java;
+    private List<Client> clients() {
+        Path home = host.home();
+        Path copilot = host.envOr("COPILOT_HOME", home.resolve(".copilot"));
+        Path codex = host.envOr("CODEX_HOME", home.resolve(".codex"));
+        Path vscode = host.appData().resolve("Code").resolve("User");
+        Path desktop = host.appData().resolve("Claude");
+        return List.of(
+                new Client("claude-code", "Claude Code", Kind.CLAUDE_CLI, home.resolve(".claude.json"), "mcpServers",
+                        Map.of("type", "stdio"), home.resolve(".claude"), "claude"),
+                new Client("cursor", "Cursor", Kind.JSON_FILE, home.resolve(".cursor").resolve("mcp.json"),
+                        "mcpServers", Map.of(), home.resolve(".cursor"), null),
+                new Client("vscode", "VS Code (GitHub Copilot)", Kind.JSON_FILE, vscode.resolve("mcp.json"), "servers",
+                        Map.of("type", "stdio"), vscode, null),
+                new Client("copilot-cli", "GitHub Copilot CLI", Kind.JSON_FILE, copilot.resolve("mcp-config.json"),
+                        "mcpServers", Map.of("type", "local", "tools", List.of("*")), copilot, "copilot"),
+                new Client("codex", "Codex", Kind.CODEX_TOML, codex.resolve("config.toml"), null, Map.of(), codex,
+                        "codex"),
+                new Client("claude-desktop", "Claude Desktop", Kind.JSON_FILE,
+                        desktop.resolve("claude_desktop_config.json"), "mcpServers", Map.of(), desktop, null));
     }
 
-    /** Whether the server runs from its jar, so there is a command to point a launcher at. */
+    private Client client(String id) {
+        return clients().stream().filter(c -> c.id().equals(id)).findFirst()
+                .orElseThrow(() -> new IllegalArgumentException("Unknown editor: " + id));
+    }
+
+    /** What the setup page shows: each tool, whether it is here, and whether this server is added to it. */
+    Map<String, Object> describe() {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("serverName", SERVER_NAME);
+        out.put("fromJar", fromJar());
+        out.put("setupCommand", setupCommand());
+        out.put("command", shell(java) + " " + String.join(" ", args().stream().map(ClientSetup::shell).toList()));
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (Client c : clients()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", c.id());
+            row.put("label", c.label());
+            row.put("found", found(c));
+            row.put("state", state(c));
+            row.put("where", c.kind() == Kind.CLAUDE_CLI ? "claude mcp (user scope)" : c.file().toString());
+            row.put("manual", manual(c));
+            if (c.kind() == Kind.CLAUDE_CLI && program(c) == null) {
+                row.put("cannotAdd", "The claude command was not found. Run the command below in a terminal.");
+            }
+            list.add(row);
+        }
+        out.put("clients", list);
+        return out;
+    }
+
+    /** Whether the server runs from its jar, so editors have something to start. */
     boolean fromJar() {
         return jar.endsWith(".jar") && !jar.equals(PLACEHOLDER_JAR);
     }
 
-    Map<String, Object> describe() {
-        Map<String, Object> out = new LinkedHashMap<>();
-        out.put("serverName", SERVER_NAME);
-        out.put("java", java);
-        out.put("jar", jar);
-        out.put("cursorFile", cursorFile.toString());
-        out.put("cursorConfigured", cursorConfigured());
-        out.put("cursorSnippet", JSON.writerWithDefaultPrettyPrinter().writeValueAsString(
-                Map.of("mcpServers", Map.of(SERVER_NAME, entry()))));
-        out.put("claudeCommand", "claude mcp add " + SERVER_NAME + " -s user -- " + shell(java) + " "
-                + String.join(" ", args().stream().map(ClientSetup::shell).toList()));
-        return out;
+    private boolean found(Client c) {
+        return Files.isDirectory(c.folder()) || (c.program() != null && program(c) != null);
     }
 
-    private Map<String, Object> entry() {
+    private Path program(Client c) {
+        return c.program() == null ? null : host.which().apply(c.program());
+    }
+
+    /** {@code added} (as this server would write it), {@code outdated} (ours, older paths), {@code other}, {@code none}. */
+    String state(String id) {
+        return state(client(id));
+    }
+
+    private String state(Client c) {
+        try {
+            if (c.kind() == Kind.CODEX_TOML) {
+                String block = tomlBlock(read(c.file()));
+                if (block == null) {
+                    return "none";
+                }
+                return block.strip().equals(tomlEntry().strip()) ? "added"
+                        : block.contains("mysql-mcp-server") ? "outdated" : "other";
+            }
+            Object servers = readJson(c.file()).get(c.key());
+            if (!(servers instanceof Map<?, ?> map) || !map.containsKey(SERVER_NAME)) {
+                return "none";
+            }
+            if (!(map.get(SERVER_NAME) instanceof Map<?, ?> e)) {
+                return "other";
+            }
+            if (java.equals(e.get("command")) && args().equals(e.get("args"))) {
+                return "added";
+            }
+            return String.valueOf(e.get("args")).contains("mysql-mcp-server") ? "outdated" : "other";
+        } catch (IOException | JacksonException e) {
+            return "none";
+        }
+    }
+
+    private Map<String, Object> entry(Client c) {
         Map<String, Object> entry = new LinkedHashMap<>();
+        if (c.extra().containsKey("type")) {
+            entry.put("type", c.extra().get("type"));
+        }
         entry.put("command", java);
         entry.put("args", args());
+        if (c.extra().containsKey("tools")) {
+            entry.put("tools", c.extra().get("tools"));
+        }
         return entry;
     }
 
-    boolean cursorConfigured() {
-        try {
-            Object servers = readCursor().get("mcpServers");
-            return servers instanceof Map<?, ?> map && entry().equals(map.get(SERVER_NAME));
-        } catch (IOException | JacksonException e) {
-            return false;
+    /** The arguments of {@code claude} that add this server for the user (stdio, every project). */
+    private List<String> claudeAdd() {
+        List<String> out = new ArrayList<>(List.of("mcp", "add", "-s", "user", SERVER_NAME, "--", java));
+        out.addAll(args());
+        return out;
+    }
+
+    private String manual(Client c) {
+        return switch (c.kind()) {
+            case CLAUDE_CLI -> "claude " + String.join(" ", claudeAdd().stream().map(ClientSetup::shell).toList());
+            case CODEX_TOML -> tomlEntry();
+            case JSON_FILE -> JSON.writerWithDefaultPrettyPrinter().writeValueAsString(
+                    Map.of(c.key(), Map.of(SERVER_NAME, entry(c))));
+        };
+    }
+
+    // ---------------------------------------------------------------- add and remove
+
+    /**
+     * Adds this server to the tool, or replaces an older entry of it. Another server of the same name is
+     * replaced only with {@code replaceOther}. For Claude Code, {@code allowReadTools} also lets it run
+     * the read tools without asking and keeps its file tools out of the password folder.
+     */
+    void add(String id, boolean replaceOther, boolean allowReadTools, Path secretsDir) throws IOException {
+        Client c = client(id);
+        if (state(c).equals("other") && !replaceOther) {
+            throw new IOException(c.label() + " already has a different server called '" + SERVER_NAME + "'.");
         }
+        switch (c.kind()) {
+            case JSON_FILE -> writeJson(c, true);
+            case CODEX_TOML -> writeToml(c, true);
+            case CLAUDE_CLI -> {
+                Path claude = program(c);
+                if (claude == null) {
+                    throw new IOException("The claude command was not found. Run the command shown in a terminal.");
+                }
+                // Not add-json with the entry on stdin: Claude Code refuses that when the page runs inside one
+                // of its sessions, which is where the agent opens it.
+                run(claude, List.of("mcp", "remove", "-s", "user", SERVER_NAME), null);
+                Runner.Result r = run(claude, claudeAdd(), null);
+                if (r.exitCode() != 0) {
+                    throw new IOException("claude mcp add failed: " + r.output().strip());
+                }
+                if (allowReadTools) {
+                    writeClaudePermissions(secretsDir, true);
+                }
+            }
+        }
+    }
+
+    /** Removes this server from the tool; another server of the same name is left alone. */
+    void remove(String id, Path secretsDir) throws IOException {
+        Client c = client(id);
+        String state = state(c);
+        if (state.equals("other")) {
+            throw new IOException("The '" + SERVER_NAME + "' server in " + c.label() + " is not this one; remove it there.");
+        }
+        switch (c.kind()) {
+            case JSON_FILE -> writeJson(c, false);
+            case CODEX_TOML -> writeToml(c, false);
+            case CLAUDE_CLI -> {
+                Path claude = program(c);
+                if (claude == null) {
+                    throw new IOException("The claude command was not found. Run: claude mcp remove -s user "
+                            + SERVER_NAME);
+                }
+                if (!state.equals("none")) {
+                    Runner.Result r = run(claude, List.of("mcp", "remove", "-s", "user", SERVER_NAME), null);
+                    if (r.exitCode() != 0) {
+                        throw new IOException("claude mcp remove failed: " + r.output().strip());
+                    }
+                }
+                writeClaudePermissions(secretsDir, false);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private void writeJson(Client c, boolean add) throws IOException {
+        Map<String, Object> root = readJsonOrFail(c.file());
+        Object servers = root.get(c.key());
+        Map<String, Object> map = servers instanceof Map<?, ?> m ? (Map<String, Object>) m : new LinkedHashMap<>();
+        if (add) {
+            map.put(SERVER_NAME, entry(c));
+        } else if (map.remove(SERVER_NAME) == null) {
+            return;
+        }
+        root.put(c.key(), map);
+        write(c.file(), JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n");
     }
 
     /**
-     * Adds or replaces the {@value #SERVER_NAME} entry in Cursor's global {@code mcp.json}, keeping
-     * every other server. The previous file is kept as {@code mcp.json.bak}.
+     * Adds or removes the {@code permissions} entries in {@code ~/.claude/settings.json}: the tools that
+     * may run without asking, and a deny rule that keeps Claude Code's own file tools out of the
+     * password folder (macOS and Linux; Windows paths in rules are not handled).
      */
     @SuppressWarnings("unchecked")
-    Path writeCursor() throws IOException {
-        Map<String, Object> root;
-        try {
-            root = readCursor();
-        } catch (JacksonException e) {
-            throw new IOException(cursorFile + " is not valid JSON; fix or remove it first");
+    private void writeClaudePermissions(Path secretsDir, boolean add) throws IOException {
+        Path settings = host.home().resolve(".claude").resolve("settings.json");
+        if (!add && !Files.exists(settings)) {
+            return;
         }
-        Object servers = root.get("mcpServers");
-        Map<String, Object> map = servers instanceof Map<?, ?> m ? (Map<String, Object>) m : new LinkedHashMap<>();
-        map.put(SERVER_NAME, entry());
-        root.put("mcpServers", map);
-        FilePermissions.createPrivateDirectories(cursorFile.getParent());
-        if (Files.exists(cursorFile)) {
-            Files.copy(cursorFile, cursorFile.resolveSibling("mcp.json.bak"), StandardCopyOption.REPLACE_EXISTING);
+        Map<String, Object> root = readJsonOrFail(settings);
+        Map<String, Object> perms = root.get("permissions") instanceof Map<?, ?> m ? (Map<String, Object>) m
+                : new LinkedHashMap<>();
+        List<String> allow = strings(perms.get("allow"));
+        List<String> deny = strings(perms.get("deny"));
+        List<String> ours = CLAUDE_ALLOWED.stream().map(t -> "mcp__" + SERVER_NAME + "__" + t).toList();
+        String denyRule = secretsDir == null || host.os() == Os.WINDOWS ? null : readRule(secretsDir);
+        allow.removeAll(ours);
+        deny.remove(denyRule);
+        if (add) {
+            allow.addAll(ours);
+            if (denyRule != null) {
+                deny.add(denyRule);
+            }
         }
-        Files.writeString(cursorFile, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n",
-                StandardCharsets.UTF_8);
-        return cursorFile;
+        putOrDrop(perms, "allow", allow);
+        putOrDrop(perms, "deny", deny);
+        if (perms.isEmpty()) {
+            root.remove("permissions");
+        } else {
+            root.put("permissions", perms);
+        }
+        write(settings, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n");
     }
 
-    private Map<String, Object> readCursor() throws IOException {
-        if (!Files.exists(cursorFile)) {
-            return new LinkedHashMap<>();
+    /** A Claude Code rule for every file under {@code dir}: {@code ~/} under the home folder, {@code //} otherwise. */
+    String readRule(Path dir) {
+        Path abs = dir.toAbsolutePath().normalize();
+        Path home = host.home().toAbsolutePath().normalize();
+        String path = abs.startsWith(home) ? "~/" + home.relativize(abs).toString().replace('\\', '/')
+                : "/" + abs.toString().replace('\\', '/');
+        return "Read(" + path + "/**)";
+    }
+
+    private static void putOrDrop(Map<String, Object> map, String key, List<String> list) {
+        if (list.isEmpty()) {
+            map.remove(key);
+        } else {
+            map.put(key, list);
         }
-        String text = Files.readString(cursorFile, StandardCharsets.UTF_8);
+    }
+
+    private static List<String> strings(Object value) {
+        List<String> out = new ArrayList<>();
+        if (value instanceof List<?> list) {
+            list.forEach(v -> out.add(String.valueOf(v)));
+        }
+        return out;
+    }
+
+    // ---------------------------------------------------------------- Codex (TOML)
+
+    /** The {@code [mcp_servers.mysql]} table, as written to Codex's {@code config.toml}. */
+    String tomlEntry() {
+        StringBuilder sb = new StringBuilder("[mcp_servers.").append(SERVER_NAME).append("]\n");
+        sb.append("command = ").append(toml(java)).append('\n');
+        sb.append("args = [").append(String.join(", ", args().stream().map(ClientSetup::toml).toList())).append("]\n");
+        return sb.toString();
+    }
+
+    private static final Pattern HEADER = Pattern.compile("(?m)^[ \\t]*\\[[^\\n]*$");
+
+    private static boolean ourHeader(String line) {
+        String l = line.strip().replace(" ", "").replace("\"" + SERVER_NAME + "\"", SERVER_NAME);
+        return l.equals("[mcp_servers." + SERVER_NAME + "]") || l.startsWith("[mcp_servers." + SERVER_NAME + ".");
+    }
+
+    /** The text of the {@code [mcp_servers.mysql]} table and its sub-tables, or {@code null}. */
+    static String tomlBlock(String text) {
+        int[] range = tomlRange(text);
+        return range == null ? null : text.substring(range[0], range[1]);
+    }
+
+    private static int[] tomlRange(String text) {
+        Matcher m = HEADER.matcher(text);
+        int start = -1;
+        while (m.find()) {
+            boolean ours = ourHeader(m.group());
+            if (start < 0 && ours) {
+                start = m.start();
+            } else if (start >= 0 && !ours) {
+                return new int[] {start, m.start()};
+            }
+        }
+        return start < 0 ? null : new int[] {start, text.length()};
+    }
+
+    private void writeToml(Client c, boolean add) throws IOException {
+        String text = read(c.file());
+        // A dotted key or inline table naming the server cannot be edited safely line by line.
+        String outside = tomlRange(text) == null ? text : text.substring(0, tomlRange(text)[0])
+                + text.substring(tomlRange(text)[1]);
+        if (Pattern.compile("(?m)^[ \\t]*mcp_servers[ \\t]*[.=]").matcher(outside).find()
+                || Pattern.compile("(?m)^[ \\t]*\"?" + SERVER_NAME + "\"?[ \\t]*[.=]").matcher(outside).find()) {
+            throw new IOException(c.file() + " lists MCP servers in a form this page cannot edit; add the lines "
+                    + "shown by hand.");
+        }
+        int[] range = tomlRange(text);
+        if (range == null && !add) {
+            return;
+        }
+        String rest = range == null ? text : text.substring(0, range[0]) + text.substring(range[1]);
+        rest = rest.replaceAll("\\n{3,}\\z", "\n");
+        if (add) {
+            rest = rest.isBlank() ? "" : rest.endsWith("\n\n") ? rest : rest.endsWith("\n") ? rest + "\n" : rest + "\n\n";
+            rest += tomlEntry();
+        }
+        write(c.file(), rest);
+    }
+
+    /** A TOML basic string. */
+    static String toml(String s) {
+        StringBuilder sb = new StringBuilder("\"");
+        for (char ch : s.toCharArray()) {
+            switch (ch) {
+                case '"' -> sb.append("\\\"");
+                case '\\' -> sb.append("\\\\");
+                case '\n' -> sb.append("\\n");
+                case '\r' -> sb.append("\\r");
+                case '\t' -> sb.append("\\t");
+                default -> {
+                    if (ch < 0x20 || ch == 0x7f) {
+                        sb.append(String.format("\\u%04x", (int) ch));
+                    } else {
+                        sb.append(ch);
+                    }
+                }
+            }
+        }
+        return sb.append('"').toString();
+    }
+
+    // ---------------------------------------------------------------- files and commands
+
+    private static String read(Path file) throws IOException {
+        return Files.exists(file) ? Files.readString(file, StandardCharsets.UTF_8) : "";
+    }
+
+    private static Map<String, Object> readJson(Path file) throws IOException {
+        String text = read(file);
         return text.isBlank() ? new LinkedHashMap<>() : JSON.readValue(text, MAP);
+    }
+
+    private static Map<String, Object> readJsonOrFail(Path file) throws IOException {
+        try {
+            return readJson(file);
+        } catch (JacksonException e) {
+            throw new IOException(file + " is not valid JSON; fix or remove it first");
+        }
+    }
+
+    /** Writes {@code file}, keeping the previous version as {@code <name>.bak}. */
+    private static void write(Path file, String text) throws IOException {
+        FilePermissions.createPrivateDirectories(file.getParent());
+        if (Files.exists(file)) {
+            Files.copy(file, file.resolveSibling(file.getFileName() + ".bak"), StandardCopyOption.REPLACE_EXISTING);
+        }
+        Path tmp = file.resolveSibling(file.getFileName() + ".tmp");
+        Files.writeString(tmp, text, StandardCharsets.UTF_8);
+        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+    }
+
+    private Runner.Result run(Path program, List<String> args, String stdin) throws IOException {
+        List<String> command = new ArrayList<>();
+        String name = program.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (host.os() == Os.WINDOWS && (name.endsWith(".cmd") || name.endsWith(".bat"))) {
+            command.addAll(List.of("cmd.exe", "/c"));
+        }
+        command.add(program.toString());
+        command.addAll(args);
+        try {
+            return host.runner().run(command, stdin);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("interrupted");
+        }
+    }
+
+    private static Runner.Result exec(List<String> command, String stdin) throws IOException, InterruptedException {
+        Process p = new ProcessBuilder(command).redirectErrorStream(true).start();
+        try (OutputStream in = p.getOutputStream()) {
+            if (stdin != null) {
+                in.write(stdin.getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        byte[] output;
+        try (InputStream out = p.getInputStream()) {
+            output = out.readNBytes(16 * 1024);
+        }
+        if (!p.waitFor(30, TimeUnit.SECONDS)) {
+            p.destroyForcibly();
+            return new Runner.Result(-1, "timed out");
+        }
+        return new Runner.Result(p.exitValue(), new String(output, StandardCharsets.UTF_8));
     }
 
     /** Quotes for a POSIX shell when needed. */

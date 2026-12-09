@@ -63,41 +63,34 @@ final class UiApi {
     private final ConfigDocument doc;
     private final SecretResolver resolver;
     private final ClientSetup client;
-    private final Launcher launcher;
     private final Path secretsDir;
     private final Proposals proposals;
     private final ChangeApprovals changes;
     private final Listener listener;
     private final boolean hosted;
 
-    /** Without an app launcher (tests). */
-    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client) {
-        this(doc, resolver, client, Launcher.none());
-    }
-
     /** The UI of {@code --ui}: no proposals, and servers pick changes up from the file. */
-    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Launcher launcher) {
-        this(doc, resolver, client, launcher, null, Map::of, false);
+    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client) {
+        this(doc, resolver, client, null, Map::of, false);
     }
 
     /**
      * @param proposals the agent's proposals, or {@code null} when there is no agent
      * @param hosted whether this page runs inside an MCP server, which applies saves at once
      */
-    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Launcher launcher, Proposals proposals,
+    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Proposals proposals,
             Listener listener, boolean hosted) {
-        this(doc, resolver, client, launcher, proposals, null, listener, hosted);
+        this(doc, resolver, client, proposals, null, listener, hosted);
     }
 
     /**
      * @param changes changes waiting for the user's approval, or {@code null} when there is no agent
      */
-    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Launcher launcher, Proposals proposals,
+    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Proposals proposals,
             ChangeApprovals changes, Listener listener, boolean hosted) {
         this.doc = doc;
         this.resolver = resolver;
         this.client = client;
-        this.launcher = launcher;
         this.secretsDir = doc.path().toAbsolutePath().getParent().resolve("secrets");
         this.proposals = proposals;
         this.changes = changes;
@@ -132,12 +125,12 @@ final class UiApi {
             Map<String, Object> c = describeConnection(e.getKey(), asMap(e.getValue()));
             @SuppressWarnings("unchecked")
             Map<String, Object> password = (Map<String, Object>) c.get("password");
-            password.put("managed", savedFileRef(e.getKey()).equals(str(asMap(e.getValue()).get("password"))));
+            Path file = passwordFile(str(asMap(e.getValue()).get("password")));
+            password.put("managed", file != null && file.equals(secretsDir.resolve(e.getKey()).toAbsolutePath().normalize()));
             connections.add(c);
         }
         out.put("connections", connections);
         out.put("client", client.describe());
-        out.put("launcher", launcher.describe());
         out.put("agentProposals", Boolean.TRUE.equals(doc.section("setup").get("agentProposals")));
         Proposals.Pending p = proposals == null ? null : proposals.current();
         if (p != null) {
@@ -511,34 +504,30 @@ final class UiApi {
         return Map.of("saved", "settings");
     }
 
-    /** Adds ({@code add: true}) or removes the app launcher entry for this setup page. */
-    synchronized Map<String, Object> launcher(Map<String, Object> body) throws ApiException {
-        if (!(body.get("add") instanceof Boolean add)) {
-            throw new ApiException(400, "Say whether to add or remove the launcher.");
+    /**
+     * Adds this server to an editor ({@code action: add}, with {@code replace} to replace another server of
+     * the same name and {@code allowReadTools} for Claude Code) or removes it ({@code action: remove}).
+     */
+    synchronized Map<String, Object> editor(String id, Map<String, Object> body) throws ApiException {
+        if (!client.fromJar()) {
+            throw new ApiException(409, "Run the server from its jar to add it to an editor.");
         }
-        String unavailable = launcher.unavailableReason();
-        if (unavailable != null) {
-            throw new ApiException(409, unavailable);
-        }
+        String action = str(body.get("action"));
         try {
-            if (add) {
-                launcher.install();
+            if ("add".equals(action)) {
+                client.add(id, Boolean.TRUE.equals(body.get("replace")), !Boolean.FALSE.equals(body.get("allowReadTools")),
+                        secretsDir);
+            } else if ("remove".equals(action)) {
+                client.remove(id, secretsDir);
             } else {
-                launcher.uninstall();
+                throw new ApiException(400, "Say whether to add or remove the server.");
             }
-        } catch (IOException | RuntimeException e) {
-            throw new ApiException(500, (add ? "Could not add the launcher: " : "Could not remove the launcher: ")
-                    + e.getMessage());
-        }
-        return launcher.describe();
-    }
-
-    Map<String, Object> writeCursor() throws ApiException {
-        try {
-            return Map.of("written", client.writeCursor().toString());
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(404, e.getMessage());
         } catch (IOException e) {
-            throw new ApiException(500, e.getMessage());
+            throw new ApiException(409, e.getMessage());
         }
+        return client.describe();
     }
 
     // ---------------------------------------------------------------- proposals
@@ -654,7 +643,7 @@ final class UiApi {
             case "access" -> p.access().configName();
             case "schemas" -> p.schemas();
             case "denyTableData" -> p.denyTableData();
-            case "maskColumns" -> p.ownMaskColumns();
+            case "maskColumns" -> p.maskColumns();
             case "sslMode" -> p.sslMode().name();
             case "allowPublicKeyRetrieval" -> p.allowPublicKeyRetrieval();
             default -> throw new IllegalArgumentException(key);
@@ -758,10 +747,6 @@ final class UiApi {
         putFlag(p, "requireReadOnlyGrants", form.get("requireReadOnlyGrants"));
         putList(p, "schemas", form.get("schemas"));
         putList(p, "denyTableData", form.get("denyTableData"));
-        // On by default, so only "off" is written.
-        if (Boolean.FALSE.equals(form.get("maskSecrets"))) {
-            p.put("maskSecrets", false);
-        }
         putList(p, "maskColumns", form.get("maskColumns"));
         Map<String, Object> limits = asMap(form.get("limits"));
         for (String key : LIMIT_KEYS) {
@@ -844,10 +829,22 @@ final class UiApi {
         }
     }
 
+    /** The file a {@code file:} reference points to ({@code ~} expanded), or {@code null}. */
+    private static Path passwordFile(String ref) {
+        try {
+            return ref != null && SecretRef.parse(ref) instanceof SecretRef.File f ? f.path().toAbsolutePath().normalize()
+                    : null;
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
     /** Removes a password file the UI wrote once no connection refers to it any more. */
     private void forgetIfUnused(String ref) {
+        Path file = passwordFile(ref);
         for (Object profile : doc.connections().values()) {
-            if (ref.equals(String.valueOf(asMap(profile).get("password")))) {
+            String other = String.valueOf(asMap(profile).get("password"));
+            if (ref.equals(other) || (file != null && file.equals(passwordFile(other)))) {
                 return;
             }
         }

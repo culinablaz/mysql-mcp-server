@@ -6,7 +6,7 @@
   const $ = (sel, root = document) => root.querySelector(sel);
   const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
   const TOKEN_KEY = 'mysql-mcp-setup-token';
-  const STEPS = 5;
+  const STEPS = 4;
   const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
   let token = null;
@@ -213,6 +213,7 @@
     $('#empty').hidden = state.connections.length > 0;
     $('#add-btn').hidden = state.connections.length === 0;
     for (const c of state.connections) cards.append(card(c));
+    $('#setup-command').textContent = state.client.setupCommand;
     $('#config-path').textContent = 'Config: ' + state.configPath + (state.configExists ? '' : ' (created on first save)');
   }
 
@@ -271,41 +272,78 @@
       el('div', { class: 'card-actions' }, testBtn, editBtn, el('div', { class: 'spacer' }), delBtn));
   }
 
+  const EDITOR_STATES = {
+    added: 'Added',
+    outdated: 'Added, but for another jar or config: update it',
+    other: 'Has a different server called “mysql”',
+  };
+
   function renderEditor() {
     const cl = state.client;
-    const badge = $('#cursor-status');
-    badge.textContent = cl.cursorConfigured ? 'Configured' : 'Not configured';
-    badge.className = 'badge' + (cl.cursorConfigured ? ' good' : '');
-    $('#cursor-file').textContent = cl.cursorFile;
-    $('#cursor-btn').textContent = cl.cursorConfigured ? 'Update Cursor' : 'Add to Cursor';
-    $('#cursor-snippet').textContent = cl.cursorSnippet;
-    $('#claude-command').textContent = cl.claudeCommand;
-    renderLauncher();
+    $('#editor-command').textContent = cl.command;
+    const list = $('#editor-list');
+    list.replaceChildren();
+    if (!cl.fromJar) {
+      list.append(el('p', { class: 'hint', text: 'Run the server from its jar to add it to an editor.' }));
+    }
+    // Tools found on this computer first.
+    const rows = cl.clients.slice().sort((a, b) => Number(b.found || b.state !== 'none') - Number(a.found || a.state !== 'none'));
+    for (const c of rows) list.append(editorRow(c, cl.fromJar));
   }
 
-  function renderLauncher() {
-    const l = state.launcher;
-    const badge = $('#launcher-status');
-    const add = $('#launcher-add');
-    const drop = $('#launcher-remove');
-    if (!l.supported) {
-      badge.textContent = 'Not available';
-      badge.className = 'badge';
-      $('#launcher-text').textContent = l.reason;
-      add.disabled = true;
-      drop.hidden = true;
-      $('#launcher-location').textContent = '';
-      return;
+  function editorRow(c, fromJar) {
+    const present = c.found || c.state !== 'none';
+    const status = c.state !== 'none' ? EDITOR_STATES[c.state] : present ? 'Not added' : 'Not found on this computer';
+    const manual = el('div', { class: 'editor-manual', hidden: true },
+      el('p', { class: 'muted small', text: c.id === 'claude-code' ? 'Run this in a terminal:' : 'Add this to ' + c.where + ':' }),
+      el('pre', { class: 'code', text: c.manual }));
+    const show = el('button', { class: 'btn small ghost', type: 'button', text: 'Show setup' });
+    show.addEventListener('click', () => {
+      manual.hidden = !manual.hidden;
+      show.textContent = manual.hidden ? 'Show setup' : 'Hide setup';
+    });
+    const actions = el('div', { class: 'editor-actions' }, show);
+    let allow = null;
+    if (c.id === 'claude-code' && c.state !== 'added' && !c.cannotAdd) {
+      allow = el('label', { class: 'check small-check' }, el('input', { type: 'checkbox', checked: true }),
+        'Let Claude Code run the read tools without asking, and keep its file tools out of the password folder');
     }
-    const stale = l.installed && l.current === false;
-    badge.textContent = !l.installed ? 'Not added' : stale ? 'Out of date' : 'Added';
-    badge.className = 'badge' + (l.installed && !stale ? ' good' : '');
-    $('#launcher-text').textContent = 'Open this setup page from ' + l.where + ' instead of a terminal. '
-      + 'It opens for this config file.' + (stale ? ' The launcher points at another jar or config; update it.' : '');
-    add.disabled = false;
-    add.textContent = l.installed ? 'Update launcher' : 'Add to app launcher';
-    drop.hidden = !l.installed;
-    $('#launcher-location').textContent = l.installed ? 'Saved as ' + l.location : '';
+    if (fromJar && !c.cannotAdd && c.state !== 'added') {
+      const label = c.state === 'outdated' ? 'Update' : c.state === 'other' ? 'Replace' : 'Add';
+      const add = el('button', { class: 'btn small' + (present ? ' primary' : ''), type: 'button', text: label });
+      add.addEventListener('click', () => editorAction(c, 'add', add, {
+        replace: c.state === 'other', allowReadTools: allow ? allow.querySelector('input').checked : true,
+      }));
+      actions.append(add);
+    }
+    if (fromJar && (c.state === 'added' || c.state === 'outdated')) {
+      const drop = el('button', { class: 'btn small danger', type: 'button', text: 'Remove' });
+      drop.addEventListener('click', () => editorAction(c, 'remove', drop, {}));
+      actions.append(drop);
+    }
+    return el('div', { class: 'editor-row' + (present ? '' : ' absent') },
+      el('div', { class: 'editor-main' },
+        el('div', { class: 'editor-name', text: c.label }),
+        el('div', { class: 'editor-status' + (c.state === 'added' ? ' good' : ''), text: status })),
+      actions,
+      allow,
+      c.cannotAdd ? el('p', { class: 'hint editor-note', text: c.cannotAdd }) : null,
+      manual);
+  }
+
+  async function editorAction(c, action, btn, extra) {
+    if (action === 'add' && c.state === 'other'
+        && !confirm('Replace the other “mysql” server in ' + c.label + ' with this one?')) return;
+    btn.disabled = true;
+    try {
+      state.client = await api('POST', '/api/editors/' + encodeURIComponent(c.id), Object.assign({ action }, extra));
+      renderEditor();
+      toast(action === 'add' ? 'Added to ' + c.label + '. Restart it, or reload its MCP servers.' : 'Removed from ' + c.label + '.');
+    } catch (e) {
+      if (!(e instanceof SignedOut)) toast(e.message, 'err');
+    } finally {
+      btn.disabled = false;
+    }
   }
 
   function renderSettings() {
@@ -328,7 +366,7 @@
       name: c.name, description: c.description, host: c.host, port: c.port, tunnel: c.tunnel, database: c.database, user: c.user,
       access: c.access, allowDrop: c.allowDrop, allowCall: c.allowCall, confirmChanges: c.confirmChanges, sslMode: c.sslMode,
       allowPublicKeyRetrieval: c.allowPublicKeyRetrieval, requireReadOnlyGrants: c.requireReadOnlyGrants,
-      schemas: c.schemas, denyTableData: c.denyTableData, maskSecrets: c.maskSecrets, maskColumns: c.maskColumns, limits: c.limits,
+      schemas: c.schemas, denyTableData: c.denyTableData, maskColumns: c.maskColumns, limits: c.limits,
       poolSize: c.poolSize, connectTimeoutSeconds: c.connectTimeoutSeconds,
     };
   }
@@ -401,7 +439,6 @@
     f.elements.allowCall.checked = !!c.allowCall;
     f.elements.confirmChanges.checked = c.confirmChanges !== false;
     f.elements.denyTableData.value = (c.denyTableData || []).join('\n');
-    f.elements.maskSecrets.checked = c.maskSecrets !== false;
     f.elements.maskColumns.value = (c.maskColumns || []).join('\n');
     const limits = c.limits || {};
     for (const k of ['maxRows', 'queryTimeoutSeconds', 'maxAffectedRows']) {
@@ -409,6 +446,8 @@
     }
 
     setupStorage(existing);
+    $('#connect-more').open = f.elements.storage.value !== 'file' || f.elements.sslMode.value !== 'PREFERRED'
+      || f.elements.allowPublicKeyRetrieval.checked;
     updateAccessRows();
     showStep(0);
     $('#wizard').showModal();
@@ -507,7 +546,6 @@
     $('#next-btn').hidden = n === STEPS - 1;
     $('#save-btn').hidden = n !== STEPS - 1;
     $('#wizard-error').hidden = true;
-    if (n === 1) refreshPasswordStep();
     if (n === STEPS - 1) renderSummary();
   }
 
@@ -571,7 +609,6 @@
       allowCall: f.elements.allowCall.checked,
       confirmChanges: f.elements.confirmChanges.checked,
       denyTableData: lines(f.elements.denyTableData.value),
-      maskSecrets: f.elements.maskSecrets.checked,
       maskColumns: lines(f.elements.maskColumns.value),
       limits,
     });
@@ -609,17 +646,18 @@
         wizardError('Put {port} in the tunnel command where the local port goes, for example: kubectl port-forward svc/mysql {port}:3306');
         return false;
       }
-    }
-    if (n === 1) {
+      refreshPasswordStep();
       const s = secretFromForm();
       const p = wiz.existing ? wiz.existing.password : null;
       const canMove = p && ['plain', 'file'].includes(p.kind) && !addressChanged();
       if (s.mode === 'file' && !s.password && !canMove) {
+        if (!addressChanged()) $('#connect-more').open = true;
         wizardError(addressChanged() ? 'The server or user changed: enter the password.'
-          : 'Enter the password, or choose “No password”.');
+          : 'Enter the password, or choose “No password” under More options.');
         return false;
       }
       if (s.mode === 'env' && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(s.envName)) {
+        $('#connect-more').open = true;
         wizardError('Enter the name of the environment variable, for example MYSQL_PASSWORD.');
         return false;
       }
@@ -709,8 +747,7 @@
     if (c.access !== 'read-only') extras.push(c.confirmChanges ? 'asks you before each change' : 'changes run without asking you');
     add('Access', accessLabel(c.access) + (extras.length ? ' · ' + extras.join(', ') : ''));
     if (c.denyTableData.length) add('Rows blocked', c.denyTableData.join(', '));
-    const masks = (c.maskSecrets ? ['columns that look like secrets'] : []).concat(c.maskColumns);
-    add('Masked columns', masks.length ? masks.join(', ') : 'none');
+    add('Masked columns', c.maskColumns.length ? c.maskColumns.join(', ') : 'none (ask your agent for a privacy review)');
     $('#summary-config').textContent = state.configPath;
   }
 
@@ -937,26 +974,6 @@
       window.close();
     });
 
-    $('#cursor-btn').addEventListener('click', async () => {
-      try {
-        const r = await api('POST', '/api/clients/cursor', {});
-        toast('Updated ' + r.written + '. Restart Cursor or toggle the mysql server.');
-        await refresh();
-      } catch (e) {
-        if (!(e instanceof SignedOut)) toast(e.message, 'err');
-      }
-    });
-    for (const [id, add] of [['#launcher-add', true], ['#launcher-remove', false]]) {
-      $(id).addEventListener('click', async () => {
-        try {
-          const r = await api('POST', '/api/launcher', { add });
-          toast(add ? 'Added. Look for "MySQL MCP Setup" in ' + r.where + '.' : 'Removed the launcher.');
-          await refresh();
-        } catch (e) {
-          if (!(e instanceof SignedOut)) toast(e.message, 'err');
-        }
-      });
-    }
     for (const b of $$('[data-copy]')) {
       b.addEventListener('click', async () => {
         const text = $('#' + b.dataset.copy).textContent;
@@ -994,7 +1011,8 @@
     const f = form();
     for (const r of $$('input[name="storage"]', f)) r.addEventListener('change', updateStorageRows);
     for (const r of $$('input[name="access"]', f)) r.addEventListener('change', updateAccessRows);
-    f.elements.useTunnel.addEventListener('change', updateTunnelRows);
+    f.elements.useTunnel.addEventListener('change', () => { updateTunnelRows(); refreshPasswordStep(); });
+    for (const n of ['host', 'port', 'user', 'tunnel']) f.elements[n].addEventListener('change', refreshPasswordStep);
     f.elements.password.addEventListener('input', () => {
       // A new password typed while "keep" is selected would be ignored on save; move to secure storage.
       if (f.elements.storage.value === 'keep' && f.elements.password.value && wiz.existing

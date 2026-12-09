@@ -30,8 +30,7 @@ public final class ListConnectionsTool extends AbstractTool {
                 "serverVersion", Schemas.type("string"),
                 "status", Schemas.type("string"),
                 "rowsBlocked", Schemas.arrayOf(Schemas.type("string")),
-                "maskColumns", Schemas.arrayOf(Schemas.type("string")),
-                "secretMasks", Schemas.type("boolean")), "name", "access", "status");
+                "maskColumns", Schemas.arrayOf(Schemas.type("string"))), "name", "access", "status");
         Map<String, Object> output = Schemas.props("connections", Schemas.arrayOf(connection),
                 "note", Schemas.type("string"));
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props()))
@@ -46,6 +45,7 @@ public final class ListConnectionsTool extends AbstractTool {
     @Override
     protected CallToolResult execute(Invocation call) {
         List<Map<String, Object>> connections = new ArrayList<>();
+        List<String> unprotected = new ArrayList<>();
         StringBuilder text = new StringBuilder();
         for (ProfileRuntime runtime : context.registry().all()) {
             ConnectionProfile p = runtime.profile();
@@ -66,9 +66,11 @@ public final class ListConnectionsTool extends AbstractTool {
             c.put("status", status);
             // What is already blocked and masked, so a proposal can add to it (proposed lists replace these).
             c.put("rowsBlocked", p.denyTableData().isEmpty() ? null : p.denyTableData());
-            List<String> masks = p.ownMaskColumns();
+            List<String> masks = p.maskColumns();
             c.put("maskColumns", masks.isEmpty() ? null : masks);
-            c.put("secretMasks", p.maskSecrets());
+            if (masks.isEmpty() && p.denyTableData().isEmpty()) {
+                unprotected.add(p.name());
+            }
             c.values().removeIf(v -> v == null);
             connections.add(c);
             text.append("- ").append(p.name()).append(" [").append(c.get("access")).append("]");
@@ -87,9 +89,7 @@ public final class ListConnectionsTool extends AbstractTool {
             if (!p.denyTableData().isEmpty()) {
                 text.append("; rows blocked: ").append(String.join(", ", p.denyTableData()));
             }
-            List<String> masked = new ArrayList<>(p.maskSecrets() ? List.of("secret-looking names") : List.of());
-            masked.addAll(masks);
-            text.append("; masked: ").append(masked.isEmpty() ? "none" : String.join(", ", masked));
+            text.append("; masked: ").append(masks.isEmpty() ? "none" : String.join(", ", masks));
             text.append('\n');
         }
         if (connections.isEmpty()) {
@@ -98,6 +98,14 @@ public final class ListConnectionsTool extends AbstractTool {
             text.append(note);
             return success(note, Map.of("connections", connections, "note", note));
         }
-        return success(text.toString().strip(), Map.of("connections", connections));
+        if (unprotected.isEmpty()) {
+            return success(text.toString().strip(), Map.of("connections", connections));
+        }
+        // Nothing is masked until the user approves the agent's privacy review, so make sure it is offered.
+        String note = "Nothing is masked or blocked on " + String.join(", ", unprotected) + ". Unless the user has "
+                + "said no, offer a privacy review (prompt " + PrivacyReview.PROMPT + ": names and types only, no "
+                + "rows) before reading tables that may hold secrets.";
+        text.append(note);
+        return success(text.toString().strip(), Map.of("connections", connections, "note", note));
     }
 }

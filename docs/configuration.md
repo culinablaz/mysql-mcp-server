@@ -1,0 +1,175 @@
+# Configuration
+
+The setup page (`--ui`) writes this file for you; this page is the reference for editing it by hand.
+Both can be mixed: the page reads what you wrote, and every save is checked by the server's own
+loader first. The previous file is kept as `config.yaml.bak` (comments are not kept).
+
+## Where it lives
+
+The server reads `~/.config/mysql-mcp-server/config.yaml` (or `$XDG_CONFIG_HOME/mysql-mcp-server/...`),
+or the file given with `--config`. Keep it outside your repositories and readable only by you
+(`chmod 600`); the server warns when other users can read it.
+
+A running server checks the file every two seconds and applies a changed file: new connections can be
+used at once, changed ones get a new pool (calls already running finish on the old one), and the tool
+list is updated. A file that does not load is ignored and the server keeps the last good config. Audit
+settings still need a restart. Clients that do not handle `tools/list_changed` keep showing the old
+tool list until they reconnect, though calls with the new connection names already work.
+
+## Example
+
+```yaml
+defaults:
+  maxRows: 200              # hard cap per call; a tool call may ask for fewer
+  maxCellChars: 1000
+  maxResponseKb: 64
+  queryTimeoutSeconds: 15
+  lockWaitTimeoutSeconds: 5
+  maxAffectedRows: 1000     # writes that change more rows are rolled back
+audit:
+  file: ~/.local/state/mysql-mcp-server/audit.jsonl
+  logSql: true
+setup:
+  agentProposals: false     # let the agent propose connections for you to approve
+connections:
+  local:
+    description: Local dev database (docker)
+    host: 127.0.0.1
+    port: 3306
+    database: app
+    user: app_dev
+    password: "${env:MYSQL_LOCAL_PASSWORD}"
+    access: ddl              # read-only | read-write | ddl
+    allowDrop: false
+  staging:
+    description: Staging replica, read only
+    host: staging-mysql.internal
+    database: orders
+    user: mcp_ro
+    password: "cmd:security find-generic-password -s mysql-mcp-staging -w"
+    access: read-only
+    sslMode: VERIFY_IDENTITY
+    requireReadOnlyGrants: true
+    schemas: [orders, catalog]
+    denyTableData: ["*.integration_tokens", "*.user_secrets"]
+    maskColumns: ["*password*", "api_key", "email"]
+  prod-k8s:
+    description: Production replica in Kubernetes, read only
+    tunnel: kubectl port-forward -n db svc/mysql-replica {port}:3306
+    user: mcp_ro
+    password: file:~/.config/mysql-mcp-server/secrets/prod-k8s
+```
+
+Unknown keys are errors, so a typo cannot silently switch a check off. Run
+`java -jar mysql-mcp-server.jar --check` to validate the file, resolve secrets, connect to every
+connection and check its grants.
+
+## Connection keys
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `description` | empty | Shown by `list_connections` |
+| `host`, `port` | –, 3306 | Server address |
+| `tunnel` | none | Instead of `host`/`port`: a command that forwards a local port to the server, with `{port}` where the local port goes (see Tunnels) |
+| `database` | none | Default schema for unqualified table names |
+| `user`, `password` | –, none | Account. `password` is a reference, see Secrets |
+| `access` | `read-only` | `read-only`, `read-write` or `ddl`; decides which tools accept the connection |
+| `allowDrop` | false | Allow `DROP`, `TRUNCATE` and `ALTER ... DROP` (needs `ddl`) |
+| `allowCall` | false | Allow `CALL` in `execute_write` (needs `read-write` or `ddl`) |
+| `confirmChanges` | true when writable | Ask before each write or schema change, with a before/after preview ([security.md](security.md#approving-changes)) |
+| `requireReadOnlyGrants` | false | Refuse a `read-only` connection whose account can write |
+| `sslMode` | `PREFERRED` | Connector/J `sslMode` |
+| `allowPublicKeyRetrieval` | false | Needed for `caching_sha2_password` without TLS (local docker) |
+| `schemas` | all | Databases the agent may touch (`information_schema` is always readable) |
+| `denyTableData` | none | `schema.table` glob patterns, case-insensitive (`*.secrets` or bare `secrets` match any schema): the structure stays visible, statements that use the rows are refused. `denyTables` is read as the same list |
+| `maskColumns` | none | Column-name globs to mask in every table (`cfg_val`, not `app_config.cfg_val`): values come back as `***`, and statements may not use them except as columns a write sets |
+| `poolSize` | 2 | Maximum pooled connections |
+| `connectTimeoutSeconds` | 10 | TCP connect timeout |
+| any key from `defaults` | `defaults` | Per-connection limit override |
+
+`maskSecrets` from earlier versions is no longer used and logs a warning: there is no built-in mask
+list any more. Ask your agent for a privacy review (`review_privacy`) to fill in `maskColumns`, then
+remove the key.
+
+## Tunnels
+
+For a database you reach through `kubectl port-forward`, `ssh -L`, `cloud-sql-proxy` or similar, give
+the command instead of `host` and `port`, with `{port}` where the local port goes:
+
+```yaml
+    tunnel: kubectl port-forward -n db svc/mysql {port}:3306
+    # tunnel: ssh -N -L {port}:db.internal:3306 bastion
+    # tunnel: cloud-sql-proxy --port {port} my-project:europe-west1:orders
+```
+
+The server picks a free port on 127.0.0.1, starts the command when the connection is first used (not
+when the editor starts; `--check` starts it too), waits until the port accepts connections, and then
+connects to it. It starts the command again if it has exited, stops it after 15 minutes without
+queries, and stops it when the server exits. The command runs without a shell (quotes group words,
+`~` at the start of a word means your home folder; pipes, `&&` and `$VARS` do not work), from PATH or
+the usual install folders, with your own logins (kubeconfig, SSH agent, cloud credentials). Its
+output goes to the log and to Test on the setup page, never to the agent, since it can name hosts and
+pods. `sslMode: VERIFY_IDENTITY` will usually fail through a tunnel, because the certificate names
+the real host, not 127.0.0.1.
+
+## Secrets
+
+`password` is a reference, not a value:
+
+- `file:/path/to/secret`: a file (trailing newlines removed; the server warns if others can read it).
+  This is what the setup page writes: one file per connection,
+  `~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account. That is the same
+  protection `~/.pgpass`, `~/.my.cnf`, kubeconfig and `~/.aws/credentials` rely on.
+- `${env:NAME}`: an environment variable.
+- `cmd:<command>`: a command that prints the password, run with `/bin/sh -c` (`cmd.exe /c` on
+  Windows). On macOS, `cmd:security find-generic-password -s mysql-mcp-staging -w` reads the Keychain.
+- Anything else is a plain-text password, which works but logs a warning (fine for a local docker DB).
+
+Two connections with the same login have two files; renaming a connection moves its file.
+
+## MySQL accounts
+
+The grants are the security boundary; everything else is a second line. A read-only account:
+
+```sql
+CREATE USER 'mcp_ro'@'%' IDENTIFIED BY '...';
+GRANT SELECT, SHOW VIEW ON orders.* TO 'mcp_ro'@'%';
+-- Sensitive tables: grant only the columns the agent needs.
+-- GRANT SELECT (id, name, created_at) ON orders.customers TO 'mcp_ro'@'%';
+```
+
+Do not give it `FILE`, `PROCESS`, `SUPER` or any write privilege.
+
+## Audit log
+
+One JSON line per tool call, in `audit.file` (created readable by its owner only):
+
+```json
+{"time":"2026-11-17T16:47:35.506Z","client":"claude-code 2.1.0","tool":"run_query","connection":"staging","statementType":"SELECT","sql":"SELECT * FROM customers LIMIT 5","rows":5,"durationMs":19,"outcome":"ok"}
+```
+
+`outcome` is `ok`, `rejected` (by the policy) or `error`. Set `logSql: false` to leave the SQL out, or
+`enabled: false` to turn the log off.
+
+## Command line
+
+| Flag | Meaning |
+| --- | --- |
+| `--config <file>`, `-c` | Config file to use |
+| `--ui` | Open the setup page instead of serving MCP |
+| `--ui-port <n>` | Port for the setup page |
+| `--no-browser` | Print the setup page's link instead of opening it |
+| `--check` | Validate the config, resolve secrets, connect to every connection and check its grants |
+| `--version`, `--help` | |
+
+## Operational notes
+
+- stdout carries only the MCP protocol; all logs go to stderr. Raise the log level with
+  `-Dorg.slf4j.simpleLogger.defaultLogLevel=debug`.
+- At startup every connection is probed in parallel for up to 3 seconds. A read-only connection with
+  `requireReadOnlyGrants` whose account can write stops the server from starting. A database that
+  does not answer in time is checked again on first use, and the connection stays unusable until its
+  check passes.
+- The server exits when the client closes stdin.
+- The JVM flags the setup page writes (`-Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1`) keep
+  memory use around 90 MB and startup short. They are optional.

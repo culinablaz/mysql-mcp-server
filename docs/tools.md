@@ -1,0 +1,45 @@
+# Tools
+
+What the agent gets, and what comes back.
+
+| Tool | Tier | Inputs | Returns |
+| --- | --- | --- | --- |
+| `list_connections` | read | none | Name, description, access level, default schema, server version, status, blocked tables and masks. Never host, user or password. |
+| `search_objects` | read | `connection`, `type?` (schema, table (default), view, column, index, routine), `pattern` (or `query`), `schema?`, `detail` (names, summary, full), `limit` | Matching objects. Start with names and ask for more detail on the few that matter. When nothing matches, the answer names tables or columns that do. |
+| `describe_table` | read | `connection`, `table`, `schema?` | Columns, types, nullability, defaults, keys, indexes, foreign keys, row estimate; masked columns are marked |
+| `run_query` | read | `connection`, `sql`, `max_rows?` | `{columns: [{name, type}], rows: [[...]], truncated, rowCount, elapsedMs}` |
+| `explain_query` | read | `connection`, `sql`, `format` (tree, json), `analyze?` | The plan. `analyze` runs the statement, so it only works for SELECT. MariaDB has no tree format: you get the classic `EXPLAIN` table, and `analyze` uses MariaDB's `ANALYZE`. |
+| `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back. Each call is its own transaction. A dry run also shows the rows it would change, before and after. On a connection with `confirmChanges`, your answer. |
+| `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately (and, without `allowDrop`, that this connection cannot undo it). On a connection with `confirmChanges`, your answer. |
+| `open_setup` | setup | none | Opens the setup page on your screen. The agent never gets the link. |
+| `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `tunnel?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `denyTableData?`, `maskColumns?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Only with `setup.agentProposals: true`. |
+
+And one prompt, `review_privacy <connection>` (in Claude Code, `/mcp__mysql__review_privacy`), which
+walks the agent through a review of the schema for secrets ([security.md](security.md#privacy-review)).
+
+## Which tools appear
+
+- `list_connections` and `open_setup` are always there; the other read tools appear once there is a
+  connection.
+- `execute_write` and `execute_ddl` appear only when at least one connection allows them, and their
+  `connection` argument lists only those connections.
+- With only one connection, the read tools may leave `connection` out; writes and DDL always name it.
+- `propose_connection` appears only with `setup.agentProposals: true`.
+- Read tools are annotated `readOnlyHint` and write tools `destructiveHint`, so clients can run reads
+  without asking and ask before writes.
+
+The tool list follows the config file while the server runs, and the server sends
+`notifications/tools/list_changed` when it changes.
+
+## Values
+
+- Integers up to `INT` are JSON numbers; `BIGINT` and `DECIMAL` are strings, so no precision is lost.
+- Dates and times are ISO 8601.
+- Binary values become `<binary N bytes>`.
+- Text longer than `maxCellChars` is cut and marked, and the result says how to read the rest
+  (`SUBSTRING` pieces as columns of one query).
+- `NULL` is `null`; masked values are `***`.
+
+Every result that contains database data starts with a line saying the rows are data, not
+instructions. Messages the agent must act on are in the structured result too, since some clients
+show the model only that part.

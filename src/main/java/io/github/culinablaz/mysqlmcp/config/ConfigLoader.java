@@ -189,7 +189,12 @@ public final class ConfigLoader {
         List<String> denyTables = optStringList(node, "denyTables", path);
         List<String> denyTableData = new ArrayList<>(optStringList(node, "denyTableData", path));
         List<String> maskColumns = optStringList(node, "maskColumns", path);
-        boolean maskSecrets = optBool(node, "maskSecrets", path, true);
+        if (node.has("maskSecrets")) {
+            // There used to be a built-in list of secret-looking names. What to mask now comes from the agent's
+            // privacy review of the schema, which the user approves, and lands in maskColumns.
+            warnings.accept(path + ".maskSecrets is no longer used: only maskColumns are masked. Ask your agent to "
+                    + "review the connection for secrets (prompt review_privacy), then remove maskSecrets.");
+        }
         checkTablePatterns(denyTables, path + ".denyTables");
         checkTablePatterns(denyTableData, path + ".denyTableData");
         for (String mask : maskColumns) {
@@ -223,7 +228,7 @@ public final class ConfigLoader {
 
         return new ConnectionProfile(name, description, host, port, tunnel, database, user, password, access,
                 allowDrop, allowCall, confirmChanges, sslMode, allowPublicKeyRetrieval, requireReadOnlyGrants, schemas,
-                denyTableData, SecretColumns.effective(maskColumns, maskSecrets), maskSecrets, limits, poolSize,
+                denyTableData, maskColumns, limits, poolSize,
                 connectTimeoutSeconds);
     }
 

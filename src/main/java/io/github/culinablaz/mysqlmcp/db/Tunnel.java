@@ -220,6 +220,15 @@ public final class Tunnel implements AutoCloseable {
      * Finds the program on PATH, then in the usual install folders. Relative PATH entries are skipped,
      * so a file in the current folder never stands in for kubectl.
      */
+    /** Where {@code name} is on PATH or in the usual install folders, or {@code null}. */
+    public static Path which(String name) {
+        try {
+            return findProgram(name);
+        } catch (TunnelException e) {
+            return null;
+        }
+    }
+
     static Path findProgram(String name) throws TunnelException {
         if (name.contains("/") || name.contains("\\")) {
             Path p = Paths.expandHome(name);

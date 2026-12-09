@@ -247,8 +247,9 @@ public final class SetupService implements SetupHost, AutoCloseable {
                 if (pending.edit()) {
                     yield new Answer("approved", d.connection(), text + " It is ready to use.");
                 }
-                // A new connection: the built-in masks catch the usual names, a look at the schema catches more.
-                yield new Answer("approved", d.connection(), text + " It is ready to use.\n\nNext, ask the user "
+                // A new connection masks nothing yet: what to mask comes from a look at its schema.
+                yield new Answer("approved", d.connection(), text + " It is ready to use. Nothing is masked on it "
+                        + "yet.\n\nNext, ask the user "
                         + "whether you should review it for columns and tables that hold secrets or personal data, from "
                         + "names and types only (no rows), and propose masks. If they agree:\n"
                         + PrivacyReview.steps(d.connection()));
@@ -268,8 +269,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
     private synchronized UiServer server() {
         if (server == null || server.isClosed()) {
             ClientSetup client = ClientSetup.detect(configFile);
-            UiApi api = new UiApi(ConfigDocument.load(configFile), resolver, client, Launcher.detect(client),
-                    proposals, changes, () -> listener.get(), true);
+            UiApi api = new UiApi(ConfigDocument.load(configFile), resolver, client, proposals, changes, () -> listener.get(), true);
             try {
                 server = UiServer.start(api, 0, IDLE_TIMEOUT, () -> { });
             } catch (IOException e) {

@@ -49,7 +49,7 @@ class UiServerTest {
     void start() throws IOException {
         Path config = dir.resolve("config.yaml");
         UiApi api = new UiApi(ConfigDocument.load(config), new SecretResolver(Map.of(), Duration.ofSeconds(5), w -> { }),
-                new ClientSetup("java", "/x.jar", config, dir.resolve("mcp.json")));
+                new ClientSetup("java", "/x.jar", config, ClientSetupTest.host(dir.resolve("home"))));
         server = UiServer.start(api, 0, Duration.ofMinutes(5), closed::countDown);
     }
 
@@ -231,13 +231,16 @@ class UiServerTest {
     }
 
     @Test
-    void theLauncherIsChangedOnlyWithTheToken() throws IOException {
-        assertThat(postJson("/api/launcher", Map.of(), "{\"add\":true}").status()).isEqualTo(401);
+    void editorsAreChangedOnlyWithTheToken() throws IOException {
+        assertThat(postJson("/api/editors/cursor", Map.of(), "{\"action\":\"add\"}").status()).isEqualTo(401);
+        assertThat(dir.resolve("home/.cursor/mcp.json")).doesNotExist();
         String token = signIn();
-        assertThat(get("/api/state", bearer(token)).body()).contains("\"launcher\":{\"supported\":false");
-        Response r = postJson("/api/launcher", bearer(token), "{\"add\":true}");
-        assertThat(r.status()).isEqualTo(409);
-        assertThat(r.body()).contains("Not available on this system");
+        Response r = postJson("/api/editors/cursor", bearer(token), "{\"action\":\"add\"}");
+        assertThat(r.status()).isEqualTo(200);
+        assertThat(r.body()).contains("\"id\":\"cursor\"").contains("\"state\":\"added\"");
+        assertThat(dir.resolve("home/.cursor/mcp.json")).exists();
+        assertThat(postJson("/api/editors/nope", bearer(token), "{\"action\":\"add\"}").status()).isEqualTo(404);
+        assertThat(postJson("/api/editors/cursor", bearer(token), "{}").status()).isEqualTo(400);
     }
 
     @Test

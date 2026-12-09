@@ -208,7 +208,8 @@ class ReadPathIT {
             CallToolResult listed = tools.call("list_connections");
             assertThat(text(listed)).contains("masked: email, *password*, token");
             assertThat(structured(listed).get("connections").toString())
-                    .contains("maskColumns=[email, *password*, token]", "secretMasks=false");
+                    .contains("maskColumns=[email, *password*, token]").doesNotContain("secretMasks");
+            assertThat(structured(listed)).doesNotContainKey("note");
 
             // Copies of values in system tables are refused too.
             assertThat(tools.call("run_query", "connection", "ro", "sql",
@@ -300,6 +301,9 @@ class ReadPathIT {
                     .contains("app.customers", "app.orders", "app.numbers", "app.integration_tokens")
                     .doesNotContain("other.t");
             assertThat(structured(tables).get("notice")).isEqualTo(TextTable.DATA_NOTICE);
+            // Nothing is masked without the user's approval of a review, so the agent is told to offer one.
+            assertThat(structured(tools.call("list_connections")).get("note").toString())
+                    .contains("Nothing is masked or blocked on ro, rw", "review_privacy");
 
             // Without a type, search_objects looks for tables.
             CallToolResult untyped = tools.call("search_objects", "connection", "ro", "pattern", "orders");

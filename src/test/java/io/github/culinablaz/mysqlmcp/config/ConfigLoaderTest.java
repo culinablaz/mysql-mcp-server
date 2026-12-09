@@ -78,12 +78,9 @@ class ConfigLoaderTest {
         assertThat(staging.schemas()).containsExactly("orders", "catalog");
         assertThat(staging.denyTableData()).containsExactly("orders.payment_methods", "*.integration_tokens");
         assertThat(config.connections().get("local").denyTableData()).isEmpty();
-        // The secret-looking defaults come first, then the profile's own patterns, each once.
-        assertThat(staging.maskSecrets()).isTrue();
-        assertThat(staging.maskColumns()).startsWith(SecretColumns.PATTERNS.toArray(String[]::new))
-                .endsWith("*token*", "email")
-                .hasSize(SecretColumns.PATTERNS.size() + 2);
-        assertThat(config.connections().get("local").maskColumns()).containsExactlyElementsOf(SecretColumns.PATTERNS);
+        // Only the profile's own masks: what to mask comes from the agent's privacy review, not a built-in list.
+        assertThat(staging.maskColumns()).containsExactly("*password*", "*token*", "email");
+        assertThat(config.connections().get("local").maskColumns()).isEmpty();
         assertThat(warnings).isEmpty();
     }
 
@@ -162,23 +159,23 @@ class ConfigLoaderTest {
     }
 
     @Test
-    void maskSecretsFalseKeepsOnlyTheProfilesOwnMasks() throws Exception {
+    void theOldMaskSecretsKeyLoadsWithAWarning() throws Exception {
         ServerConfig config = loader.parse("""
                 connections:
                   a:
                     host: h
                     user: u
-                    maskSecrets: false
+                    maskSecrets: true
                     maskColumns: [email]
                   b:
                     host: h
                     user: u
-                    maskSecrets: false
                 """, Path.of("config.yaml"));
 
-        assertThat(config.connections().get("a").maskSecrets()).isFalse();
         assertThat(config.connections().get("a").maskColumns()).containsExactly("email");
         assertThat(config.connections().get("b").maskColumns()).isEmpty();
+        assertThat(warnings).singleElement().asString().contains("connections.a.maskSecrets is no longer used",
+                "review_privacy");
     }
 
     @Test

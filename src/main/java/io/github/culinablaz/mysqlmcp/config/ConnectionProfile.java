@@ -26,9 +26,8 @@ import java.util.List;
  * @param schemas schemas the agent may touch; empty means no restriction beyond the grants
  * @param denyTableData {@code schema.table} glob patterns whose structure the agent may see but whose rows it may not
  *     use (the config's older {@code denyTables} key means the same)
- * @param maskColumns column-name glob patterns whose values are masked in results and that statements may not use:
- *     the profile's own patterns, plus {@link SecretColumns#PATTERNS} when {@code maskSecrets} is on
- * @param maskSecrets whether the built-in patterns for columns that usually hold secrets apply
+ * @param maskColumns column-name glob patterns whose values are masked in results and that statements may not use
+ *     (the agent's privacy review suggests them; there are no built-in ones)
  * @param limits effective limits (defaults plus profile overrides)
  * @param poolSize maximum pooled connections
  * @param connectTimeoutSeconds TCP connect timeout
@@ -52,7 +51,6 @@ public record ConnectionProfile(
         List<String> schemas,
         List<String> denyTableData,
         List<String> maskColumns,
-        boolean maskSecrets,
         Limits limits,
         int poolSize,
         int connectTimeoutSeconds) {
@@ -64,15 +62,6 @@ public record ConnectionProfile(
     }
 
     /** Whether the connection goes through a tunnel command. */
-    /** The masks the profile itself lists, without the secret-looking defaults. */
-    public List<String> ownMaskColumns() {
-        if (!maskSecrets) {
-            return maskColumns;
-        }
-        List<String> defaults = SecretColumns.PATTERNS.stream().map(m -> m.toLowerCase(java.util.Locale.ROOT)).toList();
-        return maskColumns.stream().filter(m -> !defaults.contains(m.toLowerCase(java.util.Locale.ROOT))).toList();
-    }
-
     public boolean hasTunnel() {
         return tunnel != null;
     }

@@ -32,7 +32,7 @@ class SetupUiIT {
     private UiApi api() {
         Path config = dir.resolve("config.yaml");
         return new UiApi(ConfigDocument.load(config), new SecretResolver(Map.of(), Duration.ofSeconds(5), w -> { }),
-                new ClientSetup("java", "/x.jar", config, dir.resolve("mcp.json")));
+                new ClientSetup("java", "/x.jar", config, ClientSetupTest.host(dir.resolve("home"))));
     }
 
     private static Map<String, Object> body(Server server, String user, String mode, String password) {

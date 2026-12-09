@@ -2,7 +2,9 @@
 
 MCP server (Java 21, MCP Java SDK 2.1, no framework) that gives MCP clients guarded access to MySQL 8.0/8.4
 and MariaDB 10.11/11.4.
-The full design is in README.md.
+README.md is the project's front page: what it is, quick start, links. The details live in `docs/`:
+`security.md` (the layers and design choices), `configuration.md`, `setup.md` (setup page and editors) and
+`tools.md`. When a change alters behaviour a user can see, update the doc that describes it.
 
 ## Build and test
 
@@ -26,7 +28,7 @@ Run one image only with `-Dit.mysql.images=mysql:8.4`. Skip integration tests wi
 | `tools` | One class per MCP tool, with its schemas |
 | `audit` | JSON-lines audit writer |
 | `mcp` | SDK wiring for the 2025-11-25 stdio server |
-| `ui` | Setup page (`--ui`, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, editor setup, app launcher entry, agent proposals |
+| `ui` | Setup page (`--ui`, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, editor setup (Claude Code, Cursor, VS Code, Copilot CLI, Codex, Claude Desktop), agent proposals |
 
 ## Rules every change must keep
 

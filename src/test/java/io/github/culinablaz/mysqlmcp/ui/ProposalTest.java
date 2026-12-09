@@ -33,7 +33,7 @@ class ProposalTest {
         config = dir.resolve("config.yaml");
         proposals = new Proposals();
         api = new UiApi(ConfigDocument.load(config), new SecretResolver(Map.of(), Duration.ofSeconds(5), w -> { }),
-                new ClientSetup("java", "/x.jar", config, dir.resolve("mcp.json")), Launcher.none(), proposals, () -> {
+                new ClientSetup("java", "/x.jar", config, ClientSetupTest.host(dir.resolve("home"))), proposals, () -> {
                     saves.incrementAndGet();
                     return Map.of();
                 }, true);
@@ -172,13 +172,12 @@ class ProposalTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void proposalsCannotTurnOffTheSecretMasks() throws Exception {
+    void proposalsCannotTurnOffChangeApproval() throws Exception {
         Map<String, Object> f = form("staging", "db.internal", "reader");
         api.saveConnection("staging", body(f, "file", "pw", null));
-        api.propose("staging", "why", Map.of("maskSecrets", false, "confirmChanges", false, "maskColumns",
-                List.of("email")));
+        api.propose("staging", "why", Map.of("confirmChanges", false, "maskColumns", List.of("email")));
         Map<String, Object> proposed = (Map<String, Object>) shownProposal().get("connection");
-        assertThat(proposed).doesNotContainEntry("maskSecrets", false).doesNotContainEntry("confirmChanges", false);
+        assertThat(proposed).doesNotContainEntry("confirmChanges", false);
         assertThat(((List<Map<String, Object>>) shownProposal().get("changes")).stream().map(c -> c.get("field")))
                 .containsExactly("maskColumns");
     }

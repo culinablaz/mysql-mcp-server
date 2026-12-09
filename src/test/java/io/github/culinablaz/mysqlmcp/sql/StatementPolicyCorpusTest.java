@@ -376,13 +376,15 @@ class StatementPolicyCorpusTest {
 
     // ---------------------------------------------------------------- masked columns
 
-    /** The defaults plus {@code email}, on a connection that may change the schema. */
+    /** Masks a privacy review typically proposes, plus {@code email}, on a connection that may change the schema. */
     private final SqlPolicy masked = new SqlPolicy(classifier, TestProfiles.builder("masked")
             .access(AccessLevel.DDL)
             .allowDrop(true)
-            .maskColumns(java.util.stream.Stream.concat(
-                    io.github.culinablaz.mysqlmcp.config.SecretColumns.PATTERNS.stream(), Stream.of("email"))
-                    .toArray(String[]::new))
+            .maskColumns("*password*", "*passwd*", "pwd", "*_pwd", "pwd_*", "secret", "*_secret", "secret_*",
+                    "*_secret_*", "token", "*_token", "*token_hash*", "*api_key*", "*apikey*", "*auth_key*",
+                    "*private_key*", "*access_key*", "*signing_key*", "*encryption_key*", "*credential*", "salt",
+                    "*_salt", "pin", "*_pin", "pin_code", "pin_hash", "pincode", "*_pincode", "otp", "*_otp", "otp_*",
+                    "totp*", "cvv", "*_cvv", "cvc", "*_cvc", "*card_number*", "*cardnumber*", "email")
             .build());
 
     private Classification checkMasked(String sql) throws SqlRejectedException {

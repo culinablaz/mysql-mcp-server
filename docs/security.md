@@ -1,0 +1,224 @@
+# Security design
+
+What the server checks, why, and where its protection ends. For the config keys mentioned here, see
+[configuration.md](configuration.md).
+
+## The idea
+
+Most MySQL MCP servers have one tool that runs any SQL, guarded by a read-only flag. Read-only modes
+that rely on a single layer keep getting bypassed: stacked statements (`COMMIT; DROP ...`),
+`WITH ... DELETE`, `SET` statements, versioned comments that MySQL executes but parsers skip.
+
+This server takes a different stance:
+
+- **The MySQL account is the real boundary.** Give the agent an account with only the grants it
+  needs. Everything below is a second line, so a gap in one layer is caught by the next.
+- **Fail closed.** A statement the server cannot read with certainty is refused, even when it is
+  harmless. Some valid SQL is refused; that is the price.
+- **The agent never holds the keys.** It sees connection names, never the host, port, user, password
+  or JDBC URL, and it cannot approve its own proposals or changes.
+- **You decide, the agent suggests.** The agent may propose a connection, blocked tables or masks;
+  nothing takes effect until you approve it in the setup page.
+- **No row is read to decide what is private.** The privacy review works from names, types and
+  comments only.
+
+## Layers
+
+| # | Layer | What it does |
+| --- | --- | --- |
+| 1 | MySQL grants | The account is the real boundary. Read connections should use an account with `SELECT` (and `SHOW VIEW`) only. |
+| 2 | Grant self-check | At startup the server runs `SHOW GRANTS` (including active roles). A read-only connection whose account can write gets a warning, or is refused with `requireReadOnlyGrants: true`. |
+| 3 | Driver settings | The server builds the JDBC URL itself: `allowMultiQueries=false`, `allowLoadLocalInfile=false`, `allowUrlInLocalInfile=false`, `autoDeserialize=false`. No connection can turn them on. |
+| 4 | Statement policy | Exactly one statement, whose type must match the tool. See below. |
+| 5 | Transactions | Reads: `SET SESSION TRANSACTION READ ONLY` (the layer that stops DDL, which commits implicitly), `START TRANSACTION READ ONLY`, always `ROLLBACK`. Writes: one transaction, rolled back when too many rows change or on `dry_run`. |
+| 6 | Session reset | Every time a connection leaves the pool: leftover transactions are rolled back, and time limits, `sql_safe_updates` and the read-only flag are set again. |
+| 7 | Resource limits | `max_execution_time` on MySQL or `max_statement_time` on MariaDB, JDBC query timeout, short lock waits, row limit, cell size limit, response size limit. |
+| 8 | Data reach | Per-connection `schemas` allowlist, tables whose rows are blocked (`denyTableData`), and masked columns (`maskColumns`). |
+| 9 | Your approval | Writes and schema changes wait for your answer, with the rows before and after. |
+| 10 | Audit log | One JSON line per call. |
+
+## Statement policy
+
+Every statement is read twice, and both readings must agree:
+
+1. A tokenizer that follows MySQL's own lexing rules decides what is code and what is data. It
+   rejects `;` (except one at the end), versioned comments `/*! ... */` (MySQL runs them), optimizer
+   hints `/*+ ... */` (they can override time limits), `:=` assignments, and forbidden functions such as
+   `SLEEP`, `BENCHMARK`, `GET_LOCK` and `LOAD_FILE`, even when written as `` `SLEEP`(1) `` (MySQL still
+   calls the built-in). It also knows that `--1` is not a comment in MySQL. Strings are lexed with
+   and without backslash escapes, so a statement whose meaning depends on the server's
+   `NO_BACKSLASH_ESCAPES` mode is rejected.
+2. JSqlParser parses a copy with every comment removed and every string replaced by a placeholder,
+   so it sees exactly the code MySQL will run. Its statement type must match the tokenizer's, and its
+   syntax tree supplies the table names for the data-reach checks. A scan of the tokens adds the
+   names in places JSqlParser's table finder skips (a subquery in a window's `OVER (...)`,
+   `VALUES ROW((SELECT ...))`, `(TABLE t)`), and both sets are checked. A CTE may not take the name
+   of a blocked table, because outside its own scope that name still means the real table.
+
+| Tool | Accepts |
+| --- | --- |
+| `run_query` | `SELECT` (including `WITH ... SELECT`), `TABLE`, `VALUES`, `SHOW`, `DESCRIBE`, `EXPLAIN` of a query |
+| `execute_write` | `INSERT`, `UPDATE`, `DELETE`, `REPLACE` (and `WITH ... UPDATE/DELETE`); `CALL` if the connection sets `allowCall` |
+| `execute_ddl` | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`RENAME` of tables, views and indexes; `DROP`, `TRUNCATE`, `ALTER ... DROP` and `CREATE OR REPLACE TABLE` need `allowDrop` |
+
+Always rejected: `SET`, `USE`, transaction control, `LOCK`/`UNLOCK TABLES`, `GRANT`/`REVOKE`, user
+management, `LOAD DATA`, `HANDLER`, `PREPARE`/`EXECUTE`, `DO`, `KILL`, `SELECT ... INTO`
+(`OUTFILE`, `DUMPFILE` or variables), `DEFINER` clauses, temporary tables, `FEDERATED` connections,
+`DATA DIRECTORY`, and anything that changes the `mysql`, `sys`, `information_schema` or
+`performance_schema` schemas. Reads also reject `FOR UPDATE`, `FOR SHARE`, `LOCK IN SHARE MODE` and
+MariaDB sequence changes (`NEXT VALUE FOR`, `NEXTVAL`, `SETVAL`). Writes to tables that cannot roll
+back (such as MyISAM or Aria) are rejected, because the affected-row limit and `dry_run` depend on
+rollback.
+
+Anything the parser does not understand is rejected. JSqlParser does not cover all MySQL syntax, so
+some valid statements are refused (for example `SELECT HIGH_PRIORITY 1`); the known cases are listed
+as tests in `StatementPolicyCorpusTest`.
+
+## Data reach
+
+**Databases.** `schemas` decides which databases a statement may read or change and what
+`search_objects` and `describe_table` show. It does not hide names: `SHOW TABLES` and
+`information_schema` still list other databases' tables and columns, though never their rows. To
+hide something completely, leave it out of the account's grants; MySQL then leaves it out of the
+metadata too.
+
+**Blocked tables.** `denyTableData` keeps a table's structure in view and its rows out:
+`search_objects`, `describe_table`, `SHOW` and `DESCRIBE` show it, so the agent can write queries
+against it, but any statement that uses it is refused, `EXPLAIN` and DDL included (both can reveal
+values, for example through a failing `CHECK` constraint). The older `denyTables` key is read the same
+way (with a warning to rename it): it used to leave tables out of search and describe too, which only
+made agents guess their columns.
+
+**Masked columns.** `maskColumns` lists column-name patterns, such as `*password*` or `api_key`.
+Masked values come back as `***`, and the result says which columns were masked. A `***` alone would
+not keep a value private, since `WHERE token LIKE 'a%'` or `LEFT(token, 4)` reveal it a step at a
+time, so a statement may not name a masked column anywhere except as the column a write sets
+(`UPDATE ... SET token = NULL`, an `INSERT` column list). `SELECT *` still works in the outermost
+`SELECT`; inside a subquery, CTE, `UNION`, view or `INSERT ... SELECT` it is refused, as are
+`ORDER BY 2` next to `*` and `NATURAL JOIN`, which use columns without naming them.
+`describe_table` and `search_objects` mark masked columns, and `list_connections` lists the blocked
+tables and masks. Masks are best effort: a view the account can read may still expose the value
+under another name.
+
+There is no built-in list of masks. Which names hold secrets differs from one database to the next
+(`*pin*` masks `voucher_pin` but also `shipping_fee`), so each connection's masks are its own, and the
+privacy review below suggests them.
+
+**Rows, not columns.** For a subset of rows (only some customers, say), give the account a view with a
+`WHERE` and grant it that view instead of the table.
+
+**Copies of values.** A connection with any of these settings also refuses the places where the
+server keeps copies of values: the `mysql`, `performance_schema` and `sys` schemas (column statistics
+and histograms, recent SQL text), `SHOW PROCESSLIST`, and every `information_schema` table except the
+ones that only describe structure (`TABLES`, `COLUMNS`, `STATISTICS`, constraints, routines and
+similar). Without that, a histogram in `information_schema.COLUMN_STATISTICS` or MariaDB's
+`mysql.column_stats` would show values from a blocked table or a masked column.
+
+## Privacy review
+
+The agent can look for secrets from names, types and comments only, without reading a row, and
+propose blocked tables and masks for you to approve. It catches what fixed name lists miss: a
+key-value table (`cfg_key`, `cfg_val`) whose values are API keys, another system's connection
+settings, a JSON `config` column, recovery codes.
+
+- When a connection has nothing masked or blocked, `list_connections` tells the agent to offer the
+  review before it reads tables that may hold secrets.
+- After you approve a new connection the agent proposed, it is told to offer the review.
+- At any time, run the `review_privacy` prompt from your editor (in Claude Code,
+  `/mcp__mysql__review_privacy <connection>`).
+
+The agent lists every column in one `search_objects` call and starts from a set of suggested patterns
+(`*password*`, `*secret*`, `*token*`, `*api_key*`, `*auth_key*`, `*private_key*`, `*credential*`,
+`*pin*`, `*otp*` and a few more). For each it checks what the pattern matches in this schema, narrows
+the ones that are too wide (`*token*` would also mask `prompt_tokens`) and drops the ones that match
+nothing. Then it looks for what names miss: credential and settings tables, key-value tables, config
+blobs. It shows you a table of findings and sends the ones you pick through `propose_connection`.
+Personal data (email, phone, IBAN) is listed for you to decide, not masked by default.
+
+## Approving changes
+
+On a connection that can change data, every write and schema change waits for your approval
+(`confirmChanges`, on by default for `read-write` and `ddl` connections). For a write, the server
+first runs it in a transaction and rolls it back, then shows you:
+
+- the statement and how many rows it changed;
+- for `UPDATE`, each row's old and new values (the key and the columns that change); for `DELETE`, the
+  rows that would go; for `INSERT`, the new rows. At most 20 rows; masked columns stay `***`.
+  `REPLACE`, `ON DUPLICATE KEY UPDATE`, multi-table statements and `CALL` show the count only;
+- a box for a message to the agent.
+
+If you approve, the statement runs for real, and is rolled back if it now changes a different number
+of rows than you saw ("the data changed in between"). A schema change cannot be tried and rolled back,
+so you see the statement, the tables it changes with their size, and a warning. A statement that
+changes no rows runs without asking.
+
+Where the question appears:
+
+1. In the setup window (the same pop-up as for agent proposals), when a browser can be opened.
+2. Otherwise in the editor's own dialog, through MCP elicitation, when the client supports it
+   (Claude Code does). Accept runs the change, decline stops it.
+3. Otherwise nowhere, and the change is refused. Nothing runs without an answer.
+
+The agent never gets the window's link and cannot answer the editor's dialog, so it cannot approve
+its own change. It gets your answer and message. A change waits up to 5 minutes, and one change waits
+at a time. If the editor stops waiting first (you pressed Esc, or the editor's tool timeout ran out),
+the server withdraws the change, so a late click on "Run it" does nothing. If your editor's tool
+timeout is shorter than 5 minutes (in Claude Code, `MCP_TOOL_TIMEOUT`), raise it to give yourself the
+full time.
+
+For runs where nobody watches (scripts, CI, headless agents), set `confirmChanges: false` on that
+connection: changes then run at once, within the connection's limits. The setup page has a checkbox
+for it. Agent proposals cannot turn it off.
+
+## The setup page
+
+Only you, on this computer, can use it:
+
+- It listens on `127.0.0.1` only, so nothing on the network can connect.
+- The link carries a one-time code (in the `#fragment`, which browsers never send). The page trades
+  it for a session token; without the token every API call is refused, so other user accounts on the
+  same machine cannot use it either.
+- Requests must name `127.0.0.1` or `localhost` with the right port in `Host` (stops DNS rebinding),
+  foreign `Origin`s are refused (stops other websites), and changes must be JSON.
+- A strict Content-Security-Policy allows only the page's own script and styles.
+- No response ever contains a saved password.
+- It stops when you click Close, press Ctrl+C, or leave it idle for 30 minutes.
+
+**The agent never gets the link.** When the agent opens the page (`open_setup`, or a proposal), the
+server opens the browser itself with a fresh one-time code and never logs it or returns it, so the
+agent cannot sign in and approve its own proposal.
+
+**A saved password only goes to the address it was saved for.** When the host, port, tunnel command
+or user of a connection changes, in a proposal or by hand, the password must be typed again, so a
+proposal cannot send a saved password to another server.
+
+**Proposals are limited to the form.** A proposal cannot carry a password, turn off approval of
+changes, or set anything the form does not have. Changes that give the agent more (higher access,
+more databases, fewer blocked tables or masks, weaker TLS, public key retrieval, a tunnel command) are
+highlighted and need your tick before you can test or save. A proposed tunnel can only be
+`kubectl`/`oc port-forward`, `ssh -N -L`, `cloud-sql-proxy` or `aws ssm start-session` with their
+usual options (no paths, no `ProxyCommand`, no remote commands); it is shown word for word, and
+neither Test nor Save runs it until you tick the box. Tunnel output goes to the log and the setup
+page, never to the agent, since it can name hosts and pods.
+
+## Where the protection ends
+
+The agent only ever sees connection names. Host, port, user and JDBC URL never appear in tool output
+or error messages; full details go to stderr and the audit log.
+
+That keeps the credentials out of the model's context. It does not stop an agent that can run shell
+commands or read files as you: such an agent can read `config.yaml` and the password files, or run
+the same `cmd:` command the server runs, and approval in the browser is no boundary against it. What
+helps:
+
+- In Claude Code, **Add** on the setup page's Editors tab also adds a rule that keeps Claude Code's
+  own file tools out of the password folder (macOS and Linux). A shell command can still read it.
+- Keep passwords in the macOS Keychain with an item that asks before each access
+  (`cmd:security find-generic-password ...`).
+- Give the agent an account whose grants are the access you are willing to give.
+
+Keep write tools off for any connection whose data includes text written by outsiders (tickets,
+comments, user names), or keep approval on for every write: read plus write on the same database is
+enough for a prompt injection to leak data.
+
+A remote mode (Streamable HTTP), where the credentials live on another machine, is planned.

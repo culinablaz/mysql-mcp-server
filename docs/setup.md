@@ -1,0 +1,148 @@
+# Setup
+
+Everything about getting the server into your editor and managing connections: the setup page, each
+editor, and what the agent can do for you.
+
+## The setup page
+
+```bash
+java -jar mysql-mcp-server.jar --ui
+```
+
+The page has three tabs:
+
+- **Connections:** add, test, edit and delete connections. The wizard has four steps: Connect (name,
+  host or tunnel, user, password, Test), Databases, Access (read-only, read & write, or schema changes;
+  blocked tables and masked columns) and Review.
+- **Editors:** add the server to the AI tools on this computer, or remove it.
+- **Settings:** whether the agent may propose connections, the audit log, and the limits for every
+  connection.
+
+It writes the same `config.yaml` you can edit by hand ([configuration.md](configuration.md)).
+
+**Its own window.** When Chrome, Edge, Chromium or Brave is installed (Edge comes with Windows), the
+page opens in that browser's app mode: a small window of its own without tabs or an address bar.
+Otherwise it opens in a tab of your default browser. Set `BROWSER` to choose the command yourself.
+Close (top right) stops the page and closes the window. `--no-browser` only prints the link;
+`--ui-port <n>` picks the port.
+
+**Passwords.** "Save it on this computer" puts each password in its own file,
+`~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account, and the config refers
+to it with `file:`. Keeping passwords out of `config.yaml` means the config is safe to show or paste.
+The page never sends a saved password back to the browser. Renaming a connection, or choosing "Save it
+on this computer" for a plain-text password, moves it without retyping. Under *More options* you can
+instead read it from an environment variable, or choose *No password*.
+
+**Changes apply without a restart.** Your editor's running server picks up a saved change within two
+seconds.
+
+How the page keeps others out is in [security.md](security.md#the-setup-page).
+
+## Coming back later
+
+You do not need the terminal again:
+
+- **Ask your agent** to *open the MySQL setup*. Its `open_setup` tool opens the page in a window on
+  your screen. The agent never gets the page's link.
+- **Or run the same command.** The Connections tab shows it under *Later*, with a Copy button.
+
+Every editor you added uses the same jar and the same `config.yaml`, so a connection you add shows up
+in all of them, with no editor setup to redo.
+
+After you upgrade or move the jar, open the page from the new jar. The Editors tab marks editors that
+still point to the old one ("update it"); click **Update**.
+
+## Editors
+
+**Add** on the Editors tab writes the server into the tool's own settings, with the absolute path of
+the `java` that runs the page, so tools started from the Dock or Start menu (which do not see your
+shell's PATH) still find it. Then restart the tool, or reload its MCP servers.
+
+| Tool | Where **Add** writes |
+| --- | --- |
+| Claude Code | `claude mcp add -s user mysql -- …` (your user settings, every project) |
+| Cursor | `~/.cursor/mcp.json` |
+| VS Code (GitHub Copilot) | `mcp.json` in your VS Code user folder (`~/Library/Application Support/Code/User`, `%APPDATA%\Code\User`, `~/.config/Code/User`) |
+| GitHub Copilot CLI | `~/.copilot/mcp-config.json` (or `$COPILOT_HOME`) |
+| Codex | `[mcp_servers.mysql]` in `~/.codex/config.toml` (or `$CODEX_HOME`) |
+| Claude Desktop | `claude_desktop_config.json` in Claude's folder (`~/Library/Application Support/Claude`, `%APPDATA%\Claude`, `~/.config/Claude`) |
+
+- Other servers and settings in those files stay as they are, and the previous version is kept as
+  `<file>.bak`. A file that is not valid JSON is left alone, and so is a Codex file that lists servers
+  in a form the page cannot edit line by line (dotted keys or inline tables).
+- A different server already called `mysql` is never replaced without asking: the row says so and the
+  button reads **Replace**.
+- **Show setup** shows exactly what would be written, so you can do it by hand. *Another tool, or set
+  it up by hand* has the plain command for any other MCP client (stdio transport).
+- The page has to run from the jar to add itself; run from the build classes, it only shows the
+  command.
+
+**Claude Code** gets a little more when its box is ticked (on by default):
+
+- the read tools and the setup tools (`list_connections`, `search_objects`, `describe_table`,
+  `run_query`, `explain_query`, `open_setup`, `propose_connection`) may run without asking. Writes
+  still ask; on connections with `confirmChanges` you may allow them too, since the server then asks
+  you itself, with the rows before and after;
+- a deny rule keeps Claude Code's own file tools out of the password folder (macOS and Linux).
+
+Both go into `~/.claude/settings.json` under `permissions`, and **Remove** takes out only these
+entries.
+
+### By hand
+
+The entry each tool needs, with your own paths:
+
+```json
+{
+  "mcpServers": {
+    "mysql": {
+      "command": "/path/to/java",
+      "args": ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
+               "-jar", "/path/to/mysql-mcp-server.jar",
+               "--config", "/path/to/.config/mysql-mcp-server/config.yaml"]
+    }
+  }
+}
+```
+
+- **Cursor** and **Claude Desktop:** exactly this.
+- **VS Code:** the key is `servers` instead of `mcpServers`, and the entry has `"type": "stdio"`.
+- **GitHub Copilot CLI:** the entry has `"type": "local"` and `"tools": ["*"]`.
+- **Codex:**
+
+  ```toml
+  [mcp_servers.mysql]
+  command = "/path/to/java"
+  args = ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-jar", "/path/to/mysql-mcp-server.jar", "--config", "/path/to/config.yaml"]
+  ```
+
+- **Claude Code:**
+
+  ```bash
+  claude mcp add -s user mysql -- java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -jar /path/to/mysql-mcp-server.jar --config /path/to/config.yaml
+  ```
+
+## Let the agent help
+
+**Opening the page.** `open_setup` is always available, also before there is a config file: the
+server then starts without connections, offers only `list_connections` and `open_setup`, and gains the
+other tools as soon as you save a connection. On a machine without a browser (Linux without a
+graphical session), the tool says so and the agent asks you to run `--ui`.
+
+**Proposing a connection.** With *Let the agent propose connections* ticked under Settings
+(`setup.agentProposals: true`), `propose_connection` lets the agent fill in a connection for you:
+host, port or a tunnel command, user, database, access, databases, blocked tables, masked columns and
+TLS. The page opens with its suggestion, the agent's message in a box marked as unchecked, and a list
+of what changes. Changes that give the agent more are highlighted and need your tick. Nothing is saved
+until you type the password and save; **Reject** tells the agent no.
+
+The tool waits up to three minutes for your answer, then tells the agent to check `list_connections`
+later; the proposal stays open for 15 minutes. A new proposal replaces the previous one. The window
+opened for a proposal closes itself once you have saved or rejected it.
+
+What a proposal cannot do (carry a password, turn off approval of changes, run a tunnel before you
+tick it) is in [security.md](security.md#the-setup-page).
+
+**Reviewing the schema for secrets.** Once a connection works, the agent offers to look for columns
+and tables that may hold secrets, from names and types only, and to propose masks and blocked tables.
+See [security.md](security.md#privacy-review).

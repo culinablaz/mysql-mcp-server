@@ -236,10 +236,8 @@ public final class UiServer implements AutoCloseable {
             } else if (method.equals("POST") && path.startsWith("/api/changes/") && path.endsWith("/reject")) {
                 result = api.answerChange(path.substring("/api/changes/".length(), path.length() - "/reject".length()),
                         false, body(ex));
-            } else if (method.equals("POST") && path.equals("/api/launcher")) {
-                result = api.launcher(body(ex));
-            } else if (method.equals("POST") && path.equals("/api/clients/cursor")) {
-                result = api.writeCursor();
+            } else if (method.equals("POST") && path.startsWith("/api/editors/")) {
+                result = api.editor(path.substring("/api/editors/".length()), body(ex));
             } else if (method.equals("POST") && path.equals("/api/shutdown")) {
                 sendJson(ex, 200, Map.of("stopped", true));
                 Thread.ofVirtual().start(this::close);

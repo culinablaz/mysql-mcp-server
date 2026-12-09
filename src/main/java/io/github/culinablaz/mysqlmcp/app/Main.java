@@ -64,8 +64,6 @@ public final class Main {
         // send anything else that prints to System.out (libraries, stray debugging) to stderr.
         OutputStream protocolOut = new FileOutputStream(FileDescriptor.out);
         System.setOut(System.err);
-        // The setup page draws its launcher icon with AWT; never let that start a GUI toolkit.
-        System.setProperty("java.awt.headless", "true");
         int code = run(args, System.in, protocolOut);
         System.exit(code);
     }

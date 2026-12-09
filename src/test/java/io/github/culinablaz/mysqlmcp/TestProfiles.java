@@ -118,7 +118,7 @@ public final class TestProfiles {
         public ConnectionProfile build() {
             return new ConnectionProfile(name, "test profile " + name, host, port, tunnel, database, user, password, access,
                     allowDrop, allowCall, confirmChanges, SslMode.PREFERRED, true, requireReadOnlyGrants, schemas,
-                    denyTableData, maskColumns, false, limits, 2, 5);
+                    denyTableData, maskColumns, limits, 2, 5);
         }
     }
 }
