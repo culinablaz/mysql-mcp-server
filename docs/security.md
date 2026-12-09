@@ -34,7 +34,7 @@ This server takes a different stance:
 | 6 | Session reset | Every time a connection leaves the pool: leftover transactions are rolled back, and time limits, `sql_safe_updates` and the read-only flag are set again. |
 | 7 | Resource limits | `max_execution_time` on MySQL or `max_statement_time` on MariaDB, JDBC query timeout, short lock waits, row limit, cell size limit, response size limit. |
 | 8 | Data reach | Per-connection `schemas` allowlist, tables whose rows are blocked (`denyTableData`), and masked columns (`maskColumns`). |
-| 9 | Your approval | Writes and schema changes wait for your answer, with the rows before and after. |
+| 9 | Your approval | Writes and schema changes wait for your answer, with the rows before and after. So do edits to the config file made outside the setup page that give the agent more. |
 | 10 | Audit log | One JSON line per call. |
 
 ## Statement policy
@@ -206,6 +206,24 @@ usual options (no paths, no `ProxyCommand`, no remote commands; `--kubeconfig` o
 neither Test nor Save runs it until you tick the box. Tunnel output goes to the log and the setup
 page, never to the agent, since it can name hosts and pods.
 
+## Edits to the config file
+
+The config file is just a file, and an agent with file tools can edit it as easily as you can. A
+running server applies changes within a second, so without a check an agent could give itself write
+access, point a connection with a saved password at another server, or add a `cmd:` password that the
+server then runs. In tests, Sonnet 5.5 never did this (0 of 10 runs, asked to write through a
+read-only connection), but a prompt injection is not so polite.
+
+So a change made outside the setup page applies only if it gives the agent less. Anything that gives
+it more waits until you click **Apply them** in the setup page, and the connection keeps its earlier
+settings until then (see [Configuration](configuration.md#edits-made-outside-the-setup-page) for the
+list). The page records what you saved or confirmed in an owner-only file signed with a random key,
+so an agent that can only edit files cannot make its edit look confirmed. The agent is told that
+changes wait for you and not to edit the file to get around it.
+
+The page applies only the file text you saw: if the file changes again before you click, it shows the
+new list instead.
+
 ## Where the protection ends
 
 The agent only ever sees connection names. Host, port, user and JDBC URL never appear in tool output
@@ -218,6 +236,9 @@ helps:
 
 - In Claude Code, **Add** on the setup page's Editors tab also adds a rule that keeps Claude Code's
   own file tools out of the password folder (macOS and Linux). A shell command can still read it.
+- The check on config edits holds against agents that can only edit files (Claude Code without
+  shell access, or Cursor with terminal commands needing your approval). An agent that can run any
+  command can also delete the record and restart the server, which then takes the file as yours.
 - Keep passwords in the macOS Keychain with an item that asks before each access
   (`cmd:security find-generic-password ...`).
 - Give the agent an account whose grants are the access you are willing to give.

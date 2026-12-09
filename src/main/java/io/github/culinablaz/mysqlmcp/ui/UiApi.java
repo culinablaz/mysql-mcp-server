@@ -4,7 +4,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -12,12 +15,16 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
+import io.github.culinablaz.mysqlmcp.config.ConfigApproval;
 import io.github.culinablaz.mysqlmcp.config.ConfigException;
+import io.github.culinablaz.mysqlmcp.config.ConfigGuard;
+import io.github.culinablaz.mysqlmcp.config.ConfigLoader;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.FilePermissions;
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
+import io.github.culinablaz.mysqlmcp.config.ServerConfig;
 import io.github.culinablaz.mysqlmcp.config.SslMode;
 import io.github.culinablaz.mysqlmcp.config.TunnelCommand;
 import io.github.culinablaz.mysqlmcp.tools.SetupHost;
@@ -43,10 +50,17 @@ final class UiApi {
     /** An error with an HTTP status and a message for the user. */
     static final class ApiException extends Exception {
         final int status;
+        /** Refused because of edits made outside the page; the page then shows them. */
+        final boolean unconfirmed;
 
         ApiException(int status, String message) {
+            this(status, message, false);
+        }
+
+        ApiException(int status, String message, boolean unconfirmed) {
             super(message);
             this.status = status;
+            this.unconfirmed = unconfirmed;
         }
     }
 
@@ -150,7 +164,115 @@ final class UiApi {
             out.put("change", Map.of("id", change.id(), "connection", change.change().connection(),
                     "statementType", change.change().statementType()));
         }
+        Unconfirmed u = unconfirmed();
+        if (u != null) {
+            Map<String, Object> edited = new LinkedHashMap<>();
+            edited.put("id", u.id());
+            edited.put("changes", u.changes());
+            edited.put("canUndo", u.approvedText() != null);
+            out.put("unconfirmed", edited);
+        }
         return out;
+    }
+
+    // ---------------------------------------------------------------- edits made outside the page
+
+    /**
+     * Changes in the file that give the agent more and that no setup page confirmed.
+     *
+     * @param id identifies the file text, so a confirmation covers only the text the user saw
+     * @param approvedText the last confirmed text, or {@code null} when there is no usable record
+     */
+    private record Unconfirmed(String id, List<String> changes, String approvedText) {
+    }
+
+    /**
+     * What waits for the user's confirmation, or {@code null} when nothing does. With no record yet
+     * (no server has run with this file), the file is taken as it is, as the server takes it.
+     */
+    private Unconfirmed unconfirmed() {
+        String text = doc.text();
+        if (text == null || text.isBlank() || doc.loadError() != null) {
+            return null;
+        }
+        ConfigApproval.Record record = doc.approval().read();
+        if (record.state() == ConfigApproval.State.NONE
+                || (record.state() == ConfigApproval.State.VALID && record.text().equals(text))) {
+            return null;
+        }
+        ServerConfig file;
+        try {
+            file = new ConfigLoader(warning -> { }).parse(text, doc.path());
+        } catch (ConfigException e) {
+            return null; // loadError covers it.
+        }
+        ServerConfig approved = null;
+        String approvedText = null;
+        if (record.state() == ConfigApproval.State.VALID) {
+            approvedText = record.text();
+            try {
+                approved = new ConfigLoader(warning -> { }).parse(approvedText, doc.path());
+            } catch (ConfigException e) {
+                approved = null;
+            }
+        }
+        List<String> waiting = ConfigGuard.check(file, null, approved).waiting();
+        return waiting.isEmpty() ? null : new Unconfirmed(textId(text), waiting, approvedText);
+    }
+
+    private static String textId(String text) {
+        try {
+            byte[] hash = MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
+            return HexFormat.of().formatHex(hash, 0, 12);
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Saving from the page would confirm the edits made elsewhere along with it, so it waits for an answer. */
+    private void requireConfirmed() throws ApiException {
+        if (unconfirmed() != null) {
+            throw new ApiException(409, "The config file was changed outside this page in ways that give the agent "
+                    + "more. Apply or undo those changes first (see the top of the page).", true);
+        }
+    }
+
+    /** Confirms the file as it is, edits made outside the page included; {@code id} is what the page showed. */
+    synchronized Map<String, Object> confirmConfig(String id) throws ApiException {
+        doc.refresh();
+        Unconfirmed u = unconfirmed();
+        if (u == null) {
+            return Map.of("confirmed", true, "problems", Map.of());
+        }
+        if (!u.id().equals(id)) {
+            throw new ApiException(409, "The config file changed again. Check the new list of changes.");
+        }
+        try {
+            doc.approval().approve(doc.text());
+        } catch (IOException e) {
+            throw new ApiException(500, "Could not record the confirmation: " + e.getMessage());
+        }
+        return Map.of("confirmed", true, "problems", listener.saved());
+    }
+
+    /** Puts back the last config confirmed here, dropping the edits made outside the page. */
+    synchronized Map<String, Object> undoConfig() throws ApiException {
+        doc.refresh();
+        Unconfirmed u = unconfirmed();
+        if (u == null) {
+            return Map.of("undone", false);
+        }
+        if (u.approvedText() == null) {
+            throw new ApiException(409, "There is no confirmed version to go back to. Apply the changes, or edit "
+                    + doc.path().getFileName() + " by hand.");
+        }
+        try {
+            doc.restore(u.approvedText());
+        } catch (IOException e) {
+            throw new ApiException(500, "Could not write " + doc.path() + ": " + e.getMessage());
+        }
+        listener.saved();
+        return Map.of("undone", true);
     }
 
     private static Map<String, Object> describeConnection(String name, Map<String, Object> raw) {
@@ -284,6 +406,7 @@ final class UiApi {
 
     synchronized Map<String, Object> saveConnection(String name, Map<String, Object> body) throws ApiException {
         doc.refresh();
+        requireConfirmed();
         Proposals.Pending proposal = null;
         String proposalId = str(body.get("proposal"));
         if (proposalId != null) {
@@ -446,6 +569,7 @@ final class UiApi {
 
     synchronized Map<String, Object> deleteConnection(String name) throws ApiException {
         doc.refresh();
+        requireConfirmed();
         Map<String, Object> root = doc.copy();
         Map<String, Object> connections = asMutableMap(root, "connections");
         Object removed = connections.remove(name);
@@ -463,6 +587,7 @@ final class UiApi {
 
     synchronized Map<String, Object> saveSettings(Map<String, Object> body) throws ApiException {
         doc.refresh();
+        requireConfirmed();
         Map<String, Object> root = doc.copy();
         Map<String, Object> defaultsIn = asMap(body.get("defaults"));
         Map<String, Object> defaults = new LinkedHashMap<>();

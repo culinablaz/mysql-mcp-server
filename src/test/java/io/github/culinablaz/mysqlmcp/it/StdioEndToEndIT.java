@@ -20,6 +20,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import io.github.culinablaz.mysqlmcp.config.ConfigApproval;
 import io.modelcontextprotocol.client.McpClient;
 import io.modelcontextprotocol.client.McpSyncClient;
 import io.modelcontextprotocol.client.transport.ServerParameters;
@@ -529,30 +530,68 @@ class StdioEndToEndIT {
                 connections:
                   ro: {host: 127.0.0.1, port: 1, user: u, connectTimeoutSeconds: 1}
                 """);
+        Path ran = dir.resolve("password-command-ran");
+        Path command = dir.resolve("password-command.sh");
+        Files.writeString(command, "#!/bin/sh\ntouch '" + ran + "'\necho pw\n");
+        Files.setPosixFilePermissions(command, PosixFilePermissions.fromString("rwx------"));
         List<List<McpSchema.Tool>> changes = new java.util.concurrent.CopyOnWriteArrayList<>();
         try (McpSyncClient client = client(config, Map.of(), changes::add)) {
             client.initialize();
             assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name).doesNotContain("execute_write");
+            // The first start records the file as the user's.
+            ConfigApproval approval = new ConfigApproval(config);
+            assertThat(approval.isApproved(Files.readString(config))).isTrue();
 
-            Files.writeString(config, Files.readString(config)
-                    + "  rw: {host: 127.0.0.1, port: 1, user: u, access: read-write, connectTimeoutSeconds: 1}\n");
+            // An edit made outside the setup page that gives the agent more waits for the user, and its
+            // password command does not run.
+            Files.writeString(config, Files.readString(config) + "  rw: {host: 127.0.0.1, port: 1, user: u, "
+                    + "access: read-write, connectTimeoutSeconds: 1, password: \"cmd:" + command + "\"}\n");
+            String note = waitForNote(client, n -> n.contains("wait for the user to confirm"));
+            assertThat(note).contains("open_setup").doesNotContain("127.0.0.1", "rw");
+            assertThat(text(listConnections(client))).contains("ro [read-only]").doesNotContain("rw [");
+            assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name).doesNotContain("execute_write");
+            assertThat(ran).doesNotExist();
+
+            // Once the user confirms it (the setup page's "Apply them"), it applies.
+            approval.approve(Files.readString(config));
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
             while (changes.isEmpty() && System.nanoTime() < deadline) {
                 Thread.sleep(100);
             }
-            assertThat(changes).as("tools/list_changed after the edit").isNotEmpty();
+            assertThat(changes).as("tools/list_changed after the confirmation").isNotEmpty();
             McpSchema.Tool write = client.listTools().tools().stream().filter(t -> t.name().equals("execute_write"))
                     .findFirst().orElseThrow();
             assertThat(connectionEnum(write)).containsExactly("rw");
-            assertThat(text(client.callTool(McpSchema.CallToolRequest.builder("list_connections").arguments(Map.of())
-                    .build()))).contains("rw [read-write]");
+            assertThat(text(listConnections(client))).contains("rw [read-write]");
+            assertThat(String.valueOf(structured(listConnections(client)).get("note"))).doesNotContain("wait for");
+
+            // An edit that gives less applies without asking.
+            String confirmed = Files.readString(config);
+            Files.writeString(config, confirmed.replace("access: read-write", "access: read-only"));
+            waitFor(() -> text(listConnections(client)).contains("rw [read-only]"));
+            assertThat(String.valueOf(structured(listConnections(client)).get("note"))).doesNotContain("wait for");
+            // ...and going back to what the user confirmed applies too.
+            Files.writeString(config, confirmed);
+            waitFor(() -> text(listConnections(client)).contains("rw [read-write]"));
 
             // A broken edit is ignored; the server keeps the last good config.
-            Files.writeString(config, Files.readString(config) + "  bad: {host: 127.0.0.1, usr: typo}\n");
-            Thread.sleep(3000);
-            assertThat(text(client.callTool(McpSchema.CallToolRequest.builder("list_connections").arguments(Map.of())
-                    .build()))).contains("rw [read-write]", "ro [read-only]");
+            Files.writeString(config, confirmed + "  bad: {host: 127.0.0.1, usr: typo}\n");
+            waitForNote(client, n -> n.contains("could not be loaded"));
+            assertThat(text(listConnections(client))).contains("rw [read-write]", "ro [read-only]");
+
+            // So is a deleted file.
+            Files.delete(config);
+            waitForNote(client, n -> n.contains("missing or empty"));
+            assertThat(text(listConnections(client))).contains("rw [read-write]", "ro [read-only]");
         }
+    }
+
+    private static void waitFor(java.util.function.BooleanSupplier done) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        while (!done.getAsBoolean() && System.nanoTime() < deadline) {
+            Thread.sleep(250);
+        }
+        assertThat(done.getAsBoolean()).isTrue();
     }
 
     @Test

@@ -231,6 +231,11 @@ details.advanced summary { cursor: pointer; font-weight: 600; font-size: 14px; p
 .card-actions .spacer { flex: 1; }
 
 /* Agent proposals */
+.banner.edited { display: flex; gap: 12px; align-items: flex-start; justify-content: space-between; background: var(--warn-soft); color: var(--text); border-color: color-mix(in srgb, var(--warn) 35%, transparent); }
+.banner.edited ul { margin: 6px 0; padding-left: 20px; }
+.banner.edited .muted { display: block; font-size: 13px; }
+.edited-actions { display: flex; gap: 8px; flex-shrink: 0; }
+@media (max-width: 640px) { .banner.edited { flex-direction: column; } }
 .banner.agent { display: flex; gap: 12px; align-items: center; justify-content: space-between; background: var(--accent-soft); color: var(--text); border-color: color-mix(in srgb, var(--accent) 35%, transparent); }
 .proposal { margin: 0 22px 6px; padding: 12px 14px; max-height: 40vh; overflow-y: auto; flex-shrink: 0; border-radius: 12px; background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent); }
 .proposal-title { font-weight: 650; margin: 0 0 4px; }

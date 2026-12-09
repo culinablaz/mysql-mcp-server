@@ -417,6 +417,10 @@ class ProposalTest {
         List<Map<String, Object>> shown = (List<Map<String, Object>>) api.state().get("connections");
         assertThat(shown).extracting(c -> c.get("name")).containsExactly("staging", "manual");
 
+        // A connection added by hand gives the agent more, so the page saves only once the user applied it.
+        assertThatThrownBy(() -> api.saveConnection("other", body(form("other", "o.internal", "o"), "none", "", null)))
+                .isInstanceOf(UiApi.ApiException.class);
+        UiApiTest.confirmEdits(api);
         api.saveConnection("other", body(form("other", "o.internal", "o"), "none", "", null));
         assertThat(Files.readString(config)).contains("manual:", "m.internal", "other:");
     }

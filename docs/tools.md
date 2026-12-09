@@ -26,8 +26,9 @@ walks the agent through a review of the schema for secrets ([security.md](securi
 - With only one connection, the read tools may leave `connection` out; writes and DDL always name it.
 - `propose_connection` is there unless the config sets `setup.agentProposals: false`. It changes
   nothing by itself: you check the proposal and type the password in the setup window.
-- `list_connections` also says when the config file changed but could not be loaded, and when the jar
-  was replaced while this server runs the old one.
+- `list_connections` also says when the config file changed but could not be loaded, when it is
+  missing or empty, when edits made outside the setup page wait for your confirmation, and when the
+  jar was replaced while this server runs the old one.
 - Read tools are annotated `readOnlyHint` and write tools `destructiveHint`, so clients can run reads
   without asking and ask before writes.
 

@@ -50,6 +50,11 @@ You do not need the terminal again:
 Every editor you added uses the same jar and the same `config.yaml`, so a connection you add shows up
 in all of them, with no editor setup to redo.
 
+If `config.yaml` was edited outside the page in a way that gives the agent more (a new connection,
+higher access, fewer masks, and so on), the page lists those changes at the top. **Apply them** if you
+made them; **Undo them** puts back what you last saved here. Until you choose, they do not take effect
+and the page cannot save. See [Configuration](configuration.md#edits-made-outside-the-setup-page).
+
 After you upgrade or move the jar, open the page from the new jar. The Editors tab marks editors that
 still point to the old one ("update it"); click **Update**.
 

@@ -9,7 +9,6 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -18,7 +17,9 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.github.culinablaz.mysqlmcp.config.ConfigApproval;
 import io.github.culinablaz.mysqlmcp.config.ConfigException;
+import io.github.culinablaz.mysqlmcp.config.ConfigGuard;
 import io.github.culinablaz.mysqlmcp.config.ConfigLoader;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.config.ServerConfig;
@@ -35,7 +36,15 @@ import io.modelcontextprotocol.spec.McpSchema;
  * Keeps the running server in step with the config file, so a connection saved in the setup page
  * (or in a text editor) can be used without restarting the client: the registry gets the new
  * connections, the tools get new {@code connection} lists, and the client is told the tool list
- * changed. A config that does not load is ignored, and the server keeps the last good one.
+ * changed. The file may be edited by anyone with file access, the agent included, so:
+ * <ul>
+ * <li>a config the user confirmed in the setup page applies as it is; in any other, a change that
+ * gives the agent more waits for that confirmation ({@link ConfigGuard});
+ * <li>a config that does not load, or a missing or empty file, is ignored and the server keeps what
+ * it has; the agent is told, without details;
+ * <li>a change is applied only once the file has stayed the same for one more check, so a file
+ * caught half-written is not applied.
+ * </ul>
  */
 final class LiveConfig implements AutoCloseable {
 
@@ -55,10 +64,20 @@ final class LiveConfig implements AutoCloseable {
         t.setDaemon(true);
         return t;
     });
-    private String seenText;
+    private final ConfigApproval approval;
+    private ServerConfig running;
+    /** The file's text and the approval record as last applied. */
+    private String seen;
+    /** What the last check saw, if it differed from {@link #seen}. */
+    private String pending;
+    /** The file's text as last read, kept when the file cannot be read for a moment. */
+    private String lastText;
+    /** The last config text the user confirmed, put back if its record goes missing or is changed. */
+    private String confirmed;
 
-    LiveConfig(Path file, ConnectionRegistry registry, SecretResolver secrets, StatementClassifier classifier,
-            ToolContext context, SetupService setup, McpSyncServer server, List<AbstractTool> tools) {
+    LiveConfig(Path file, ServerConfig running, ConnectionRegistry registry, SecretResolver secrets,
+            StatementClassifier classifier, ToolContext context, SetupService setup, McpSyncServer server,
+            List<AbstractTool> tools) {
         this.file = file;
         this.registry = registry;
         this.secrets = secrets;
@@ -67,14 +86,23 @@ final class LiveConfig implements AutoCloseable {
         this.setup = setup;
         this.server = server;
         tools.forEach(t -> registered.put(t.definition().name(), t.definition()));
-        this.seenText = read();
+        this.approval = new ConfigApproval(file);
+        this.running = running;
+        ConfigApproval.Record record = approval.read();
+        this.confirmed = record.state() == ConfigApproval.State.VALID ? record.text() : null;
+        this.seen = observe();
     }
 
     /** Checks the file every {@code interval} and reloads it when its text changed. */
     void watch(Duration interval) {
         watcher.scheduleWithFixedDelay(() -> {
             try {
-                if (!Objects.equals(read(), seenText)) {
+                String observed = observe();
+                if (observed.equals(seen)) {
+                    pending = null;
+                } else if (!observed.equals(pending)) {
+                    pending = observed; // Wait one more check: the file may be half-written.
+                } else {
                     reload();
                 }
             } catch (RuntimeException e) {
@@ -90,16 +118,35 @@ final class LiveConfig implements AutoCloseable {
      */
     synchronized Map<String, String> reload() {
         String text = read();
-        seenText = text;
-        ServerConfig config;
+        seen = observe(text);
+        pending = null;
+        boolean blank = text == null || text.isBlank();
+        if (blank && !running.connections().isEmpty()) {
+            LOG.warn("The config file {} is missing or empty; keeping the {} connection(s) the server has.", file,
+                    running.connections().size());
+            context.notices().configMissing(true);
+            return Map.of("config", "the config file is missing or empty");
+        }
+        context.notices().configMissing(false);
+        ServerConfig next;
         try {
-            config = text == null ? ServerConfig.empty(file) : new ConfigLoader().parse(text, file);
+            next = blank ? ServerConfig.empty(file) : new ConfigLoader().parse(text, file);
         } catch (ConfigException e) {
             LOG.warn("The changed config was not applied: {}", e.getMessage());
             context.notices().configLoaded(false);
             return Map.of("config", e.getMessage());
         }
         context.notices().configLoaded(true);
+        keepRecord();
+        ConfigGuard.Result guarded = ConfigGuard.guard(blank ? "" : text, next, running, approval);
+        if (!guarded.waiting().isEmpty()) {
+            LOG.warn("Changes in {} made outside the setup page wait for the user to confirm them there: {}", file,
+                    guarded.waiting());
+        }
+        context.notices().changesWaiting(!guarded.waiting().isEmpty());
+        ServerConfig config = guarded.config();
+        running = config;
+        seen = observe(text);
         ConnectionRegistry.Update update = registry.update(config, secrets, classifier);
         setup.proposalsEnabled(config.setup().agentProposals());
         int toolChanges = applyTools(Tools.create(context));
@@ -113,6 +160,25 @@ final class LiveConfig implements AutoCloseable {
             CompletableFuture.runAsync(() -> ConnectionRegistry.probeWithoutTunnels(update.added(), PROBE_WAIT));
         }
         return update.failed();
+    }
+
+    /**
+     * Notes the confirmed config, or writes it back when its record was deleted or changed: what the
+     * user confirmed stays the measure for edits made elsewhere, whoever removed the record.
+     */
+    private void keepRecord() {
+        ConfigApproval.Record record = approval.read();
+        if (record.state() == ConfigApproval.State.VALID) {
+            confirmed = record.text();
+        } else if (confirmed != null) {
+            try {
+                approval.approve(confirmed);
+                LOG.warn("The record of the settings confirmed in the setup page was {}; it was written again.",
+                        record.state() == ConfigApproval.State.NONE ? "deleted" : "changed");
+            } catch (IOException e) {
+                LOG.warn("Could not write the record of confirmed settings again: {}", e.getMessage());
+            }
+        }
     }
 
     /** Registers tools that are new or changed and removes the ones that are gone. */
@@ -139,13 +205,23 @@ final class LiveConfig implements AutoCloseable {
         return changes;
     }
 
+    private String observe() {
+        return observe(read());
+    }
+
+    private String observe(String text) {
+        lastText = text;
+        return text + "\u0000" + approval.stamp();
+    }
+
+    /** The file's text; {@code null} when it does not exist (an unreadable file counts as unchanged). */
     private String read() {
         try {
             return Files.readString(file, StandardCharsets.UTF_8);
         } catch (NoSuchFileException e) {
             return null;
         } catch (IOException e) {
-            return seenText;
+            return lastText;
         }
     }
 

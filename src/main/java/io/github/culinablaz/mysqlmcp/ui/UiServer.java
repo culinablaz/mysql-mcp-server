@@ -226,6 +226,10 @@ public final class UiServer implements AutoCloseable {
                 result = api.deleteConnection(name(path));
             } else if (method.equals("PUT") && path.equals("/api/settings")) {
                 result = api.saveSettings(body(ex));
+            } else if (method.equals("POST") && path.equals("/api/config/confirm")) {
+                result = api.confirmConfig(String.valueOf(body(ex).get("id")));
+            } else if (method.equals("POST") && path.equals("/api/config/undo")) {
+                result = api.undoConfig();
             } else if (method.equals("POST") && path.startsWith("/api/proposals/") && path.endsWith("/reject")) {
                 result = api.rejectProposal(path.substring("/api/proposals/".length(), path.length() - "/reject".length()));
             } else if (method.equals("GET") && path.startsWith("/api/changes/")) {
@@ -248,7 +252,8 @@ public final class UiServer implements AutoCloseable {
             }
             sendJson(ex, 200, result);
         } catch (UiApi.ApiException e) {
-            sendJson(ex, e.status, Map.of("error", e.getMessage()));
+            sendJson(ex, e.status, e.unconfirmed ? Map.of("error", e.getMessage(), "unconfirmed", true)
+                    : Map.of("error", e.getMessage()));
         } catch (JacksonException e) {
             sendJson(ex, 400, Map.of("error", "The request was not valid JSON."));
         }

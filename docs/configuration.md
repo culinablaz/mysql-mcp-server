@@ -10,11 +10,35 @@ The server reads `~/.config/mysql-mcp-server/config.yaml` (or `$XDG_CONFIG_HOME/
 or the file given with `--config`. Keep it outside your repositories and readable only by you
 (`chmod 600`); the server warns when other users can read it.
 
-A running server checks the file every two seconds and applies a changed file: new connections can be
-used at once, changed ones get a new pool (calls already running finish on the old one), and the tool
-list is updated. A file that does not load is ignored and the server keeps the last good config. Audit
-settings still need a restart. Clients that do not handle `tools/list_changed` keep showing the old
-tool list until they reconnect, though calls with the new connection names already work.
+A running server checks the file twice a second and applies a change once the file has stayed the
+same for one more check, so a half-written file is never applied. New connections can be used at
+once, changed ones get a new pool (calls already running finish on the old one), and the tool list is
+updated. A file that does not load, or a missing or empty file, is ignored: the server keeps the last
+good config, and `list_connections` tells the agent (without details). Audit settings still need a
+restart. Clients that do not handle `tools/list_changed` keep showing the old tool list until they
+reconnect, though calls with the new connection names already work.
+
+### Edits made outside the setup page
+
+Anyone who can write the file can edit it: you in a text editor, a script, or an agent with file
+tools. So the server only takes such an edit as it is when it gives the agent less:
+
+- **Applies at once:** lower access, fewer `schemas`, more `denyTableData` or `maskColumns`, stronger
+  `sslMode`, limits, descriptions, a removed connection.
+- **Waits for you:** a new connection; another host, port, tunnel command, user or password reference;
+  higher `access`; `allowDrop` or `allowCall` on; `confirmChanges` or `requireReadOnlyGrants` off;
+  more `schemas`; fewer `denyTableData` or `maskColumns`; weaker `sslMode`;
+  `allowPublicKeyRetrieval` on; the audit log off, moved or without SQL.
+
+Until you answer, the connection keeps its earlier settings (a new one is not loaded, and its `cmd:`
+password does not run). The setup page lists the waiting changes at the top, with **Apply them** and
+**Undo them**, and cannot save anything else until you choose. The agent's `list_connections` says
+that changes wait for you.
+
+What you save or confirm in the setup page is recorded in `secrets/config.yaml.approved`, readable only
+by you and signed with a key in the same folder (`secrets/approval.key`), so an edit cannot pass as
+confirmed. The first time a server starts with a file, it records that file as yours. A server that
+finds the record deleted or changed while it runs writes it back.
 
 ## Example
 

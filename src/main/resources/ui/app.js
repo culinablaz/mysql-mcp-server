@@ -111,6 +111,10 @@
       showView('signedout');
       throw new SignedOut(data.error || 'Not signed in.');
     }
+    if (res.status === 409 && data.unconfirmed) {
+      // The file was changed elsewhere while the page was open: show what waits.
+      api('GET', '/api/state').then(s => { state = s; renderEdited(); }).catch(() => {});
+    }
     if (!res.ok) throw new Error(data.error || 'Request failed (' + res.status + ').');
     return data;
   }
@@ -193,6 +197,8 @@
       }));
     }
 
+    renderEdited();
+
     const cb = $('#change-banner');
     cb.hidden = !state.change;
     if (state.change) {
@@ -215,6 +221,15 @@
     for (const c of state.connections) cards.append(card(c));
     $('#setup-command').textContent = state.client.setupCommand;
     $('#config-path').textContent = 'Config file: ' + state.configPath + (state.configExists ? '' : ' (created on first save)');
+  }
+
+  /** The banner for changes made to config.yaml outside the page that wait for the user. */
+  function renderEdited() {
+    $('#edited-banner').hidden = !state.unconfirmed;
+    if (state.unconfirmed) {
+      $('#edited-list').replaceChildren(...state.unconfirmed.changes.map(c => el('li', { text: c })));
+      $('#edited-undo-btn').hidden = !state.unconfirmed.canUndo;
+    }
   }
 
   function card(c) {
@@ -1027,6 +1042,8 @@
     $('#reject-btn').addEventListener('click', rejectProposal);
     $('#proposal-review-btn').addEventListener('click', () => { if (state.proposal) reviewProposal(state.proposal); });
     $('#change-review-btn').addEventListener('click', () => { if (state.change) showChange(state.change.id); });
+    $('#edited-apply-btn').addEventListener('click', () => answerEdits('confirm'));
+    $('#edited-undo-btn').addEventListener('click', () => answerEdits('undo'));
     $('#change-approve').addEventListener('click', () => answerChange(true));
     $('#change-reject').addEventListener('click', () => answerChange(false));
     $('#wizard-x').addEventListener('click', closeWizard);
@@ -1040,6 +1057,27 @@
         }
         showStep(target);
       });
+    }
+  }
+
+  /** Applies or undoes the edits made outside the page. */
+  async function answerEdits(action) {
+    if (!state.unconfirmed) return;
+    for (const b of $$('#edited-banner button')) b.disabled = true;
+    try {
+      const res = await api('POST', '/api/config/' + action, { id: state.unconfirmed.id });
+      const problems = Object.entries(res.problems || {});
+      if (action === 'confirm') {
+        toast(problems.length ? 'Applied. ' + problems.map(([k, v]) => k + ': ' + v).join('; ') : 'Applied.',
+          problems.length ? 'err' : 'ok');
+      } else {
+        toast('Undone. config.yaml is back to what you last saved here.', 'ok');
+      }
+    } catch (e) {
+      if (!(e instanceof SignedOut)) toast(e.message, 'err');
+    } finally {
+      for (const b of $$('#edited-banner button')) b.disabled = false;
+      await refresh();
     }
   }
 

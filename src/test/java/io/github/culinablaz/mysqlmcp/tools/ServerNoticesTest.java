@@ -26,6 +26,19 @@ class ServerNoticesTest {
     }
 
     @Test
+    void aMissingFileAndWaitingChangesAreReportedUntilCleared() {
+        ServerNotices notices = new ServerNotices();
+        notices.configMissing(true);
+        notices.changesWaiting(true);
+        assertThat(notices.current()).containsExactlyInAnyOrder(ServerNotices.CONFIG_MISSING,
+                ServerNotices.CHANGES_WAITING);
+
+        notices.configMissing(false);
+        notices.changesWaiting(false);
+        assertThat(notices.current()).isEmpty();
+    }
+
+    @Test
     void aJarReplacedOnDiskIsReportedWithoutItsPath() throws Exception {
         Path jar = Files.writeString(dir.resolve("mysql-mcp-server.jar"), "old");
         Files.setLastModifiedTime(jar, FileTime.from(Instant.parse("2026-01-01T00:00:00Z")));

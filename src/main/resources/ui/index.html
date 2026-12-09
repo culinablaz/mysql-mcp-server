@@ -56,6 +56,18 @@
         <button class="btn primary" id="add-btn" type="button">Add connection</button>
       </div>
       <div id="banners"></div>
+      <div id="edited-banner" class="banner edited" hidden>
+        <div class="edited-text">
+          <strong>config.yaml was changed outside this page.</strong>
+          These changes give the agent more access, so they wait for you:
+          <ul id="edited-list"></ul>
+          <span class="muted">Until you choose, those settings stay as they were and this page can't save. Only apply changes you made yourself.</span>
+        </div>
+        <div class="edited-actions">
+          <button class="btn small" id="edited-undo-btn" type="button">Undo them</button>
+          <button class="btn small primary" id="edited-apply-btn" type="button">Apply them</button>
+        </div>
+      </div>
       <div id="change-banner" class="banner agent" hidden>
         <span id="change-banner-text"></span>
         <button class="btn small" id="change-review-btn" type="button">Review</button>

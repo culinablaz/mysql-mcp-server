@@ -11,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import io.github.culinablaz.mysqlmcp.config.ConfigApproval;
 import io.github.culinablaz.mysqlmcp.config.ConfigException;
 import io.github.culinablaz.mysqlmcp.config.ConfigLoader;
 import io.github.culinablaz.mysqlmcp.config.FilePermissions;
@@ -22,9 +23,10 @@ import tools.jackson.dataformat.yaml.YAMLWriteFeature;
 
 /**
  * The config file as the UI edits it: the raw YAML tree, so per-connection overrides and keys the
- * UI does not show are kept. Every save is validated by {@link ConfigLoader} first, written to a
- * temporary file readable only by the owner, and moved into place, with the previous file kept as
- * {@code config.yaml.bak}. Comments do not survive a save.
+ * UI does not show are kept. Every save is validated by {@link ConfigLoader} first, recorded as
+ * confirmed by the user ({@link ConfigApproval}), written to a temporary file readable only by the
+ * owner, and moved into place, with the previous file kept as {@code config.yaml.bak}. Comments do
+ * not survive a save.
  */
 final class ConfigDocument {
 
@@ -39,6 +41,7 @@ final class ConfigDocument {
     };
 
     private final Path path;
+    private final ConfigApproval approval;
     private Map<String, Object> root;
     private String loadError;
     private List<String> warnings = List.of();
@@ -47,6 +50,7 @@ final class ConfigDocument {
 
     private ConfigDocument(Path path) {
         this.path = path;
+        this.approval = new ConfigApproval(path);
     }
 
     /** Reads {@code path}; a missing file is an empty config. */
@@ -110,6 +114,15 @@ final class ConfigDocument {
         return Files.exists(path);
     }
 
+    ConfigApproval approval() {
+        return approval;
+    }
+
+    /** The file's text as last read or written here, or {@code null} when there is no file. */
+    String text() {
+        return loadedText;
+    }
+
     /** Why the file could not be used, or {@code null}. The UI does not overwrite a broken file. */
     String loadError() {
         return loadError;
@@ -143,13 +156,29 @@ final class ConfigDocument {
                     + "the UI will not overwrite it.");
         }
         Validated v = validate(newRoot, path);
+        // Confirmed first, so a running server never sees this text without the record.
+        approval.approve(v.text());
+        write(v.text());
+        root = YAML.convertValue(newRoot, TREE);
+        warnings = v.warnings();
+        loadedText = v.text();
+        return v.config();
+    }
+
+    /** Puts the last confirmed text back, undoing changes made outside the page. */
+    synchronized void restore(String text) throws IOException {
+        write(text);
+        read();
+    }
+
+    private void write(String text) throws IOException {
         Path dir = path.toAbsolutePath().getParent();
         FilePermissions.createPrivateDirectories(dir);
         Path tmp = dir.resolve(path.getFileName() + ".tmp");
         Files.deleteIfExists(tmp);
         Files.writeString(tmp, "");
         FilePermissions.restrictToOwner(tmp);
-        Files.writeString(tmp, v.text(), StandardCharsets.UTF_8);
+        Files.writeString(tmp, text, StandardCharsets.UTF_8);
         if (Files.exists(path)) {
             Path backup = dir.resolve(path.getFileName() + ".bak");
             Files.copy(path, backup, StandardCopyOption.REPLACE_EXISTING);
@@ -160,10 +189,6 @@ final class ConfigDocument {
         } catch (java.nio.file.AtomicMoveNotSupportedException e) {
             Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING);
         }
-        root = YAML.convertValue(newRoot, TREE);
-        warnings = v.warnings();
-        loadedText = v.text();
-        return v.config();
     }
 
     record Validated(String text, ServerConfig config, List<String> warnings) {

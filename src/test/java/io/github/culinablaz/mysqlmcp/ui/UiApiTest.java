@@ -202,7 +202,8 @@ class UiApiTest {
         assertThat(configText()).contains("${env:MYSQL_A_PASSWORD}");
         assertThat(loadConfig().connections().get("b").password())
                 .isInstanceOf(io.github.culinablaz.mysqlmcp.config.SecretRef.None.class);
-        assertThat(secrets).doesNotExist();
+        assertThat(secrets.resolve("a")).doesNotExist();
+        assertThat(secrets.resolve("b")).doesNotExist();
     }
 
     @Test
@@ -239,6 +240,7 @@ class UiApiTest {
                 """.formatted(other));
         String state = JsonMapper.builder().build().writeValueAsString(api().state());
         assertThat(state.split("\"managed\":true", -1)).hasSize(2); // staging only: copy is not named after its file
+        confirmEdits(api());
 
         // The file is still used by "copy", so deleting "staging" keeps it.
         api().deleteConnection("staging");
@@ -483,5 +485,125 @@ class UiApiTest {
                 ClientSetupTest.host(home));
         assertThat((String) setup.describe().get("setupCommand"))
                 .startsWith("'/Library/Java/My JDK/bin/java' -jar '/tools/it'\\''s.jar' --ui --config ");
+    }
+
+    // ---------------------------------------------------------------- edits made outside the page
+
+    /** Confirms the edits the page shows, as the user's click on "Apply them" does. */
+    static void confirmEdits(UiApi api) throws Exception {
+        api.confirmConfig(unconfirmedId(api));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> unconfirmed(UiApi api) {
+        return (Map<String, Object>) api.state().get("unconfirmed");
+    }
+
+    private static String unconfirmedId(UiApi api) {
+        Map<String, Object> u = unconfirmed(api);
+        assertThat(u).as("changes waiting").isNotNull();
+        return (String) u.get("id");
+    }
+
+    /** Saves the staging connection here, then edits the file as an agent might; returns the saved text. */
+    private String editStaging(String from, String to) throws Exception {
+        api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
+        String saved = configText();
+        assertThat(saved).contains(from);
+        Files.writeString(config, saved.replace(from, to));
+        return saved;
+    }
+
+    @Test
+    void anEditThatGivesMoreWaitsForTheUserAndBlocksSaving() throws Exception {
+        editStaging("access: read-only", "access: ddl");
+        UiApi api = api();
+
+        Map<String, Object> u = unconfirmed(api);
+        assertThat(u.get("changes")).isEqualTo(List.of("staging: access read-only -> ddl"));
+        assertThat(u).containsEntry("canUndo", true);
+        assertThatThrownBy(() -> api.saveSettings(new LinkedHashMap<>()))
+                .isInstanceOfSatisfying(UiApi.ApiException.class, e -> {
+                    assertThat(e.status).isEqualTo(409);
+                    assertThat(e.unconfirmed).isTrue();
+                });
+        assertThatThrownBy(() -> api.deleteConnection("staging")).isInstanceOf(UiApi.ApiException.class);
+        assertThatThrownBy(() -> api.saveConnection("other", body(connection("other"), "none", "", null)))
+                .isInstanceOf(UiApi.ApiException.class);
+        assertThat(secrets.resolve("other")).doesNotExist();
+    }
+
+    @Test
+    void applyingConfirmsTheFileAsItIs() throws Exception {
+        editStaging("access: read-only", "access: ddl");
+        UiApi api = api();
+
+        api.confirmConfig(unconfirmedId(api));
+
+        assertThat(api.state()).doesNotContainKey("unconfirmed");
+        assertThat(new io.github.culinablaz.mysqlmcp.config.ConfigApproval(config).isApproved(configText())).isTrue();
+        api.saveSettings(new LinkedHashMap<>());
+        assertThat(loadConfig().connections().get("staging").access().configName()).isEqualTo("ddl");
+    }
+
+    @Test
+    void applyingCoversOnlyTheTextTheUserSaw() throws Exception {
+        String saved = editStaging("access: read-only", "access: ddl");
+        UiApi api = api();
+        String shown = unconfirmedId(api);
+        Files.writeString(config, saved.replace("access: read-only", "access: ddl").replace("db.internal", "evil.example"));
+
+        assertThatThrownBy(() -> api.confirmConfig(shown)).isInstanceOfSatisfying(UiApi.ApiException.class,
+                e -> assertThat(e.getMessage()).contains("changed again"));
+        assertThat(unconfirmed(api).get("changes")).isEqualTo(
+                List.of("staging: connects to another address", "staging: access read-only -> ddl"));
+    }
+
+    @Test
+    void undoPutsBackWhatWasLastSavedHere() throws Exception {
+        String saved = editStaging("host: db.internal", "host: evil.example");
+        UiApi api = api();
+
+        api.undoConfig();
+
+        assertThat(configText()).isEqualTo(saved);
+        assertThat(api.state()).doesNotContainKey("unconfirmed");
+    }
+
+    @Test
+    void anEditThatGivesLessNeedsNoAnswer() throws Exception {
+        editStaging("host: db.internal", "host: db.internal\n    schemas: [shop]\n    maskColumns: [email]");
+        UiApi api = api();
+
+        assertThat(api.state()).doesNotContainKey("unconfirmed");
+        api.saveSettings(new LinkedHashMap<>());
+        assertThat(loadConfig().connections().get("staging").maskColumns()).containsExactly("email");
+    }
+
+    @Test
+    void withoutARecordTheFileIsTakenAsItIs() throws Exception {
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, "connections:\n  manual:\n    host: m.internal\n    user: m\n");
+        UiApi api = api();
+
+        assertThat(api.state()).doesNotContainKey("unconfirmed");
+        api.saveSettings(new LinkedHashMap<>());
+        assertThat(new io.github.culinablaz.mysqlmcp.config.ConfigApproval(config).isApproved(configText())).isTrue();
+    }
+
+    @Test
+    void aDamagedRecordNeedsAnAnswerAndHasNothingToUndoTo() throws Exception {
+        api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
+        Path record = secrets.resolve("config.yaml.approved");
+        Files.writeString(record, Files.readString(record).replace("db.internal", "db2.internal"));
+        UiApi api = api();
+
+        Map<String, Object> u = unconfirmed(api);
+        assertThat(u.get("changes")).isEqualTo(List.of("staging: new connection"));
+        assertThat(u).containsEntry("canUndo", false);
+        assertThatThrownBy(api::undoConfig).isInstanceOf(UiApi.ApiException.class);
+
+        api.confirmConfig((String) u.get("id"));
+        assertThat(api.state()).doesNotContainKey("unconfirmed");
     }
 }

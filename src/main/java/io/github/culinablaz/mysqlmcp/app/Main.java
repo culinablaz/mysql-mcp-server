@@ -20,7 +20,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import io.github.culinablaz.mysqlmcp.audit.AuditLog;
+import io.github.culinablaz.mysqlmcp.config.ConfigApproval;
 import io.github.culinablaz.mysqlmcp.config.ConfigException;
+import io.github.culinablaz.mysqlmcp.config.ConfigGuard;
 import io.github.culinablaz.mysqlmcp.config.ConfigLoader;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.Paths;
@@ -55,7 +57,8 @@ public final class Main {
     private static final Duration STARTUP_PROBE_WAIT = Duration.ofSeconds(3);
     /** How long propose_connection waits for the user before it answers "pending". */
     private static final Duration PROPOSAL_WAIT = Duration.ofMinutes(3);
-    private static final Duration CONFIG_POLL = Duration.ofSeconds(2);
+    /** How often the config file is checked; a change applies after two equal checks (about a second). */
+    private static final Duration CONFIG_POLL = Duration.ofMillis(500);
 
     private Main() {
     }
@@ -101,6 +104,7 @@ public final class Main {
         Path configFile = cli.config() != null ? Paths.expandHome(cli.config()) : Paths.defaultConfigFile();
         ServerConfig config;
         ConnectionRegistry registry;
+        ServerNotices notices = ServerNotices.forRunningJar();
         SecretResolver secrets = new SecretResolver();
         StatementClassifier classifier = new StatementClassifier();
         try {
@@ -111,6 +115,9 @@ public final class Main {
                 config = ServerConfig.empty(configFile);
             } else {
                 config = new ConfigLoader().load(configFile);
+                if (!cli.check()) {
+                    config = confirmedPart(configFile, config, notices, log);
+                }
             }
             registry = ConnectionRegistry.open(config, secrets, classifier);
         } catch (ConfigException e) {
@@ -144,14 +151,14 @@ public final class Main {
 
         SetupService setup = new SetupService(configFile, secrets, Browser.system(), PROPOSAL_WAIT);
         setup.proposalsEnabled(config.setup().agentProposals());
-        ToolContext context = new ToolContext(registry, new QueryExecutor(), audit, setup, ServerNotices.forRunningJar());
+        ToolContext context = new ToolContext(registry, new QueryExecutor(), audit, setup, notices);
         List<AbstractTool> tools = Tools.create(context);
         CountDownLatch inputClosed = new CountDownLatch(1);
         // A change waiting for the user's approval is withdrawn when the client stops waiting for it.
         InputStream watched = new CancelWatch(new EofSignal(in, inputClosed),
                 Set.of(ExecuteWriteTool.NAME, ExecuteDdlTool.NAME), setup::withdrawChange);
         McpSyncServer server = McpServerFactory.stdio(watched, protocolOut, tools, Version.get());
-        LiveConfig live = new LiveConfig(configFile, registry, secrets, classifier, context, setup, server, tools);
+        LiveConfig live = new LiveConfig(configFile, config, registry, secrets, classifier, context, setup, server, tools);
         setup.onSaved(live::reload);
         live.watch(CONFIG_POLL);
         log.info("mysql-mcp-server {} ready on stdio: {} connection(s), tools: {}{}", Version.get(),
@@ -181,6 +188,44 @@ public final class Main {
         log.info("stdin closed; shutting down");
         shutdown.run();
         return OK;
+    }
+
+    /**
+     * What of the config file may run. The first time, the file is recorded as confirmed. After that,
+     * changes made outside the setup page that give the agent more wait for the user, also across a
+     * restart: they apply once confirmed in the setup page.
+     */
+    static ServerConfig confirmedPart(Path configFile, ServerConfig config, ServerNotices notices, Logger log)
+            throws ConfigException {
+        String text;
+        try {
+            text = Files.readString(configFile, StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new ConfigException("cannot read config file " + configFile + ": " + e.getMessage());
+        }
+        ConfigApproval approval = new ConfigApproval(configFile);
+        ConfigApproval.State state = approval.read().state();
+        if (state == ConfigApproval.State.NONE) {
+            try {
+                approval.approve(text);
+                log.info("Recorded {} as confirmed. From now on, changes made outside the setup page that give the "
+                        + "agent more wait for your confirmation there.", configFile);
+            } catch (IOException e) {
+                log.warn("Could not record the config as confirmed: {}", e.getMessage());
+            }
+            return config;
+        }
+        if (state == ConfigApproval.State.DAMAGED) {
+            log.warn("The record of the confirmed config next to {} does not check out, so no connection runs until "
+                    + "you confirm the config in the setup page (--ui).", configFile);
+        }
+        ConfigGuard.Result guarded = ConfigGuard.guard(text, config, null, approval);
+        if (!guarded.waiting().isEmpty()) {
+            log.warn("Changes in {} made outside the setup page wait for you to confirm them there (--ui): {}",
+                    configFile, guarded.waiting());
+            notices.changesWaiting(true);
+        }
+        return guarded.config();
     }
 
     private static int check(ServerConfig config, ConnectionRegistry registry, Logger log) {
