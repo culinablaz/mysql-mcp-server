@@ -30,7 +30,7 @@ audit:
   file: ~/.local/state/mysql-mcp-server/audit.jsonl
   logSql: true
 setup:
-  agentProposals: false     # let the agent propose connections for you to approve
+  agentProposals: true      # the agent may propose connections for you to approve (false hides it)
 connections:
   local:
     description: Local dev database (docker)
@@ -98,6 +98,7 @@ the command instead of `host` and `port`, with `{port}` where the local port goe
 
 ```yaml
     tunnel: kubectl port-forward -n db svc/mysql {port}:3306
+    # tunnel: kubectl --kubeconfig ~/.kube/staging.yaml -n db port-forward statefulset/mysql {port}:3306
     # tunnel: ssh -N -L {port}:db.internal:3306 bastion
     # tunnel: cloud-sql-proxy --port {port} my-project:europe-west1:orders
 ```
@@ -106,7 +107,8 @@ The server picks a free port on 127.0.0.1, starts the command when the connectio
 when the editor starts; `--check` starts it too), waits until the port accepts connections, and then
 connects to it. It starts the command again if it has exited, stops it after 15 minutes without
 queries, and stops it when the server exits. The command runs without a shell (quotes group words,
-`~` at the start of a word means your home folder; pipes, `&&` and `$VARS` do not work), from PATH or
+`~/` at the start of a word or after `--flag=` means your home folder; pipes, `&&` and `$VARS` do not
+work), from PATH or
 the usual install folders, with your own logins (kubeconfig, SSH agent, cloud credentials). Its
 output goes to the log and to Test on the setup page, never to the agent, since it can name hosts and
 pods. `sslMode: VERIFY_IDENTITY` will usually fail through a tunnel, because the certificate names

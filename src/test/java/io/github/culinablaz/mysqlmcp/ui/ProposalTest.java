@@ -395,16 +395,17 @@ class ProposalTest {
     }
 
     @Test
-    void theSettingTurnsProposalsOnAndOff() throws Exception {
-        Map<String, Object> settings = new LinkedHashMap<>(Map.of("agentProposals", true));
+    void theSettingTurnsProposalsOffAndOnAgain() throws Exception {
+        assertThat(api.state()).as("on by default").containsEntry("agentProposals", true);
+        Map<String, Object> settings = new LinkedHashMap<>(Map.of("agentProposals", false));
         api.saveSettings(settings);
-        assertThat(Files.readString(config)).contains("agentProposals: true");
-        assertThat(api.state()).containsEntry("agentProposals", true);
-
-        settings.put("agentProposals", false);
-        api.saveSettings(settings);
-        assertThat(Files.readString(config)).doesNotContain("setup");
+        assertThat(Files.readString(config)).contains("agentProposals: false");
         assertThat(api.state()).containsEntry("agentProposals", false);
+
+        settings.put("agentProposals", true);
+        api.saveSettings(settings);
+        assertThat(Files.readString(config)).as("the default is not written down").doesNotContain("setup");
+        assertThat(api.state()).containsEntry("agentProposals", true);
     }
 
     @Test

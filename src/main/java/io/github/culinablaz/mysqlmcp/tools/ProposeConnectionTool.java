@@ -12,8 +12,8 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 /**
  * {@code propose_connection}: the agent suggests a connection, the user reviews it in the browser,
- * types the password there and approves or rejects it. Registered only with
- * {@code setup.agentProposals: true}.
+ * types the password there and approves or rejects it. Registered unless the config sets
+ * {@code setup.agentProposals: false}.
  */
 public final class ProposeConnectionTool extends AbstractTool {
 
@@ -38,8 +38,8 @@ public final class ProposeConnectionTool extends AbstractTool {
                 "host", Schemas.string(null),
                 "port", Schemas.integer(null, 1, 65535),
                 "tunnel", Schemas.string("Instead of host/port: a kubectl/oc port-forward, ssh -N -L, cloud-sql-proxy "
-                        + "or aws ssm start-session command with {port} for the local port, e.g. "
-                        + "kubectl port-forward -n db svc/mysql {port}:3306"),
+                        + "or aws ssm start-session command with {port} for the local port, e.g. kubectl --kubeconfig "
+                        + "~/.kube/staging.yaml -n db port-forward statefulset/mysql {port}:3306"),
                 "user", Schemas.string(null),
                 "database", Schemas.string("Default schema"),
                 "access", Schemas.enumOf(null, Arrays.stream(AccessLevel.values()).map(AccessLevel::configName).toList()),

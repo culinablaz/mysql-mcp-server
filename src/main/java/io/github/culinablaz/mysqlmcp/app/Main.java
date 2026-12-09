@@ -35,6 +35,7 @@ import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
 import io.github.culinablaz.mysqlmcp.tools.ExecuteDdlTool;
 import io.github.culinablaz.mysqlmcp.tools.ExecuteWriteTool;
+import io.github.culinablaz.mysqlmcp.tools.ServerNotices;
 import io.github.culinablaz.mysqlmcp.tools.ToolContext;
 import io.github.culinablaz.mysqlmcp.tools.Tools;
 import io.github.culinablaz.mysqlmcp.ui.Browser;
@@ -143,7 +144,7 @@ public final class Main {
 
         SetupService setup = new SetupService(configFile, secrets, Browser.system(), PROPOSAL_WAIT);
         setup.proposalsEnabled(config.setup().agentProposals());
-        ToolContext context = new ToolContext(registry, new QueryExecutor(), audit, setup);
+        ToolContext context = new ToolContext(registry, new QueryExecutor(), audit, setup, ServerNotices.forRunningJar());
         List<AbstractTool> tools = Tools.create(context);
         CountDownLatch inputClosed = new CountDownLatch(1);
         // A change waiting for the user's approval is withdrawn when the client stops waiting for it.

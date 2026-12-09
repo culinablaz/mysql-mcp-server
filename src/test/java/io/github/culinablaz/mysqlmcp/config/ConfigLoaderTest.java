@@ -237,9 +237,10 @@ class ConfigLoaderTest {
         for (String yaml : new String[] {"", "connections: {}", "audit: {enabled: false}"}) {
             ServerConfig config = loader.parse(yaml, Path.of("config.yaml"));
             assertThat(config.connections()).as(yaml).isEmpty();
-            assertThat(config.setup().agentProposals()).as(yaml).isFalse();
+            assertThat(config.setup().agentProposals()).as("on by default: " + yaml).isTrue();
         }
-        assertThat(loader.parse("setup: {agentProposals: true}", Path.of("c")).setup().agentProposals()).isTrue();
+        assertThat(loader.parse("setup: {agentProposals: false}", Path.of("c")).setup().agentProposals()).isFalse();
+        assertThat(ServerConfig.empty(Path.of("c")).setup().agentProposals()).isTrue();
     }
 
     @Test

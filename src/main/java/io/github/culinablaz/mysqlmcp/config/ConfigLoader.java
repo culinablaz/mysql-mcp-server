@@ -280,7 +280,7 @@ public final class ConfigLoader {
         }
         requireObject(node, "setup");
         checkKeys(node, "setup", SETUP_KEYS);
-        return new SetupConfig(optBool(node, "agentProposals", "setup", false));
+        return new SetupConfig(optBool(node, "agentProposals", "setup", true));
     }
 
     private static void requireObject(JsonNode node, String path) throws ConfigException {

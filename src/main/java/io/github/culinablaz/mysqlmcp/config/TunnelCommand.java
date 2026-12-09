@@ -1,5 +1,7 @@
 package io.github.culinablaz.mysqlmcp.config;
 
+import java.nio.file.InvalidPathException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -100,13 +102,16 @@ public final class TunnelCommand {
         return words.get(0);
     }
 
-    /** The words to run, with the local port filled in and a leading {@code ~} expanded. */
+    /** The words to run, with the local port filled in and {@code ~/} expanded (also after {@code --flag=}). */
     public List<String> argv(int port) {
         List<String> argv = new ArrayList<>();
         for (String w : words) {
             String v = w.replace(PORT, Integer.toString(port));
+            int eq = v.indexOf('=');
             if (v.equals("~") || v.startsWith("~/")) {
                 v = Paths.expandHome(v).toString();
+            } else if (v.startsWith("--") && eq > 0 && v.startsWith("~/", eq + 1)) {
+                v = v.substring(0, eq + 1) + Paths.expandHome(v.substring(eq + 1)); // --kubeconfig=~/.kube/x
             }
             argv.add(v);
         }
@@ -194,13 +199,18 @@ public final class TunnelCommand {
         return v;
     }
 
+    /**
+     * {@code kubectl [flags] port-forward [flags] RESOURCE {port}:REMOTE}. kubectl takes its global
+     * flags before or after the subcommand. {@code --kubeconfig} may name a file in {@code ~/.kube}
+     * only: a kubeconfig can run programs (exec credential plugins), and that folder is where
+     * kubectl looks anyway.
+     */
     private void checkPortForward() {
-        if (words.size() < 2 || !words.get(1).equals("port-forward")) {
-            throw refuse("only " + words.get(0) + " port-forward");
-        }
+        boolean subcommand = false;
+        boolean kubeconfig = false;
         String resource = null;
         String mapping = null;
-        int[] i = {2};
+        int[] i = {1};
         for (; i[0] < words.size(); i[0]++) {
             String w = words.get(i[0]);
             if (value(words, i, "-n", NAME) != null || value(words, i, "--namespace", NAME) != null
@@ -208,10 +218,24 @@ public final class TunnelCommand {
                     || value(words, i, "--pod-running-timeout", DURATION) != null) {
                 continue;
             }
+            String file = value(words, i, "--kubeconfig", PATH);
+            if (file != null) {
+                if (kubeconfig) {
+                    throw refuse("one --kubeconfig only");
+                }
+                checkKubeconfig(file);
+                kubeconfig = true;
+                continue;
+            }
             if (w.startsWith("-")) {
                 throw refuse("the option " + w + " is not allowed");
             }
-            if (MAPPING.matcher(w).matches() && mapping == null) {
+            if (!subcommand) {
+                if (!w.equals("port-forward")) {
+                    throw refuse("only " + words.get(0) + " port-forward");
+                }
+                subcommand = true;
+            } else if (MAPPING.matcher(w).matches() && mapping == null) {
                 port(MAPPING.matcher(w).replaceAll("$1"));
                 mapping = w;
             } else if (RESOURCE.matcher(w).matches() && resource == null) {
@@ -220,8 +244,25 @@ public final class TunnelCommand {
                 throw refuse("unexpected word " + w);
             }
         }
+        if (!subcommand) {
+            throw refuse("only " + words.get(0) + " port-forward");
+        }
         if (resource == null || mapping == null) {
             throw refuse("port-forward needs a resource and " + PORT + ":<remote port>");
+        }
+    }
+
+    private static void checkKubeconfig(String file) {
+        Path kube = Paths.home().resolve(".kube").toAbsolutePath().normalize();
+        Path path;
+        try {
+            path = Paths.expandHome(file);
+        } catch (InvalidPathException e) {
+            throw refuse("--kubeconfig is not a valid path (" + file + ")");
+        }
+        path = path.isAbsolute() ? path.normalize() : null;
+        if (path == null || !path.startsWith(kube) || path.equals(kube)) {
+            throw refuse("--kubeconfig must name a file in ~/.kube (" + file + ")");
         }
     }
 

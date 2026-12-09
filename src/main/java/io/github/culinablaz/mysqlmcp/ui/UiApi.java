@@ -131,7 +131,7 @@ final class UiApi {
         }
         out.put("connections", connections);
         out.put("client", client.describe());
-        out.put("agentProposals", Boolean.TRUE.equals(doc.section("setup").get("agentProposals")));
+        out.put("agentProposals", !Boolean.FALSE.equals(doc.section("setup").get("agentProposals")));
         Proposals.Pending p = proposals == null ? null : proposals.current();
         if (p != null) {
             Map<String, Object> proposal = new LinkedHashMap<>();
@@ -488,8 +488,9 @@ final class UiApi {
         root.put("audit", audit);
         if (body.containsKey("agentProposals")) {
             Map<String, Object> setup = new LinkedHashMap<>(asMap(root.get("setup")));
-            if (Boolean.TRUE.equals(body.get("agentProposals"))) {
-                setup.put("agentProposals", true);
+            // On by default, so only "off" is written down.
+            if (Boolean.FALSE.equals(body.get("agentProposals"))) {
+                setup.put("agentProposals", false);
             } else {
                 setup.remove("agentProposals");
             }

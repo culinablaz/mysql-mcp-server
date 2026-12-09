@@ -12,7 +12,7 @@ What the agent gets, and what comes back.
 | `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back. Each call is its own transaction. A dry run also shows the rows it would change, before and after. On a connection with `confirmChanges`, your answer. |
 | `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately (and, without `allowDrop`, that this connection cannot undo it). On a connection with `confirmChanges`, your answer. |
 | `open_setup` | setup | none | Opens the setup page on your screen. The agent never gets the link. |
-| `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `tunnel?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `denyTableData?`, `maskColumns?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Only with `setup.agentProposals: true`. |
+| `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `tunnel?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `denyTableData?`, `maskColumns?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Not with `setup.agentProposals: false`. |
 
 And one prompt, `review_privacy <connection>` (in Claude Code, `/mcp__mysql__review_privacy`), which
 walks the agent through a review of the schema for secrets ([security.md](security.md#privacy-review)).
@@ -24,7 +24,10 @@ walks the agent through a review of the schema for secrets ([security.md](securi
 - `execute_write` and `execute_ddl` appear only when at least one connection allows them, and their
   `connection` argument lists only those connections.
 - With only one connection, the read tools may leave `connection` out; writes and DDL always name it.
-- `propose_connection` appears only with `setup.agentProposals: true`.
+- `propose_connection` is there unless the config sets `setup.agentProposals: false`. It changes
+  nothing by itself: you check the proposal and type the password in the setup window.
+- `list_connections` also says when the config file changed but could not be loaded, and when the jar
+  was replaced while this server runs the old one.
 - Read tools are annotated `readOnlyHint` and write tools `destructiveHint`, so clients can run reads
   without asking and ask before writes.
 

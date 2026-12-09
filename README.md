@@ -69,9 +69,10 @@ You need Java 21 or newer (and Maven 3.9 to build the jar).
   editor again.
 - **Use another editor:** open the setup page and click **Add** next to it. All your editors share
   the same jar and the same connections.
-- **Let the agent fill in the form:** tick *Let the agent propose connections* under **Settings**.
-  The agent can then suggest a connection, tunnel included. The page opens with its suggestion, and
-  nothing is saved until you check it, type the password and save.
+- **Or let the agent fill in the form:** tell it what you know ("add staging through kubectl, ns
+  db-proxy, user dev-user-1"). It suggests the connection, tunnel included; the page opens with that
+  suggestion, and nothing is saved until you check it, type the password and save. To turn this off,
+  untick *Let the agent propose connections* under **Settings**.
 - **Upgraded or moved the jar?** Open the setup page from the new jar. The Editors tab marks your
   editors "update it"; click **Update**.
 

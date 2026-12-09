@@ -126,12 +126,12 @@ The entry each tool needs, with your own paths:
 ## Let the agent help
 
 **Opening the page.** `open_setup` is always available, also before there is a config file: the
-server then starts without connections, offers only `list_connections` and `open_setup`, and gains the
-other tools as soon as you save a connection. On a machine without a browser (Linux without a
+server then starts without connections, offers only `list_connections`, `open_setup` and
+`propose_connection`, and gains the other tools as soon as you save a connection. On a machine without a browser (Linux without a
 graphical session), the tool says so and the agent asks you to run `--ui`.
 
-**Proposing a connection.** With *Let the agent propose connections* ticked under Settings
-(`setup.agentProposals: true`), `propose_connection` lets the agent fill in a connection for you:
+**Proposing a connection.** Unless you untick *Let the agent propose connections* under Settings
+(`setup.agentProposals: false`), `propose_connection` lets the agent fill in a connection for you:
 host, port or a tunnel command, user, database, access, databases, blocked tables, masked columns and
 TLS. The page opens with its suggestion, the agent's message in a box marked as unchecked, and a list
 of what changes. Changes that give the agent more are highlighted and need your tick. Nothing is saved
@@ -142,7 +142,13 @@ later; the proposal stays open for 15 minutes. A new proposal replaces the previ
 opened for a proposal closes itself once you have saved or rejected it.
 
 What a proposal cannot do (carry a password, turn off approval of changes, run a tunnel before you
-tick it) is in [security.md](security.md#the-setup-page).
+tick it) is in [security.md](security.md#the-setup-page). With proposals off, `open_setup` opens an
+empty form and tells the agent to give you the values to type.
+
+**When something does not take effect.** If the config file is changed by hand and no longer loads,
+the server keeps the connections it had and `list_connections` tells the agent so, without the
+details; the reason is in the server's log. If the jar is replaced while an editor runs the old one,
+`list_connections` asks the agent to have you restart the server in the editor.
 
 **Reviewing the schema for secrets.** Once a connection works, the agent offers to look for columns
 and tables that may hold secrets, from names and types only, and to propose masks and blocked tables.

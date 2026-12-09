@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.nio.file.Path;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
@@ -61,6 +62,10 @@ class TunnelCommandTest {
         "kubectl.exe port-forward --namespace=db deployment/mysql {port}:3306 --pod-running-timeout=2m",
         "oc port-forward -n db mysql-0 {port}:3306",
         "kubectl port-forward --context arn:aws:eks:eu-west-1:123456789012:cluster/prod svc/mysql {port}:3306",
+        // kubectl takes its global flags before the subcommand too; a kubeconfig in ~/.kube is fine.
+        "kubectl --kubeconfig ~/.kube/staging-cluster.yaml -n db-proxy port-forward statefulset/staging-app-pxc-haproxy {port}:3307",
+        "kubectl --kubeconfig=~/.kube/config port-forward -n db sts/mysql {port}:3306",
+        "kubectl -n db port-forward --kubeconfig ~/.kube/clusters/eu.yaml svc/mysql {port}:3306",
         "ssh -N -L {port}:db.internal:3306 bastion",
         "ssh -NT -L 127.0.0.1:{port}:10.0.0.5:3306 -p 2222 -i ~/.ssh/id_ed25519 deploy@bastion.example.com",
         "ssh -N -o ServerAliveInterval=30 -o ExitOnForwardFailure=yes -J jump@gw.example.com -L{port}:db:3306 me@host",
@@ -75,6 +80,24 @@ class TunnelCommandTest {
     })
     void acceptsTheUsualTunnels(String command) {
         TunnelCommand.parse(command).checkSuggested();
+    }
+
+    @Test
+    void aKubeconfigCanBeAFullPathInTheHomeKubeFolder() {
+        String home = System.getProperty("user.home");
+        TunnelCommand.parse("kubectl --kubeconfig " + home + "/.kube/staging.yaml port-forward svc/mysql {port}:3306")
+                .checkSuggested();
+        assertThrows(IllegalArgumentException.class, () -> TunnelCommand.parse("kubectl --kubeconfig " + home
+                + "/.kube-other/x.yaml port-forward svc/mysql {port}:3306").checkSuggested());
+    }
+
+    @Test
+    void aHomeFolderAfterAnEqualsSignIsExpandedToo() {
+        String home = System.getProperty("user.home");
+        TunnelCommand c = TunnelCommand.parse("kubectl --kubeconfig=~/.kube/x.yaml port-forward svc/m {port}:3306");
+        assertEquals("--kubeconfig=" + Path.of(home, ".kube/x.yaml"), c.argv(41000).get(1));
+        assertEquals("--context=~x", TunnelCommand.parse("kubectl --context=~x port-forward svc/m {port}:3306")
+                .argv(1).get(1));
     }
 
     @ParameterizedTest
@@ -98,6 +121,15 @@ class TunnelCommandTest {
         "kubectl port-forward -n --kubeconfig=x svc/mysql {port}:3306",
         "kubectl port-forward --server https://evil svc/mysql {port}:3306",
         "kubectl port-forward --token abc svc/mysql {port}:3306",
+        "kubectl --kubeconfig /tmp/evil port-forward svc/mysql {port}:3306",
+        "kubectl --kubeconfig ~/.kube/../.ssh/config port-forward svc/mysql {port}:3306",
+        "kubectl --kubeconfig ~/other/kube.yaml port-forward svc/mysql {port}:3306",
+        "kubectl --kubeconfig kube.yaml port-forward svc/mysql {port}:3306",
+        "kubectl --kubeconfig ~/.kube port-forward svc/mysql {port}:3306",
+        "kubectl --kubeconfig ~/.kube/a --kubeconfig ~/.kube/b port-forward svc/mysql {port}:3306",
+        "kubectl -n db svc/mysql {port}:3306",
+        "kubectl -n db get port-forward svc/mysql {port}:3306",
+        "kubectl --server https://evil port-forward svc/mysql {port}:3306",
         // ssh: commands, other forwards, config, background.
         "ssh -N -L {port}:db:3306 bastion rm -rf ~",
         "ssh -L {port}:db:3306 bastion",

@@ -92,19 +92,22 @@ public final class ListConnectionsTool extends AbstractTool {
             text.append("; masked: ").append(masks.isEmpty() ? "none" : String.join(", ", masks));
             text.append('\n');
         }
+        List<String> notes = new ArrayList<>(context.notices().current());
         if (connections.isEmpty()) {
-            String note = context.setup() == SetupHost.NONE ? "No connections are configured."
-                    : "No connections yet. Call open_setup so the user can add one.";
-            text.append(note);
-            return success(note, Map.of("connections", connections, "note", note));
+            notes.add(0, context.setup() == SetupHost.NONE ? "No connections are configured."
+                    : context.setup().proposalsEnabled() ? "No connections yet. To add one the user described, call "
+                    + ProposeConnectionTool.NAME + "; otherwise call open_setup so the user can add one."
+                    : "No connections yet. Call open_setup so the user can add one.");
+        } else if (!unprotected.isEmpty()) {
+            // Nothing is masked until the user approves the agent's privacy review, so make sure it is offered.
+            notes.add("Nothing is masked or blocked on " + String.join(", ", unprotected) + ". Unless the user has "
+                    + "said no, offer a privacy review (prompt " + PrivacyReview.PROMPT + ": names and types only, no "
+                    + "rows) before reading tables that may hold secrets.");
         }
-        if (unprotected.isEmpty()) {
+        if (notes.isEmpty()) {
             return success(text.toString().strip(), Map.of("connections", connections));
         }
-        // Nothing is masked until the user approves the agent's privacy review, so make sure it is offered.
-        String note = "Nothing is masked or blocked on " + String.join(", ", unprotected) + ". Unless the user has "
-                + "said no, offer a privacy review (prompt " + PrivacyReview.PROMPT + ": names and types only, no "
-                + "rows) before reading tables that may hold secrets.";
+        String note = String.join(" ", notes);
         text.append(note);
         return success(text.toString().strip(), Map.of("connections", connections, "note", note));
     }

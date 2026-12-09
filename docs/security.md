@@ -192,12 +192,17 @@ agent cannot sign in and approve its own proposal.
 or user of a connection changes, in a proposal or by hand, the password must be typed again, so a
 proposal cannot send a saved password to another server.
 
+**Proposals are on by default** because they change nothing by themselves: each one waits for you in
+the setup window. Without them, agents asked to add a connection edited the config file directly
+(2 of 5 test runs). `setup.agentProposals: false` turns them off.
+
 **Proposals are limited to the form.** A proposal cannot carry a password, turn off approval of
 changes, or set anything the form does not have. Changes that give the agent more (higher access,
 more databases, fewer blocked tables or masks, weaker TLS, public key retrieval, a tunnel command) are
 highlighted and need your tick before you can test or save. A proposed tunnel can only be
 `kubectl`/`oc port-forward`, `ssh -N -L`, `cloud-sql-proxy` or `aws ssm start-session` with their
-usual options (no paths, no `ProxyCommand`, no remote commands); it is shown word for word, and
+usual options (no paths, no `ProxyCommand`, no remote commands; `--kubeconfig` only for a file in
+`~/.kube`, since a kubeconfig can run programs); it is shown word for word, and
 neither Test nor Save runs it until you tick the box. Tunnel output goes to the log and the setup
 page, never to the agent, since it can name hosts and pods.
 

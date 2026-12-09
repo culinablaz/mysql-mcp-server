@@ -96,8 +96,10 @@ final class LiveConfig implements AutoCloseable {
             config = text == null ? ServerConfig.empty(file) : new ConfigLoader().parse(text, file);
         } catch (ConfigException e) {
             LOG.warn("The changed config was not applied: {}", e.getMessage());
+            context.notices().configLoaded(false);
             return Map.of("config", e.getMessage());
         }
+        context.notices().configLoaded(true);
         ConnectionRegistry.Update update = registry.update(config, secrets, classifier);
         setup.proposalsEnabled(config.setup().agentProposals());
         int toolChanges = applyTools(Tools.create(context));

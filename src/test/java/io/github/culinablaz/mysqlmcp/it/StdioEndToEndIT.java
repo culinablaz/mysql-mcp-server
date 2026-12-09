@@ -93,13 +93,16 @@ class StdioEndToEndIT {
         try (McpSyncClient client = client(config)) {
             client.initialize();
             McpSchema.ListToolsResult tools = client.listTools();
-            assertThat(tools.tools()).extracting(McpSchema.Tool::name).containsExactly(
-                    "list_connections", "search_objects", "describe_table", "run_query", "explain_query", "open_setup");
+            // propose_connection is there by default: it changes nothing until the user approves in the browser.
+            assertThat(tools.tools()).extracting(McpSchema.Tool::name).containsExactly("list_connections",
+                    "search_objects", "describe_table", "run_query", "explain_query", "open_setup", "propose_connection");
             int bytes = JSON.writeValueAsString(tools).getBytes(StandardCharsets.UTF_8).length;
             System.out.printf("tools/list for the read tier: %d bytes, about %d tokens%n", bytes, bytes / 4);
             assertThat(bytes).isLessThanOrEqualTo(READ_TIER_TOOLS_LIST_MAX_BYTES);
             for (McpSchema.Tool tool : tools.tools()) {
-                assertThat(tool.annotations().readOnlyHint()).as(tool.name()).isTrue();
+                assertThat(tool.annotations().readOnlyHint() || tool.name().equals("propose_connection"))
+                        .as(tool.name()).isTrue();
+                assertThat(tool.annotations().destructiveHint()).as(tool.name()).isNotEqualTo(Boolean.TRUE);
                 assertThat(tool.annotations().openWorldHint()).as(tool.name()).isFalse();
             }
             // The privacy review is a prompt the user can start from the editor.
@@ -183,7 +186,7 @@ class StdioEndToEndIT {
         try (McpSyncClient client = client(missing, Map.of())) {
             client.initialize();
             assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name)
-                    .containsExactly("list_connections", "open_setup");
+                    .containsExactly("list_connections", "open_setup", "propose_connection");
             McpSchema.CallToolResult listed = client.callTool(McpSchema.CallToolRequest.builder("list_connections")
                     .arguments(Map.of()).build());
             assertThat(text(listed)).contains("open_setup");
@@ -191,6 +194,53 @@ class StdioEndToEndIT {
             assertThat(structured(listed).get("note").toString()).contains("open_setup");
         }
         assertThat(missing).doesNotExist();
+    }
+
+    /**
+     * The agent hears about a config file the running server could not load and about a jar
+     * replaced under it, instead of seeing the old connections without a word.
+     */
+    @Test
+    void aConfigThatDoesNotLoadAndAReplacedJarAreReported() throws Exception {
+        Path copy = dir.resolve("server.jar");
+        Files.copy(jar, copy);
+        String good = "connections:\n  staging: {host: 127.0.0.1, port: 1, user: u, connectTimeoutSeconds: 1, "
+                + "maskColumns: [pin_code]}\n";
+        Path config = config(good);
+        String original = Files.readString(config);
+        try (McpSyncClient client = client(copy, config, Map.of(), tools -> { })) {
+            client.initialize();
+            assertThat(structured(listConnections(client))).doesNotContainKey("note");
+
+            Files.writeString(config, original + "  broken: {host: db.example.internal, user: u, colour: blue}\n");
+            String note = waitForNote(client, n -> n.contains("could not be loaded"));
+            assertThat(note).contains("open_setup").doesNotContain("db.example.internal", "colour", "broken");
+            assertThat(text(listConnections(client))).contains("staging").doesNotContain("db.example.internal");
+
+            Files.writeString(config, original);
+            waitForNote(client, n -> !n.contains("could not be loaded"));
+
+            Files.setLastModifiedTime(copy, java.nio.file.attribute.FileTime.from(
+                    java.time.Instant.now().plusSeconds(3600)));
+            assertThat(structured(listConnections(client)).get("note").toString())
+                    .contains("restart the MySQL MCP server").doesNotContain(copy.toString());
+        }
+    }
+
+    private static McpSchema.CallToolResult listConnections(McpSyncClient client) {
+        return client.callTool(McpSchema.CallToolRequest.builder("list_connections").arguments(Map.of()).build());
+    }
+
+    private static String waitForNote(McpSyncClient client, java.util.function.Predicate<String> done)
+            throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+        String note;
+        do {
+            Thread.sleep(250);
+            note = String.valueOf(structured(listConnections(client)).getOrDefault("note", ""));
+        } while (!done.test(note) && System.nanoTime() < deadline);
+        assertThat(done.test(note)).as(note).isTrue();
+        return note;
     }
 
     /**
@@ -204,7 +254,7 @@ class StdioEndToEndIT {
         if (server == null) {
             return;
         }
-        Path config = config("setup: {agentProposals: true}\n");
+        Path config = config("");
         Path opened = dir.resolve("opened.txt");
         Path browser = dir.resolve("browser.sh");
         Files.writeString(browser, "#!/bin/sh\necho \"$1\" >> '" + opened + "'\n");
@@ -552,8 +602,13 @@ class StdioEndToEndIT {
 
     private static McpSyncClient client(Path config, Map<String, String> env,
             java.util.function.Consumer<List<McpSchema.Tool>> toolsChanged) {
+        return client(jar, config, env, toolsChanged);
+    }
+
+    private static McpSyncClient client(Path serverJar, Path config, Map<String, String> env,
+            java.util.function.Consumer<List<McpSchema.Tool>> toolsChanged) {
         ServerParameters params = ServerParameters.builder(java())
-                .args("-jar", jar.toString(), "--config", config.toString())
+                .args("-jar", serverJar.toString(), "--config", config.toString())
                 .env(env)
                 .build();
         StdioClientTransport transport = new StdioClientTransport(params, io.github.culinablaz.mysqlmcp.mcp.McpServerFactory

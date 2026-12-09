@@ -37,7 +37,7 @@ public final class Paths {
         return home().resolve(fallback);
     }
 
-    private static Path home() {
+    static Path home() {
         return Path.of(System.getProperty("user.home"));
     }
 }
