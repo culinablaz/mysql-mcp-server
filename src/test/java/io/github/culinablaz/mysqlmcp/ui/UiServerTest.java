@@ -180,12 +180,30 @@ class UiServerTest {
         assertThat(page.header("X-Frame-Options")).isEqualTo("DENY");
         assertThat(page.header("Referrer-Policy")).isEqualTo("no-referrer");
         assertThat(page.header("Cache-Control")).isEqualTo("no-store");
-        assertThat(page.body()).doesNotContain("<script>").contains("<script src=\"/app.js\" defer></script>");
+        assertThat(page.body()).doesNotContain("<script>").contains("<script type=\"module\" src=\"/app.js\"></script>");
 
         assertThat(get("/app.js", Map.of()).header("Content-Type")).startsWith("text/javascript");
         assertThat(get("/app.css", Map.of()).header("Content-Type")).startsWith("text/css");
         assertThat(get("/../pom.xml", Map.of()).status()).isEqualTo(404);
         assertThat(get("/ui/app.js", Map.of()).status()).isEqualTo(404);
+    }
+
+    @Test
+    void servesTheVendoredComponentsAndIconsOnly() throws IOException {
+        Response lib = get("/wa/webawesome.js", Map.of());
+        assertThat(lib.status()).isEqualTo(200);
+        assertThat(lib.header("Content-Type")).startsWith("text/javascript");
+        assertThat(lib.header("Content-Security-Policy")).contains("default-src 'none'");
+        assertThat(get("/wa/styles/webawesome.css", Map.of()).header("Content-Type")).startsWith("text/css");
+        assertThat(get("/icons/check.svg", Map.of()).header("Content-Type")).startsWith("image/svg+xml");
+        assertThat(get("/icons/system/xmark.svg", Map.of()).status()).isEqualTo(200);
+
+        assertThat(get("/wa/LICENSE.md", Map.of()).status()).isEqualTo(404);
+        assertThat(get("/wa/../app.js", Map.of()).status()).isEqualTo(404);
+        assertThat(get("/wa/..%2Fapp.js", Map.of()).status()).isEqualTo(404);
+        assertThat(get("/wa/missing.js", Map.of()).status()).isEqualTo(404);
+        assertThat(get("/icons/../../ui/app.js", Map.of()).status()).isEqualTo(404);
+        assertThat(get("/other/app.js", Map.of()).status()).isEqualTo(404);
     }
 
     // ---------------------------------------------------------------- sign-in

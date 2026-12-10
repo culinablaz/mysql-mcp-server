@@ -52,10 +52,10 @@ You need Java 21 or newer (and Maven 3.9 to build the jar).
    A small window opens. Click **Add connection**, fill in the host, user and password, click **Test**,
    then follow the steps and **Save**.
 
-3. **Add it to your editor.** On the **Editors** tab, click **Add** next to your tool, then restart the
+3. **Add it to your editor.** Under **Editors**, click **Add** next to your tool, then restart the
    tool or reload its MCP servers.
 
-   ![The Editors tab](docs/images/setup-editors.png)
+   ![The Editors section](docs/images/setup-editors.png)
 
 4. **Ask your agent** something like *"What tables are in the shop database?"* While nothing on a
    connection is masked or blocked, the agent offers to review its schema for columns that may hold
@@ -64,7 +64,7 @@ You need Java 21 or newer (and Maven 3.9 to build the jar).
 ## Coming back later
 
 - **Add or change a connection:** ask your agent to *open the MySQL setup*, or run the same
-  `java -jar … --ui` command again (hover *this command* at the bottom of the Connections tab to see
+  `java -jar … --ui` command again (hover *this command* at the bottom of the sidebar to see
   it). Saved changes reach your editors within seconds: no restart, and nothing to set up in the
   editor again.
 - **Use another editor:** open the setup page and click **Add** next to it. All your editors share
@@ -72,8 +72,8 @@ You need Java 21 or newer (and Maven 3.9 to build the jar).
 - **Or let the agent fill in the form:** tell it what you know ("add staging through kubectl, ns
   db-proxy, user dev-user-1"). It suggests the connection, tunnel included; the page opens with that
   suggestion, and nothing is saved until you check it, type the password and save. To turn this off,
-  untick *Let the agent propose connections* under **Settings**.
-- **Upgraded or moved the jar?** Open the setup page from the new jar. The Editors tab marks your
+  switch off *Connection proposals* under **Settings**.
+- **Upgraded or moved the jar?** Open the setup page from the new jar. The Editors section marks your
   editors "update it"; click **Update**.
 
 ## What the agent gets

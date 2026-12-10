@@ -9,28 +9,36 @@ editor, and what the agent can do for you.
 java -jar mysql-mcp-server.jar --ui
 ```
 
-The page has three tabs:
+The page has a sidebar with three sections, plus a fourth while a change waits for you:
 
-- **Connections:** add, test, edit and delete connections. The wizard has four steps: Connect (name,
-  host or tunnel, user, password, Test), Databases, Access (read-only, read & write, or schema changes;
-  blocked tables and masked columns) and Review.
-- **Editors:** add the server to the AI tools on this computer, or remove it.
+- **Connections:** a table of your connections with what each one reaches, its access, the databases
+  it may use, its protections (masked columns, blocked tables, approval of changes) and the result of
+  the last test. Filter it by name or by access. Click a row for its details, **Test**, **Edit** or
+  **Delete**. **Add connection** opens a dialog with four steps: Connect (name, host and port or a
+  tunnel command, user, password, Test), Databases (after a test, pick them from a list), Access
+  (read only, read and write, or schema changes; masked columns and blocked tables) and Review.
+- **Approval:** a change your agent waits on (see [Approving changes](security.md#approving-changes)).
+- **Editors:** add the server to the AI tools on this computer, or remove it, or copy the setup.
 - **Settings:** whether the agent may propose connections, the audit log, and the limits for every
   connection.
+
+The page follows your system's light or dark mode. Its components ([Web Awesome](https://webawesome.com),
+MIT) and icons ([Font Awesome Free](https://fontawesome.com)) are served from the jar, so it loads
+nothing from the internet.
 
 It writes the same `config.yaml` you can edit by hand ([configuration.md](configuration.md)).
 
 **Its own window.** When Chrome, Edge, Chromium or Brave is installed (Edge comes with Windows), the
 page opens in that browser's app mode: a small window of its own without tabs or an address bar.
 Otherwise it opens in a tab of your default browser. Set `BROWSER` to choose the command yourself.
-Close (top right) stops the page and closes the window. `--no-browser` only prints the link;
+**Close setup** (bottom of the sidebar) stops the page and closes the window. `--no-browser` only prints the link;
 `--ui-port <n>` picks the port.
 
 **Passwords.** "Save it on this computer" puts each password in its own file,
 `~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account, and the config refers
 to it with `file:`. Keeping passwords out of `config.yaml` means the config is safe to show or paste.
 The page never sends a saved password back to the browser. Renaming a connection, or choosing "Save it
-on this computer" for a plain-text password, moves it without retyping. Under *More options* you can
+on this computer" for a plain-text password, moves it without retyping. Under *Password storage and encryption* you can
 instead read it from an environment variable, or choose *No password*.
 
 **Changes apply without a restart.** Your editor's running server picks up a saved change within two
@@ -44,23 +52,23 @@ You do not need the terminal again:
 
 - **Ask your agent** to *open the MySQL setup*. Its `open_setup` tool opens the page in a window on
   your screen. The agent never gets the page's link.
-- **Or run the same command.** Hover *this command* at the bottom of the Connections tab: it shows
-  the command and the config file, and one click selects the whole command.
+- **Or run the same command.** Hover *this command* at the bottom of the sidebar: it shows the
+  command and the config file, and one click selects the whole command.
 
 Every editor you added uses the same jar and the same `config.yaml`, so a connection you add shows up
 in all of them, with no editor setup to redo.
 
 If `config.yaml` was edited outside the page in a way that gives the agent more (a new connection,
-higher access, fewer masks, and so on), the page lists those changes at the top. **Apply them** if you
+higher access, fewer masks, and so on), the page says so at the top; **Review changes** lists each one with its old and new value. **Apply them** if you
 made them; **Undo them** puts back what you last saved here. Until you choose, they do not take effect
 and the page cannot save. See [Configuration](configuration.md#edits-made-outside-the-setup-page).
 
-After you upgrade or move the jar, open the page from the new jar. The Editors tab marks editors that
+After you upgrade or move the jar, open the page from the new jar. The Editors section marks editors that
 still point to the old one ("update it"); click **Update**.
 
 ## Editors
 
-**Add** on the Editors tab writes the server into the tool's own settings, with the absolute path of
+**Add** under Editors writes the server into the tool's own settings, with the absolute path of
 the `java` that runs the page, so tools started from the Dock or Start menu (which do not see your
 shell's PATH) still find it. Then restart the tool, or reload its MCP servers.
 
