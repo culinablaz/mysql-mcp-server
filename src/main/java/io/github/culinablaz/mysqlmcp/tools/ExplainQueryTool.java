@@ -39,10 +39,6 @@ public final class ExplainQueryTool extends AbstractTool {
                 .title("Explain query")
                 .description("Show the execution plan for a statement. Use before heavy joins. On MariaDB, tree "
                         + "gives the classic EXPLAIN table.")
-                .outputSchema(Schemas.output(Schemas.props(
-                        "plan", Schemas.type("string"),
-                        "format", Schemas.type("string"),
-                        "elapsedMs", Schemas.type("integer")), "plan", "format"))
                 .annotations(READ_ONLY)
                 .build();
     }
@@ -72,15 +68,15 @@ public final class ExplainQueryTool extends AbstractTool {
         long start = System.nanoTime();
         String plan = context.executor().explain(runtime, explain, c.kind().isQuery());
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-        int max = runtime.profile().limits().maxResponseBytes() / 2;
+        int max = runtime.profile().limits().maxResponseBytes();
         if (plan.length() > max) {
             plan = plan.substring(0, max) + "\n…[plan cut at " + max + " characters]";
         }
-        Map<String, Object> structured = new LinkedHashMap<>();
-        structured.put("plan", plan);
-        structured.put("format", format);
-        structured.put("elapsedMs", elapsedMs);
-        return success(plan, structured);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("plan", plan);
+        out.put("format", format);
+        out.put("elapsedMs", elapsedMs);
+        return success(out);
     }
 
     /**

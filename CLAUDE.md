@@ -35,7 +35,7 @@ images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11`; skip integration tests 
 | `config` | Config model, YAML loader and validation, secret resolvers, file permission checks |
 | `db` | Connection registry, HikariCP pools, tunnels, forced driver settings, session guard, grant check, error scrubbing |
 | `sql` | MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, per-profile policy |
-| `exec` | Query executor (transaction wrappers, limits), value formatting, text tables |
+| `exec` | Query executor (transaction wrappers, limits), value formatting, write previews |
 | `tools` | One class per MCP tool, with its schemas |
 | `audit` | JSON-lines audit writer |
 | `mcp` | SDK wiring for the 2025-11-25 stdio server |
@@ -85,7 +85,7 @@ images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11`; skip integration tests 
   answer (setup window, else MCP elicitation, else refuse). A change the agent stopped waiting for (cancelled call,
   timeout) is withdrawn and cannot be approved late, and an approved write rolls back if its row count differs from
   the one the user saw. The agent never gets the approval link; proposals cannot turn `confirmChanges` off.
-- **Whatever the agent must read goes in the structured result too.** Claude Code shows the model only
-  `structuredContent` when a tool declares an output schema, so a hint, note or message that lives only in the
-  text never reaches it (`AbstractTool.success` copies the data notice; tools put `message`/`note` themselves).
+- **One copy of every result, as JSON text.** Tools return `AbstractTool.success` (or `data`, which leads with the
+  data notice) and declare no output schema. Clients show the model either the text or `structuredContent`, never
+  both, so a second copy only costs size. Anything the agent must read goes in that JSON (`message`, `note`).
 - Keep tool descriptions short: `StdioEndToEndIT` caps the read-tier `tools/list` size (about 2k tokens).

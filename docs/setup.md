@@ -160,8 +160,8 @@ empty form and tells the agent to give you the values to type.
 
 **When something does not take effect.** If the config file is changed by hand and no longer loads,
 the server keeps the connections it had and `list_connections` tells the agent so, without the
-details; the reason is in the server's log. If the jar is replaced while an editor runs the old one,
-`list_connections` asks the agent to have you restart the server in the editor.
+details; the reason is in the server's log. After replacing the jar, restart the server in each
+editor (or reload its MCP servers) to run the new one.
 
 **Reviewing the schema for secrets.** Once a connection works, the agent offers to look for columns
 and tables that may hold secrets, from names and types only, and to propose masks and blocked tables.

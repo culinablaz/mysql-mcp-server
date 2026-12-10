@@ -51,7 +51,9 @@ public final class QueryExecutor {
     /** Runs a classified read and returns its rows. */
     public QueryResult query(ProfileRuntime runtime, Classification c, int maxRows)
             throws SQLException, ConnectionUnavailableException {
-        ResultReader reader = reader(runtime.profile(), maxRows);
+        // A plan is one long text cell (FORMAT=TREE or JSON): only the response size limit cuts it.
+        ResultReader reader = c.kind() == StatementKind.EXPLAIN ? reader(runtime.profile(), maxRows,
+                runtime.profile().limits().maxResponseBytes()) : reader(runtime.profile(), maxRows);
         return inReadTransaction(runtime, connection -> {
             try (Statement s = connection.createStatement()) {
                 prepare(s, runtime.profile().limits());
@@ -289,14 +291,12 @@ public final class QueryExecutor {
     }
 
     private static ResultReader reader(ConnectionProfile profile, int maxRows) {
-        Limits limits = profile.limits();
-        List<GlobPattern> mask = profile.maskColumns().stream().map(GlobPattern::new).toList();
-        // Rows appear twice in a tool result (structured and as text), so each copy gets half.
-        return new ResultReader(maxRows, limits.maxCellChars(), limits.maxResponseBytes() / 2, mask);
+        return reader(profile, maxRows, profile.limits().maxCellChars());
     }
 
-    /** A reader with the profile's limits, for callers that run several queries in one transaction. */
-    public static ResultReader readerFor(ConnectionProfile profile, int maxRows) {
-        return reader(profile, maxRows);
+    private static ResultReader reader(ConnectionProfile profile, int maxRows, int maxCellChars) {
+        Limits limits = profile.limits();
+        List<GlobPattern> mask = profile.maskColumns().stream().map(GlobPattern::new).toList();
+        return new ResultReader(maxRows, maxCellChars, limits.maxResponseBytes(), mask);
     }
 }

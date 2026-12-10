@@ -47,17 +47,6 @@ public final class ExecuteWriteTool extends AbstractTool {
                         + "need a WHERE on a key column or a LIMIT. Rolled back if it changes more than "
                         + "max_affected_rows. Some connections ask the user to approve each change first; the call "
                         + "waits for the answer.")
-                .outputSchema(Schemas.output(Schemas.props(
-                        "affectedRows", Schemas.type("integer"),
-                        "generatedKeys", Schemas.arrayOf(Schemas.type("string")),
-                        "committed", Schemas.type("boolean"),
-                        "rolledBack", Schemas.type("boolean"),
-                        "dryRun", Schemas.type("boolean"),
-                        "message", Schemas.type("string"),
-                        "elapsedMs", Schemas.type("integer"),
-                        "preview", Schemas.type("object"),
-                        "approval", Schemas.type("string"),
-                        "userNote", Schemas.type("string")), "affectedRows", "committed", "rolledBack", "message"))
                 .annotations(DESTRUCTIVE)
                 .build();
     }
@@ -84,14 +73,7 @@ public final class ExecuteWriteTool extends AbstractTool {
         if (trial.affectedRows() == 0 && c.kind() != StatementKind.CALL) {
             // Nothing to approve: asking the user about a change of no rows is only noise.
             call.affectedRows = 0L;
-            String message = "It changes no rows, so nothing was run and the user was not asked.";
-            Map<String, Object> structured = new LinkedHashMap<>();
-            structured.put("affectedRows", 0);
-            structured.put("committed", false);
-            structured.put("rolledBack", true);
-            structured.put("dryRun", false);
-            structured.put("message", message);
-            return success(message, structured);
+            return notRun("It changes no rows, so nothing was run and the user was not asked.", Map.of());
         }
         ChangePreview preview = trial.preview();
         SetupHost.Change change = new SetupHost.Change(runtime.name(), c.label(), sql.strip(), trial.affectedRows(),
@@ -104,14 +86,7 @@ public final class ExecuteWriteTool extends AbstractTool {
             if (answer.status().equals("busy") || answer.status().equals("unavailable")) {
                 return error(message);
             }
-            Map<String, Object> structured = new LinkedHashMap<>();
-            structured.put("affectedRows", 0);
-            structured.put("committed", false);
-            structured.put("rolledBack", true);
-            structured.put("dryRun", false);
-            structured.put("message", message);
-            structured.putAll(UserApproval.refusedStructured(answer));
-            return success(message, structured);
+            return notRun(message, UserApproval.refusedStructured(answer));
         }
         call.statementType = c.label() + " (approved)";
         // Approved for this many rows: if the data changed meanwhile, roll back rather than surprise the user.
@@ -119,29 +94,27 @@ public final class ExecuteWriteTool extends AbstractTool {
         return result(call, context.executor().write(runtime, c, maxAffected, false, expected), answer);
     }
 
+    private static CallToolResult notRun(String message, Map<String, Object> answer) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("affectedRows", 0);
+        out.put("committed", false);
+        out.put("rolledBack", true);
+        out.put("dryRun", false);
+        out.put("message", message);
+        out.putAll(answer);
+        return success(out);
+    }
+
     private CallToolResult result(Invocation call, WriteResult result, UserApproval.Outcome approval) {
         call.affectedRows = result.affectedRows();
-        StringBuilder text = new StringBuilder();
+        Map<String, Object> out = result.toStructured();
         if (approval != null) {
-            text.append(UserApproval.approvedLine(approval));
-        }
-        text.append(result.message());
-        if (!result.generatedKeys().isEmpty()) {
-            text.append(" Generated keys: ").append(String.join(", ", result.generatedKeys())).append('.');
-        }
-        if (result.preview() != null) {
-            String shown = result.preview().toText();
-            if (!shown.isEmpty()) {
-                text.append('\n').append(shown);
-            }
-        }
-        Map<String, Object> structured = result.toStructured();
-        if (approval != null) {
-            structured.put("approval", "approved");
+            out.put("approval", "approved");
             if (approval.note() != null) {
-                structured.put("userNote", approval.note());
+                out.put("userNote", approval.note());
             }
         }
-        return success(text.toString(), structured);
+        // A preview holds rows from the database.
+        return result.preview() == null ? success(out) : data(out);
     }
 }

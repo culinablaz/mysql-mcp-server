@@ -8,16 +8,21 @@ import io.github.culinablaz.mysqlmcp.audit.AuditLog;
 import io.github.culinablaz.mysqlmcp.db.ConnectionRegistry;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.exec.QueryExecutor;
-import io.github.culinablaz.mysqlmcp.exec.TextTable;
 import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
 import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 import io.github.culinablaz.mysqlmcp.tools.ToolContext;
 import io.github.culinablaz.mysqlmcp.tools.Tools;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import tools.jackson.core.type.TypeReference;
+import tools.jackson.databind.DeserializationFeature;
+import tools.jackson.databind.json.JsonMapper;
 
 /** Calls tools in-process, the way the MCP server would. */
 final class ToolHarness implements AutoCloseable {
+
+    /** Whole numbers as Long, the way the tools hold them before they are written out. */
+    private static final JsonMapper JSON = JsonMapper.builder().enable(DeserializationFeature.USE_LONG_FOR_INTS).build();
 
     private final ConnectionRegistry registry;
     private final Map<String, AbstractTool> tools = new LinkedHashMap<>();
@@ -26,7 +31,7 @@ final class ToolHarness implements AutoCloseable {
         this(SetupHost.NONE, runtimes);
     }
 
-    /** With a stand-in for the setup page, which answers proposals and approvals. */
+    /** With a stand-in for the setup page, which answers approvals. */
     ToolHarness(SetupHost setup, ProfileRuntime... runtimes) {
         this.registry = new ConnectionRegistry(List.of(runtimes));
         for (AbstractTool tool : Tools.create(new ToolContext(registry, new QueryExecutor(), AuditLog.disabled(),
@@ -62,9 +67,14 @@ final class ToolHarness implements AutoCloseable {
         return ((McpSchema.TextContent) result.content().get(0)).text();
     }
 
-    @SuppressWarnings("unchecked")
+    /** The result's JSON, after the data notice when there is one. */
     static Map<String, Object> structured(CallToolResult result) {
-        return (Map<String, Object>) result.structuredContent();
+        String text = text(result);
+        if (isDataNotice(text)) {
+            text = text.substring(AbstractTool.DATA_NOTICE.length() + 1);
+        }
+        return JSON.readValue(text, new TypeReference<Map<String, Object>>() {
+        });
     }
 
     @SuppressWarnings("unchecked")
@@ -72,8 +82,15 @@ final class ToolHarness implements AutoCloseable {
         return (List<List<Object>>) structured(result).get("rows");
     }
 
+    /** {@code name [access]} for each connection list_connections returns, one per line. */
+    @SuppressWarnings("unchecked")
+    static String accessList(CallToolResult result) {
+        return ((List<Map<String, Object>>) structured(result).get("connections")).stream()
+                .map(c -> c.get("name") + " [" + c.get("access") + "]").collect(java.util.stream.Collectors.joining("\n"));
+    }
+
     static boolean isDataNotice(String text) {
-        return text.startsWith(TextTable.DATA_NOTICE);
+        return text.startsWith(AbstractTool.DATA_NOTICE);
     }
 
     @Override

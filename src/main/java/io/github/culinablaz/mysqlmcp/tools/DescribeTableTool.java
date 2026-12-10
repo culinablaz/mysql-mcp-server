@@ -11,7 +11,6 @@ import java.util.regex.Pattern;
 
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.exec.TextTable;
 import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -39,12 +38,6 @@ public final class DescribeTableTool extends AbstractTool {
                         Schemas.readRequired(connections, "table")))
                 .title("Describe table")
                 .description("Columns, types, keys, indexes, foreign keys and row estimate of one table or view.")
-                .outputSchema(Schemas.output(Schemas.props(
-                        "schema", Schemas.type("string"),
-                        "table", Schemas.type("string"),
-                        "columns", Schemas.type("array"),
-                        "indexes", Schemas.type("array"),
-                        "foreignKeys", Schemas.type("array")), "schema", "table", "columns"))
                 .annotations(READ_ONLY)
                 .build();
     }
@@ -121,7 +114,7 @@ public final class DescribeTableTool extends AbstractTool {
         if (!notes.isEmpty()) {
             description.put("note", String.join(" ", notes) + " " + SqlPolicy.ONLY_THE_USER);
         }
-        return success(render(description), description);
+        return data(description);
     }
 
     /** Marks masked columns (and hides their defaults), returning their names. */
@@ -213,67 +206,6 @@ public final class DescribeTableTool extends AbstractTool {
         out.put("foreignKeys", new ArrayList<>(fks.values()));
         out.values().removeIf(v -> v == null);
         return out;
-    }
-
-    @SuppressWarnings("unchecked")
-    private static String render(Map<String, Object> d) {
-        StringBuilder sb = new StringBuilder(TextTable.DATA_NOTICE).append('\n');
-        sb.append(d.get("schema")).append('.').append(d.get("table")).append(" (").append(d.get("type"));
-        if (d.get("engine") != null) {
-            sb.append(", ").append(d.get("engine"));
-        }
-        if (d.get("rowEstimate") != null) {
-            sb.append(", ~").append(d.get("rowEstimate")).append(" rows");
-        }
-        sb.append(')');
-        if (d.get("comment") != null) {
-            sb.append(" comment: ").append(TextTable.escapeCell(String.valueOf(d.get("comment"))));
-        }
-        sb.append("\ncolumns:\n");
-        for (Map<String, Object> c : (List<Map<String, Object>>) d.get("columns")) {
-            sb.append("  ").append(c.get("name")).append(' ').append(c.get("type"));
-            if (!Boolean.TRUE.equals(c.get("nullable"))) {
-                sb.append(" NOT NULL");
-            }
-            if (c.containsKey("default")) {
-                sb.append(" DEFAULT ").append(TextTable.escapeCell(String.valueOf(c.get("default"))));
-            }
-            if (c.get("key") != null) {
-                sb.append(" [").append(c.get("key")).append(']');
-            }
-            if (c.get("extra") != null) {
-                sb.append(' ').append(c.get("extra"));
-            }
-            if (Boolean.TRUE.equals(c.get("masked"))) {
-                sb.append(" (masked)");
-            }
-            if (c.get("comment") != null) {
-                sb.append(" -- ").append(TextTable.escapeCell(String.valueOf(c.get("comment"))));
-            }
-            sb.append('\n');
-        }
-        List<Map<String, Object>> indexes = (List<Map<String, Object>>) d.get("indexes");
-        if (!indexes.isEmpty()) {
-            sb.append("indexes:\n");
-            for (Map<String, Object> i : indexes) {
-                sb.append("  ").append(i.get("name")).append(" (").append(String.join(", ", (List<String>) i.get("columns")))
-                        .append(')').append(Boolean.TRUE.equals(i.get("unique")) ? " unique" : "").append('\n');
-            }
-        }
-        List<Map<String, Object>> fks = (List<Map<String, Object>>) d.get("foreignKeys");
-        if (!fks.isEmpty()) {
-            sb.append("foreign keys:\n");
-            for (Map<String, Object> f : fks) {
-                sb.append("  ").append(f.get("name")).append(" (").append(String.join(", ", (List<String>) f.get("columns")))
-                        .append(") -> ").append(f.get("referencedTable")).append(" (")
-                        .append(String.join(", ", (List<String>) f.get("referencedColumns"))).append(") on delete ")
-                        .append(f.get("onDelete")).append('\n');
-            }
-        }
-        if (d.get("note") != null) {
-            sb.append(d.get("note")).append('\n');
-        }
-        return sb.toString().strip();
     }
 
     private static Object blankToNull(Object v) {

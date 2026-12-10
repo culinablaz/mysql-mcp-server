@@ -30,7 +30,7 @@ public final class PrivacyReview {
                 + "read any rows.\n"
                 + "1. list_connections: note what '" + connection + "' already blocks (rowsBlocked) and masks "
                 + "(maskColumns).\n"
-                + "2. search_objects connection=" + connection + " type=column detail=full limit=1000 (per schema if "
+                + "2. search_objects connection=" + connection + " type=column detail=summary limit=1000 (per schema if "
                 + "the result is truncated).\n"
                 + "3. Start from names that usually hold secrets: " + STARTING_PATTERNS + ". For each, list the "
                 + "columns it matches here. Keep it if it only catches secrets; narrow it if it catches harmless "

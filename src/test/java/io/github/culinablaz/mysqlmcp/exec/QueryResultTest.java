@@ -9,13 +9,12 @@ import org.junit.jupiter.api.Test;
 class QueryResultTest {
 
     @Test
-    void masksAreExplainedInBothForms() {
+    void masksAreExplained() {
         QueryResult result = new QueryResult(List.of(new ColumnInfo("name", "VARCHAR"),
                 new ColumnInfo("email", "VARCHAR", true)), List.of(List.of("Ana", "***")), false, null, 3);
         assertThat(result.maskedColumns()).containsExactly("email");
         assertThat(result.toStructured().get("note").toString())
                 .contains("maskColumns: email").contains("only the user can change");
-        assertThat(TextTable.render(result)).endsWith(result.maskNote());
     }
 
     @Test
@@ -24,7 +23,6 @@ class QueryResultTest {
                 false, null, 3);
         assertThat(result.maskNote()).isNull();
         assertThat(result.toStructured()).doesNotContainKey("note");
-        assertThat(TextTable.render(result)).doesNotContain("maskColumns");
     }
 
     @Test
@@ -36,7 +34,6 @@ class QueryResultTest {
         assertThat(note).contains("over 1000 characters was cut (body)")
                 .contains("SUBSTRING(body, 1001, 1000), SUBSTRING(body, 2001, 1000)");
         assertThat(result.toStructured().get("note")).isEqualTo(note);
-        assertThat(TextTable.render(result)).endsWith(note);
     }
 
     @Test
@@ -47,7 +44,14 @@ class QueryResultTest {
         assertThat(result.cutNote()).contains("SUBSTRING(<column>, 1001, 1000)");
         assertThat(result.notes()).hasSize(2);
         assertThat(result.toStructured().get("note").toString()).contains("maskColumns: email").contains("was cut");
-        assertThat(TextTable.render(result)).contains(result.maskNote() + "\n" + result.cutNote());
+    }
+
+    @Test
+    void truncationSaysWhichLimitCutTheRows() {
+        QueryResult rows = new QueryResult(List.of(new ColumnInfo("id", "INT")), List.of(List.of(1)), true, "rows", 3);
+        assertThat(rows.toStructured().get("note").toString()).contains("row limit").contains("Add LIMIT");
+        QueryResult size = new QueryResult(List.of(new ColumnInfo("id", "INT")), List.of(List.of(1)), true, "size", 3);
+        assertThat(size.toStructured().get("note").toString()).contains("response size limit");
     }
 
     @Test

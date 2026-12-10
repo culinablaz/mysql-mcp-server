@@ -233,7 +233,7 @@ class SetupServiceTest {
                 "reporter", "127.0.0.1");
         // A new connection: the agent offers to look for sensitive columns, from names and types only.
         assertThat(a.message()).contains("ask the user whether you should review it",
-                "search_objects connection=reporting type=column detail=full", "do not read any rows",
+                "search_objects connection=reporting type=column detail=summary", "do not read any rows",
                 "key-value tables", "propose_connection");
         assertThat(progress).isNotEmpty();
         assertThat(saves.get()).isEqualTo(1);

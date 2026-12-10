@@ -55,10 +55,6 @@ public final class ProposeConnectionTool extends AbstractTool {
                         + "the answer. Omitted fields keep their current value. denyTableData: tables whose rows are "
                         + "blocked; maskColumns: column-name patterns (no table part) shown as ***. Lists replace "
                         + "the current ones.")
-                .outputSchema(Schemas.output(Schemas.props(
-                        "status", Schemas.enumOf(null, "approved", "rejected", "pending"),
-                        "connection", Schemas.type("string"),
-                        "message", Schemas.type("string")), "status", "message"))
                 .annotations(ANNOTATIONS)
                 .build();
     }
@@ -94,13 +90,12 @@ public final class ProposeConnectionTool extends AbstractTool {
         } catch (SetupHost.UnavailableException e) {
             return error(e.getMessage());
         }
-        Map<String, Object> structured = new LinkedHashMap<>();
-        structured.put("status", answer.status());
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("status", answer.status());
         if (answer.connection() != null) {
-            structured.put("connection", answer.connection());
+            out.put("connection", answer.connection());
         }
-        // Some clients show the model only the structured result: the message must be in it.
-        structured.put("message", answer.message());
-        return success(answer.message(), structured);
+        out.put("message", answer.message());
+        return success(out);
     }
 }

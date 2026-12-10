@@ -77,23 +77,25 @@ class ChangeApprovalIT {
         resetItems(server);
         try (ToolHarness tools = new ToolHarness(runtime(server, rw(server, false)))) {
             CallToolResult update = dryRun(tools, "UPDATE w_items SET v = v + 10 WHERE grp = 1");
-            assertThat(text(update)).contains("Rows it would change:", "id | v", "1  | 1 → 11", "3  | 3 → 13");
+            assertThat(preview(update).get("rows").toString()).contains("{before=[1, 1], after=[1, 11]}",
+                    "{before=[3, 3], after=[3, 13]}");
             assertThat(preview(update)).containsEntry("kind", "update").containsEntry("columns", List.of("id", "v"))
                     .containsEntry("keyColumns", List.of("id"));
 
             CallToolResult delete = dryRun(tools, "DELETE FROM w_items WHERE id = 4");
-            assertThat(text(delete)).contains("Rows it would delete:", "id | grp | v", "4  | 2   | 4");
+            assertThat(preview(delete)).containsEntry("kind", "delete").containsEntry("columns", List.of("id", "grp", "v"));
+            assertThat(preview(delete).get("rows").toString()).contains("{before=[4, 2, 4], after=null}");
 
             CallToolResult insert = dryRun(tools, "INSERT INTO w_items (grp, v) VALUES (9, 90), (9, 91)");
-            assertThat(text(insert)).contains("Rows it would add:", "| 9   | 90", "| 9   | 91");
+            assertThat(preview(insert).get("rows").toString()).contains(", 9, 90]}", ", 9, 91]}");
             assertThat(preview(insert)).containsEntry("kind", "insert");
 
             CallToolResult unchanged = dryRun(tools, "UPDATE w_items SET v = 5 WHERE id = 5");
-            assertThat(text(unchanged)).contains("No values change");
+            assertThat(preview(unchanged).get("note").toString()).contains("No values change");
 
             CallToolResult replace = dryRun(tools, "REPLACE INTO w_items (id, grp, v) VALUES (1, 1, 7)");
             assertThat(preview(replace)).containsEntry("kind", "other");
-            assertThat(text(replace)).contains("No row preview");
+            assertThat(preview(replace).get("note").toString()).contains("No row preview");
 
             assertThat(count(server, "SELECT COUNT(*) FROM app.w_items")).isEqualTo(5);
             assertThat(count(server, "SELECT SUM(v) FROM app.w_items")).isEqualTo(15);
@@ -111,14 +113,16 @@ class ChangeApprovalIT {
         }
         try (ToolHarness tools = new ToolHarness(runtime(server, rw(server, false).maskColumns("v")))) {
             CallToolResult masked = dryRun(tools, "UPDATE w_items SET v = 99 WHERE id = 1");
-            assertThat(text(masked)).contains("No visible values change", "Masked columns (v)")
-                    .doesNotContain("99").doesNotContain("No values change");
+            assertThat(preview(masked).get("note").toString()).contains("No visible values change", "Masked columns (v)")
+                    .doesNotContain("No values change");
+            assertThat(text(masked)).doesNotContain("99");
 
             CallToolResult noKey = dryRun(tools, "UPDATE w_nokey SET b = 5 WHERE a = 1 LIMIT 1");
-            assertThat(text(noKey)).contains("Rows it would change, as they are now:", "no primary key");
+            assertThat(preview(noKey).get("note").toString()).contains("no primary key");
+            assertThat(preview(noKey).get("rows").toString()).contains("after=null");
 
             CallToolResult newKey = dryRun(tools, "UPDATE w_items SET id = 50 WHERE id = 2");
-            assertThat(text(newKey)).contains("It changes the rows' key");
+            assertThat(preview(newKey).get("note").toString()).contains("It changes the rows' key");
         }
     }
 
@@ -131,7 +135,6 @@ class ChangeApprovalIT {
         try (ToolHarness tools = new ToolHarness(user, runtime(server, rw(server, true)))) {
             CallToolResult result = write(tools, "UPDATE w_items SET v = 0 WHERE grp = 1");
             assertThat(result.isError()).as(text(result)).isFalse();
-            assertThat(text(result)).startsWith("The user approved it. Their note: \"fine, it's the test data\" Committed");
             assertThat(structured(result)).containsEntry("committed", true).containsEntry("approval", "approved")
                     .containsEntry("userNote", "fine, it's the test data");
             assertThat(count(server, "SELECT COUNT(*) FROM app.w_items WHERE v = 0")).isEqualTo(3);

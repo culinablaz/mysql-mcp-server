@@ -36,17 +36,6 @@ final class Schemas {
         return out;
     }
 
-    /** An output object schema; extra properties are allowed so the server can add fields later. */
-    static Map<String, Object> output(Map<String, Object> properties, String... required) {
-        Map<String, Object> s = new LinkedHashMap<>();
-        s.put("type", "object");
-        s.put("properties", properties);
-        if (required.length > 0) {
-            s.put("required", List.of(required));
-        }
-        return s;
-    }
-
     static Map<String, Object> props(Object... keyValues) {
         Map<String, Object> m = new LinkedHashMap<>();
         for (int i = 0; i < keyValues.length; i += 2) {

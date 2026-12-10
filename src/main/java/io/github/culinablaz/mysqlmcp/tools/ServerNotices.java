@@ -1,18 +1,12 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
-import java.io.IOException;
-import java.net.URISyntaxException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * Problems with the server itself that the agent should pass on to the user, so they are not
  * silent: a changed config file that could not be loaded, is missing, or has changes that wait for
- * the user's confirmation, and a jar replaced on disk while this process still runs the old one. The
- * text never names a host, user, table or path.
+ * the user's confirmation. The text never names a host, user, table or path.
  */
 public final class ServerNotices {
 
@@ -24,48 +18,10 @@ public final class ServerNotices {
     static final String CHANGES_WAITING = "The config file has changes made outside the setup page that would give "
             + "you more access or connect somewhere new. They wait for the user to confirm them in the setup page "
             + "(open_setup); until then those settings stay as they were. Do not edit the file to get around this.";
-    static final String JAR_REPLACED = "This server still runs the version it started with: its jar file has been "
-            + "replaced since. Ask the user to restart the MySQL MCP server in their editor to use the new version.";
 
-    private final Path jar;
-    private final FileTime jarTime;
-    private final long jarSize;
     private volatile boolean configNotLoaded;
     private volatile boolean configMissing;
     private volatile boolean changesWaiting;
-
-    /** Watches nothing but the config file's state. */
-    public ServerNotices() {
-        this(null);
-    }
-
-    /** Also notices when {@code jar} changes on disk; {@code null} to skip that. */
-    public ServerNotices(Path jar) {
-        FileTime time = null;
-        long size = -1;
-        if (jar != null) {
-            try {
-                time = Files.getLastModifiedTime(jar);
-                size = Files.size(jar);
-            } catch (IOException e) {
-                jar = null;
-            }
-        }
-        this.jar = jar;
-        this.jarTime = time;
-        this.jarSize = size;
-    }
-
-    /** For the jar this class was loaded from, if it was loaded from a jar. */
-    public static ServerNotices forRunningJar() {
-        try {
-            Path location = Path.of(ServerNotices.class.getProtectionDomain().getCodeSource().getLocation().toURI());
-            return new ServerNotices(Files.isRegularFile(location) && location.toString().endsWith(".jar")
-                    ? location : null);
-        } catch (URISyntaxException | RuntimeException e) {
-            return new ServerNotices();
-        }
-    }
 
     /** Called after each attempt to apply the config file. */
     public void configLoaded(boolean loaded) {
@@ -96,20 +52,6 @@ public final class ServerNotices {
         if (changesWaiting) {
             out.add(CHANGES_WAITING);
         }
-        if (jarReplaced()) {
-            out.add(JAR_REPLACED);
-        }
         return out;
-    }
-
-    private boolean jarReplaced() {
-        if (jar == null) {
-            return false;
-        }
-        try {
-            return !Files.getLastModifiedTime(jar).equals(jarTime) || Files.size(jar) != jarSize;
-        } catch (IOException e) {
-            return false; // Moved away for the moment; nothing useful to say.
-        }
     }
 }

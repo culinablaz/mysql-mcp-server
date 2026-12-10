@@ -104,7 +104,7 @@ public final class Main {
         Path configFile = cli.config() != null ? Paths.expandHome(cli.config()) : Paths.defaultConfigFile();
         ServerConfig config;
         ConnectionRegistry registry;
-        ServerNotices notices = ServerNotices.forRunningJar();
+        ServerNotices notices = new ServerNotices();
         SecretResolver secrets = new SecretResolver();
         StatementClassifier classifier = new StatementClassifier();
         try {

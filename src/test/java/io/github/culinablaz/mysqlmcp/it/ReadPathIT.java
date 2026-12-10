@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.it;
 
+import static io.github.culinablaz.mysqlmcp.it.ToolHarness.isDataNotice;
 import static io.github.culinablaz.mysqlmcp.it.ToolHarness.rows;
 import static io.github.culinablaz.mysqlmcp.it.ToolHarness.structured;
 import static io.github.culinablaz.mysqlmcp.it.ToolHarness.text;
@@ -24,7 +25,6 @@ import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.exec.QueryExecutor;
-import io.github.culinablaz.mysqlmcp.exec.TextTable;
 import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
@@ -140,7 +140,7 @@ class ReadPathIT {
             assertThat(structured(result).get("note").toString()).contains("(t_text)")
                     .contains("SUBSTRING(t_text, 1001, 1000), SUBSTRING(t_text, 2001, 1000)");
             // Some clients show the model only the structured result: the data notice leads it too.
-            assertThat(structured(result).get("notice")).isEqualTo(TextTable.DATA_NOTICE);
+            assertThat(isDataNotice(text(result))).isTrue();
             assertThat(r.get(19)).isEqualTo("{\"a\": [1, 2]}");
             assertThat(r.subList(20, 25)).containsExactly("b", "x,y", "<binary 2 bytes>", "<binary 5 bytes>",
                     "<binary 25 bytes>");
@@ -181,32 +181,30 @@ class ReadPathIT {
                 assertThat(refused.isError()).as(sql).isTrue();
                 assertThat(text(refused)).as(sql).contains("connection 'ro'").doesNotContain("secret-token");
             }
-            CallToolResult explain = tools.call("explain_query", "connection", "ro", "sql",
-                    "SELECT id FROM integration_tokens WHERE token = 'x'");
+            CallToolResult explain = tools.call("run_query", "connection", "ro", "sql",
+                    "EXPLAIN SELECT id FROM integration_tokens WHERE token = 'x'");
             assertThat(text(explain)).contains("`token` is masked");
+            assertThat(text(tools.call("explain_query", "connection", "ro", "sql",
+                    "SELECT id FROM integration_tokens WHERE token = 'x'"))).contains("`token` is masked");
 
             CallToolResult described = tools.call("describe_table", "connection", "ro", "table", "integration_tokens");
             assertThat(described.isError()).as(text(described)).isFalse();
-            assertThat(text(described)).containsPattern("token varchar\\(100\\)( DEFAULT NULL)? \\(masked\\)")
-                    .contains("Masked on connection 'ro': token.");
+            assertThat(text(described)).contains("Masked on connection 'ro': token.");
             assertThat(structured(described).get("columns").toString()).contains("masked=true");
 
             // Searches mark masked columns too, so a privacy review sees what is covered already.
             CallToolResult columns = tools.call("search_objects", "connection", "ro", "type", "column", "pattern",
-                    "token", "detail", "full");
+                    "token", "detail", "summary");
             assertThat(structured(columns).get("objects").toString())
                     .contains("name=app.integration_tokens.token, type=varchar(100)").contains("masked=true");
             assertThat(text(tools.call("search_objects", "connection", "ro", "type", "column", "pattern", "token")))
                     .contains("Masked on connection 'ro' (values show as ***): app.integration_tokens.token.");
-            assertThat(text(tools.call("search_objects", "connection", "ro", "type", "table", "pattern",
-                    "integration_tokens", "detail", "full"))).contains("token varchar(100) (masked)");
             CallToolResult unmasked = tools.call("search_objects", "connection", "ro", "type", "column", "pattern",
-                    "name", "detail", "full");
+                    "name", "detail", "summary");
             assertThat(structured(unmasked).get("objects").toString()).doesNotContain("masked");
 
-            // list_connections says what is masked already, so a proposal can keep it.
+            // list_connections says what is masked already, so a privacy review can keep it.
             CallToolResult listed = tools.call("list_connections");
-            assertThat(text(listed)).contains("masked: email, *password*, token");
             assertThat(structured(listed).get("connections").toString())
                     .contains("maskColumns=[email, *password*, token]").doesNotContain("secretMasks");
             assertThat(structured(listed)).doesNotContainKey("note");
@@ -224,8 +222,8 @@ class ReadPathIT {
         try (ToolHarness tools = new ToolHarness(readOnly(server, small))) {
             CallToolResult capped = tools.call("run_query", "connection", "ro", "sql", "SELECT * FROM numbers ORDER BY n");
             assertThat(rows(capped)).hasSize(50);
-            assertThat(structured(capped)).containsEntry("truncated", true).containsEntry("rowCount", 50);
-            assertThat(text(capped)).contains("truncated by the row limit");
+            assertThat(structured(capped)).containsEntry("truncated", true).containsEntry("rowCount", 50L);
+            assertThat(text(capped)).contains("the row limit cut the result");
 
             CallToolResult asked = tools.call("run_query", "connection", "ro", "sql", "SELECT n FROM numbers ORDER BY n",
                     "max_rows", 7);
@@ -240,7 +238,7 @@ class ReadPathIT {
             CallToolResult result = tools.call("run_query", "connection", "ro", "sql", "SELECT * FROM numbers ORDER BY n");
             assertThat(structured(result)).containsEntry("truncated", true);
             assertThat(rows(result).size()).isBetween(1, 100);
-            assertThat(text(result)).contains("response size limit");
+            assertThat(text(result)).contains("the response size limit cut the result");
         }
     }
 
@@ -300,7 +298,7 @@ class ReadPathIT {
             assertThat(structured(tables).get("objects")).asList()
                     .contains("app.customers", "app.orders", "app.numbers", "app.integration_tokens")
                     .doesNotContain("other.t");
-            assertThat(structured(tables).get("notice")).isEqualTo(TextTable.DATA_NOTICE);
+            assertThat(isDataNotice(text(tables))).isTrue();
             // Nothing is masked without the user's approval of a review, so the agent is told to offer one.
             assertThat(structured(tools.call("list_connections")).get("note").toString())
                     .contains("Nothing is masked or blocked on ro, rw", "review_privacy");
@@ -311,11 +309,11 @@ class ReadPathIT {
             assertThat(structured(untyped).get("objects")).asList().contains("app.orders").doesNotContain("app.customers");
 
             CallToolResult views = tools.call("search_objects", "connection", "ro", "type", "view", "detail", "summary");
-            assertThat(text(views)).contains("app.paid_orders: type=VIEW");
+            assertThat(text(views)).contains("{\"name\":\"app.paid_orders\",\"type\":\"VIEW\"");
 
             CallToolResult columns = tools.call("search_objects", "connection", "ro", "type", "column", "pattern", "MAIL",
-                    "detail", "full");
-            assertThat(text(columns)).contains("app.customers.email: type=varchar(200); nullable=true");
+                    "detail", "summary");
+            assertThat(text(columns)).contains("{\"name\":\"app.customers.email\",\"type\":\"varchar(200)\",\"nullable\":true");
 
             CallToolResult tokenColumns = tools.call("search_objects", "connection", "ro", "type", "column", "pattern",
                     "token");
@@ -329,16 +327,15 @@ class ReadPathIT {
 
             CallToolResult indexes = tools.call("search_objects", "connection", "ro", "type", "index", "pattern", "orders",
                     "detail", "summary");
-            assertThat(text(indexes)).contains("app.orders.idx_orders_customer: columns=[customer_id]; unique=false")
-                    .contains("app.orders.uq_orders_status_id: columns=[status, id]; unique=true");
+            assertThat(text(indexes))
+                    .contains("{\"name\":\"app.orders.idx_orders_customer\",\"columns\":[\"customer_id\"],\"unique\":false}")
+                    .contains("{\"name\":\"app.orders.uq_orders_status_id\",\"columns\":[\"status\",\"id\"],\"unique\":true}");
+            assertThat(text(tools.call("search_objects", "connection", "ro", "detail", "full")))
+                    .contains("'detail' must be names or summary");
 
-            CallToolResult full = tools.call("search_objects", "connection", "ro", "type", "table", "pattern", "orders",
-                    "detail", "full");
-            // MariaDB keeps integer display widths (bigint(20)); MySQL 8 drops them.
-            assertThat(text(full)).containsPattern("id bigint(\\(20\\))? NOT NULL PK");
-
-            CallToolResult routines = tools.call("search_objects", "connection", "rw", "type", "routine", "detail", "full");
-            assertThat(text(routines)).contains("app.touch_order: type=PROCEDURE").contains("IN order_id bigint");
+            CallToolResult routines = tools.call("search_objects", "connection", "rw", "type", "routine", "detail",
+                    "summary");
+            assertThat(text(routines)).contains("{\"name\":\"app.touch_order\",\"type\":\"PROCEDURE\"");
 
             CallToolResult described = tools.call("describe_table", "connection", "ro", "table", "orders");
             assertThat(described.isError()).as(text(described)).isFalse();
@@ -347,7 +344,7 @@ class ReadPathIT {
             assertThat(d.get("columns").toString()).containsPattern("name=customer_id, type=bigint(\\(20\\))? unsigned");
             assertThat(d.get("indexes").toString()).contains("PRIMARY", "idx_orders_customer", "uq_orders_status_id");
             assertThat(d.get("foreignKeys").toString()).contains("fk_orders_customer", "app.customers", "onDelete=CASCADE");
-            assertThat(text(described)).contains("app.orders (BASE TABLE, InnoDB");
+            assertThat(isDataNotice(text(described))).isTrue();
 
             assertThat(tools.call("describe_table", "connection", "ro", "table", "app.paid_orders").isError()).isFalse();
             assertThat(text(tools.call("describe_table", "connection", "ro", "table", "missing_table")))
@@ -470,6 +467,7 @@ class ReadPathIT {
             CallToolResult search = tools.call("search_objects", "query", "orders");
             assertThat(structured(search).get("objects")).asList().contains("app.orders").doesNotContain("app.customers");
             assertThat(tools.call("describe_table", "table", "orders").isError()).isFalse();
+            assertThat(tools.call("run_query", "sql", "EXPLAIN SELECT * FROM orders").isError()).isFalse();
             assertThat(tools.call("explain_query", "sql", "SELECT * FROM orders").isError()).isFalse();
         }
         try (ToolHarness tools = new ToolHarness(
@@ -510,10 +508,14 @@ class ReadPathIT {
                 assertThat(refused.isError()).as(sql).isTrue();
                 assertThat(text(refused)).as(sql).contains("rows of table").doesNotContain("secret-token");
             }
-            CallToolResult explain = tools.call("explain_query", "connection", "ro", "sql",
-                    "SELECT * FROM integration_tokens WHERE id = 1");
+            CallToolResult explain = tools.call("run_query", "connection", "ro", "sql",
+                    "EXPLAIN SELECT * FROM integration_tokens WHERE id = 1");
             assertThat(explain.isError()).isTrue();
             assertThat(text(explain)).contains("rows of table");
+            CallToolResult explained = tools.call("explain_query", "connection", "ro", "sql",
+                    "SELECT * FROM integration_tokens WHERE id = 1");
+            assertThat(explained.isError()).isTrue();
+            assertThat(text(explained)).contains("rows of table");
             assertThat(tools.call("run_query", "connection", "ro", "sql", "SELECT COUNT(*) FROM orders").isError())
                     .isFalse();
         }
@@ -527,15 +529,33 @@ class ReadPathIT {
                 "rw_pw");
         try (ToolHarness tools = new ToolHarness(ro, rw)) {
             String join = "SELECT * FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.status = 'paid'";
-            CallToolResult tree = tools.call("explain_query", "connection", "ro", "sql", join);
+            CallToolResult tree = tools.call("run_query", "connection", "ro", "sql",
+                    (server.mariadb() ? "EXPLAIN " : "EXPLAIN FORMAT=TREE ") + join);
             assertThat(tree.isError()).as(text(tree)).isFalse();
             // MySQL prints a tree; MariaDB has no tree format and prints the classic EXPLAIN table.
-            assertThat(text(tree)).contains(server.mariadb() ? "select_type=SIMPLE" : "->");
-            CallToolResult json = tools.call("explain_query", "connection", "ro", "sql", join, "format", "json");
-            assertThat(text(json)).contains("query_block");
-            CallToolResult analyze = tools.call("explain_query", "connection", "ro", "sql", join, "analyze", true);
-            assertThat(analyze.isError()).as(text(analyze)).isFalse();
-            assertThat(text(analyze)).contains(server.mariadb() ? "r_rows" : "actual time");
+            assertThat(text(tree)).contains(server.mariadb() ? "SIMPLE" : "->");
+            // A plan is one long cell: it is not cut at maxCellChars like other text.
+            CallToolResult json = tools.call("run_query", "connection", "ro", "sql", "EXPLAIN FORMAT=JSON " + join);
+            assertThat(text(json)).contains("query_block").doesNotContain("[cut ");
+            assertThat(text(json).length()).isGreaterThan(Limits.BUILT_IN.maxCellChars());
+            if (!server.mariadb()) {
+                CallToolResult analyze = tools.call("run_query", "connection", "ro", "sql", "EXPLAIN ANALYZE " + join);
+                assertThat(analyze.isError()).as(text(analyze)).isFalse();
+                assertThat(text(analyze)).contains("actual time");
+            }
+            // run_query explains reads only, and points at explain_query for writes.
+            assertThat(text(tools.call("run_query", "connection", "rw", "sql",
+                    "EXPLAIN UPDATE orders SET total = 1 WHERE id = 1"))).contains("use explain_query");
+
+            CallToolResult explainTree = tools.call("explain_query", "connection", "ro", "sql", join);
+            assertThat(explainTree.isError()).as(text(explainTree)).isFalse();
+            assertThat(text(explainTree)).contains(server.mariadb() ? "select_type=SIMPLE" : "->");
+            assertThat(structured(explainTree)).containsEntry("format", server.mariadb() ? "traditional" : "tree");
+            CallToolResult explainJson = tools.call("explain_query", "connection", "ro", "sql", join, "format", "json");
+            assertThat(structured(explainJson).get("plan").toString()).contains("query_block");
+            CallToolResult explainAnalyze = tools.call("explain_query", "connection", "ro", "sql", join, "analyze", true);
+            assertThat(explainAnalyze.isError()).as(text(explainAnalyze)).isFalse();
+            assertThat(text(explainAnalyze)).contains(server.mariadb() ? "r_rows" : "actual time");
             if (server.mariadb()) {
                 assertThat(text(tools.call("explain_query", "connection", "ro", "sql", join, "analyze", true, "format",
                         "json"))).contains("r_total_time_ms");

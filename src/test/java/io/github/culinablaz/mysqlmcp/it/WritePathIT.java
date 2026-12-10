@@ -183,7 +183,7 @@ class WritePathIT {
                 .build(), "rw_pw");
         try (ToolHarness tools = new ToolHarness(ddl, drop)) {
             // Agents take a missing "DROP allowed" as no restriction, so the missing permission is spelled out.
-            assertThat(text(tools.call("list_connections")))
+            assertThat(ToolHarness.accessList(tools.call("list_connections")))
                     .contains("ddl [ddl (no DROP, TRUNCATE or ALTER ... DROP)]")
                     .contains("drop [ddl (DROP/TRUNCATE allowed)]");
             CallToolResult create = tools.call("execute_ddl", "connection", "ddl", "sql",
