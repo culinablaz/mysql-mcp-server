@@ -75,4 +75,30 @@ class ChangeShapeTest {
         assertThat(shape("INSERT INTO orders (note) SELECT name FROM customers WHERE id < 3").kind())
                 .isEqualTo(ChangeShape.Kind.INSERT);
     }
+
+    /** Only these get a second try with sql_safe_updates off; a missing or plain condition stays refused. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "UPDATE t SET a = 1 WHERE id IN (SELECT id FROM u)",
+        "DELETE FROM t WHERE id IN (SELECT id FROM (SELECT id FROM t WHERE b = 2) x)",
+        "UPDATE t JOIN u ON u.id = t.id SET t.a = 1 WHERE t.id = (SELECT MAX(id) FROM v)",
+        "WITH x AS (SELECT id FROM u) UPDATE t SET a = 1 WHERE id IN (SELECT id FROM x)",
+        "DELETE FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.id = t.id) AND b > 0",
+    })
+    void whereWithASubquery(String sql) throws Exception {
+        assertThat(ChangeShape.whereHasSubquery(classifier.classify(sql))).isTrue();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "UPDATE t SET a = 1",
+        "UPDATE t SET a = (SELECT MAX(b) FROM u)",
+        "UPDATE t SET a = (SELECT MAX(b) FROM u WHERE u.c = 1)",
+        "DELETE FROM t WHERE b > 0",
+        "WITH x AS (SELECT id FROM u WHERE id > 1) DELETE FROM t",
+        "INSERT INTO t SELECT * FROM u WHERE id IN (SELECT id FROM v)",
+    })
+    void noWhereOrNoSubquery(String sql) throws Exception {
+        assertThat(ChangeShape.whereHasSubquery(classifier.classify(sql))).isFalse();
+    }
 }

@@ -58,10 +58,40 @@ final class ShowAnalyzer {
                     Name name = name(tokens, i + 2);
                     return name == null || name.next != tokens.size() ? null : Set.of(name.ref);
                 }
+                if (i + 1 < tokens.size() && (tokens.get(i + 1).isWord("DATABASE") || tokens.get(i + 1).isWord("SCHEMA"))) {
+                    int at = i + 2;
+                    if (at + 2 < tokens.size() && tokens.get(at).isWord("IF") && tokens.get(at + 1).isWord("NOT")
+                            && tokens.get(at + 2).isWord("EXISTS")) {
+                        at += 3;
+                    }
+                    Name db = name(tokens, at);
+                    return db == null || db.ref.schema() != null || db.next != tokens.size() ? null
+                            : Set.of(new TableRef(db.ref.name(), "*"));
+                }
                 return null;
+            case "PROCEDURE", "FUNCTION":
+                return routinesOfOneSchema(tokens, i + 1);
             default:
                 return null;
         }
+    }
+
+    /**
+     * {@code SHOW {PROCEDURE|FUNCTION} STATUS WHERE Db = 'db'}: the routines of one schema. Without
+     * that exact filter the list spans every schema, so it is left unknown.
+     */
+    private static Set<TableRef> routinesOfOneSchema(List<Token> tokens, int i) {
+        if (i + 5 != tokens.size() || !tokens.get(i).isWord("STATUS") || !tokens.get(i + 1).isWord("WHERE")
+                || !tokens.get(i + 2).isWord("DB") || !tokens.get(i + 3).isOperator("=")
+                || !tokens.get(i + 4).is(TokenType.STRING)) {
+            return null;
+        }
+        String literal = tokens.get(i + 4).text();
+        if (literal.length() < 2 || literal.charAt(0) != '\'' || literal.indexOf('\\') >= 0) {
+            return null;
+        }
+        String db = literal.substring(1, literal.length() - 1).replace("''", "'");
+        return db.isEmpty() ? null : Set.of(new TableRef(db, "*"));
     }
 
     /** {@code [FROM|IN db] [LIKE 'x' | WHERE ...]} */

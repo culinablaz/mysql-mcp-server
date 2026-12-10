@@ -66,7 +66,14 @@ What the agents ran into:
 
 ### False-denial probe
 
-632 checks (183 statements on up to four connections): **0 false allows** (every must-refuse case was refused),
+After the fixes in the follow-up PR (keyword names, DESCRIBE/EXPLAIN forms, SHOW of an allowed schema, plan-only
+hints, MariaDB `ANALYZE SELECT`, `sql_safe_updates` with a key subquery, the write limit in `list_connections`):
+571 of 632 checks run, 0 false allows, and the remaining refusals are by design: `\'` in strings (ambiguous under
+`NO_BACKSLASH_ESCAPES`; the message says to write `''`) and the `MAX_EXECUTION_TIME` hint (it would override the
+time limit). Of the keyword names, only `DEFINER`, `DUMPFILE`, `RETURNING`, `RETURNS`, `SQL_CACHE` and
+`SQL_NO_CACHE` still need backticks.
+
+Before the fixes: 632 checks (183 statements on up to four connections): **0 false allows** (every must-refuse case was refused),
 28 false denials from 11 distinct statements, and the keyword findings below.
 
 Refused by the policy although MySQL/MariaDB would run them safely:

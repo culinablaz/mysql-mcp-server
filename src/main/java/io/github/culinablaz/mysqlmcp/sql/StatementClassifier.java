@@ -110,6 +110,10 @@ public final class StatementClassifier {
             return new Classification(kind, executable, ShowAnalyzer.tables(tokens), Set.of(), identifiers,
                     false, null, false);
         }
+        if (kind == StatementKind.DESCRIBE) {
+            return new Classification(kind, executable, describedTable(tokens), Set.of(), identifiers,
+                    false, null, false);
+        }
         return classifyWithParser(executable, tokens, kind, identifiers);
     }
 
@@ -190,6 +194,14 @@ public final class StatementClassifier {
             case "VALUES" -> StatementKind.VALUES;
             case "SHOW" -> StatementKind.SHOW;
             case "DESCRIBE", "DESC", "EXPLAIN" -> describeOrExplain(tokens);
+            case "ANALYZE" -> {
+                // MariaDB's ANALYZE <statement> is its EXPLAIN ANALYZE. ANALYZE TABLE (statistics
+                // maintenance, not the TABLE statement) stays refused.
+                if (!wordAt(tokens, 1).equals("TABLE") && describeOrExplain(tokens) == StatementKind.EXPLAIN) {
+                    yield StatementKind.EXPLAIN;
+                }
+                throw unsupported("ANALYZE");
+            }
             case "INSERT" -> StatementKind.INSERT;
             case "REPLACE" -> StatementKind.REPLACE;
             case "UPDATE" -> StatementKind.UPDATE;
@@ -506,12 +518,48 @@ public final class StatementClassifier {
         return out;
     }
 
+    /**
+     * {@code {DESCRIBE|DESC|EXPLAIN} [db.]tbl [col | 'wild']}: read from the tokens, since JSqlParser
+     * reads neither {@code EXPLAIN tbl} nor the column filter. Any other shape is rejected.
+     */
+    private static Set<TableRef> describedTable(List<Token> tokens) throws SqlRejectedException {
+        int i = 1;
+        String schema = null;
+        String table = nameAt(tokens, i);
+        if (table != null && i + 2 < tokens.size() && tokens.get(i + 1).is(TokenType.DOT)
+                && nameAt(tokens, i + 2) != null) {
+            schema = table;
+            table = nameAt(tokens, i + 2);
+            i += 3;
+        } else {
+            i++;
+        }
+        if (table == null) {
+            throw new SqlRejectedException("DESCRIBE needs a table name.");
+        }
+        if (i < tokens.size() && (nameAt(tokens, i) != null || tokens.get(i).is(TokenType.STRING))) {
+            i++;
+        }
+        if (i != tokens.size()) {
+            throw new SqlRejectedException("Could not read this DESCRIBE statement. Write DESCRIBE table [column].");
+        }
+        return Set.of(new TableRef(schema, table));
+    }
+
+    private static String nameAt(List<Token> tokens, int i) {
+        if (i >= tokens.size()) {
+            return null;
+        }
+        Token t = tokens.get(i);
+        return t.is(TokenType.WORD) || t.is(TokenType.QUOTED_IDENT) ? TableRef.unquote(t) : null;
+    }
+
     // ---------------------------------------------------------------- EXPLAIN
 
     private Classification classifyExplain(String sql, String executable, List<Token> tokens)
             throws SqlRejectedException {
         int i = 1;
-        boolean analyze = false;
+        boolean analyze = tokens.get(0).isWord("ANALYZE");
         while (true) {
             Token t = tokens.get(i);
             if (t.isWord("ANALYZE")) {
@@ -544,7 +592,7 @@ public final class StatementClassifier {
 
     private Classification classifyWithParser(String executable, List<Token> tokens, StatementKind kind,
             Set<String> identifiers) throws SqlRejectedException {
-        Statement statement = parse(placeholderSql(tokens));
+        Statement statement = parseQuotingNames(tokens);
         StatementKind parsedKind = astKind(statement);
         if (parsedKind == null) {
             throw new SqlRejectedException("The " + kind.label() + " statement could not be classified, so it was "
@@ -570,21 +618,100 @@ public final class StatementClassifier {
      * two tokens would otherwise form a comment opener such as {@code --}.
      */
     static String placeholderSql(List<Token> tokens) {
+        return placeholderSql(tokens, Set.of(), null);
+    }
+
+    /**
+     * Like {@link #placeholderSql(List)}, with the words at {@code quoted} in backticks; when
+     * {@code starts} is given, it receives each token's offset in the result.
+     */
+    private static String placeholderSql(List<Token> tokens, Set<Integer> quoted, int[] starts) {
         StringBuilder sb = new StringBuilder();
         char last = ' ';
-        for (Token t : tokens) {
+        for (int i = 0; i < tokens.size(); i++) {
+            Token t = tokens.get(i);
             String text = switch (t.type()) {
                 case STRING, DQ_STRING, HEX_BIT_LITERAL -> "'s'";
                 case USER_VAR -> t.text().length() > 1 && "'\"`".indexOf(t.text().charAt(1)) >= 0 ? "@v" : t.text();
-                default -> t.text();
+                default -> quoted.contains(i) ? "`" + t.text() + "`" : t.text();
             };
             if (sb.length() > 0 && (t.spaceBefore() || mustSeparate(last, text.charAt(0)))) {
                 sb.append(' ');
+            }
+            if (starts != null) {
+                starts[i] = sb.length();
             }
             sb.append(text);
             last = text.charAt(text.length() - 1);
         }
         return sb.toString();
+    }
+
+    /**
+     * Words JSqlParser reserves that MySQL reads as ordinary names ({@code number}, {@code final},
+     * {@code settings}, ...). When the parser cannot read a statement that uses one, they are put in
+     * backticks and it is parsed once more. Only the parser's copy changes: the lexer's checks, the
+     * table scan and the column masks still read the statement as MySQL will.
+     */
+    private static final Set<String> NOT_MYSQL_KEYWORDS = Set.of(
+            "ABSENT", "CONNECT_BY_ROOT", "CSV", "EXCLUDES", "EXTEND", "FBV", "FINAL", "ILIKE", "INCLUDES", "MINUS",
+            "NOCYCLE", "OUTPUT", "PIVOT", "PREFERRING", "PREWHERE", "PRIOR", "SAMPLE", "SCRIPT", "SEMI",
+            "SETTINGS", "STATEMENT", "UNPIVOT", "VERIFY", "XMLSERIALIZE");
+
+    private static Statement parseQuotingNames(List<Token> tokens) throws SqlRejectedException {
+        try {
+            return parse(placeholderSql(tokens));
+        } catch (SqlRejectedException e) {
+            Set<Integer> quoted = new java.util.HashSet<>();
+            for (int i = 0; i < tokens.size(); i++) {
+                if (readsAsName(tokens, i)) {
+                    quoted.add(i);
+                }
+            }
+            if (quoted.isEmpty()) {
+                throw e;
+            }
+            try {
+                return parse(placeholderSql(tokens, quoted, null));
+            } catch (SqlRejectedException again) {
+                throw e;
+            }
+        }
+    }
+
+    /**
+     * Whether MySQL reads the word at {@code i} as a name although JSqlParser takes it as a keyword:
+     * a word that is no MySQL keyword, or a MySQL non-reserved keyword outside the places where it
+     * is syntax ({@code CURRENT ROW}, {@code UNBOUNDED PRECEDING}, {@code IS UNKNOWN},
+     * {@code CAST(x AS NCHAR)}, {@code READ ONLY}...).
+     */
+    private static boolean readsAsName(List<Token> tokens, int i) {
+        Token t = tokens.get(i);
+        if (!t.is(TokenType.WORD)) {
+            return false;
+        }
+        String word = t.upper();
+        if (NOT_MYSQL_KEYWORDS.contains(word)) {
+            return true;
+        }
+        Token prev = i > 0 ? tokens.get(i - 1) : null;
+        Token next = i + 1 < tokens.size() ? tokens.get(i + 1) : null;
+        boolean afterDot = prev != null && prev.is(TokenType.DOT);
+        if (afterDot) {
+            return Set.of("NUMBER", "FULL", "CURRENT", "ERRORS", "IMPORT", "ONLY", "UNBOUNDED", "UNKNOWN", "BOOL",
+                    "ENUM", "NCHAR", "NVARCHAR").contains(word);
+        }
+        return switch (word) {
+            case "NUMBER", "ERRORS", "IMPORT" -> true;
+            case "FULL" -> next == null || !(next.isWord("JOIN") || next.isWord("OUTER"));
+            case "CURRENT" -> next == null || !next.isWord("ROW");
+            case "UNBOUNDED" -> next == null || !(next.isWord("PRECEDING") || next.isWord("FOLLOWING"));
+            case "UNKNOWN" -> prev == null || !(prev.isWord("IS") || prev.isWord("NOT"));
+            case "ONLY" -> prev == null || !prev.isWord("READ");
+            case "BOOL", "ENUM", "NCHAR", "NVARCHAR" -> prev == null || !(prev.isWord("AS") || prev.isWord("NATIONAL"))
+                    && !(next != null && next.is(TokenType.LPAREN));
+            default -> false;
+        };
     }
 
     private static boolean mustSeparate(char a, char b) {
@@ -598,7 +725,8 @@ public final class StatementClassifier {
                     parser -> parser.withTimeOut(PARSE_TIMEOUT_MS).withUnsupportedStatements(false));
         } catch (JSQLParserException e) {
             throw new SqlRejectedException("The SQL parser could not read this statement" + near(e) + ". If it is "
-                    + "valid MySQL, rewrite it with more common syntax.");
+                    + "valid MySQL, rewrite it with more common syntax, and put names that are also keywords in "
+                    + "backticks (`name`).", e);
         } catch (StackOverflowError | RuntimeException e) {
             throw new SqlRejectedException("The SQL parser could not read this statement.");
         }

@@ -51,6 +51,8 @@ public final class ListConnectionsTool extends AbstractTool {
             c.put("defaultSchema", p.database());
             c.put("serverVersion", runtime.serverVersion());
             c.put("status", status);
+            // Writes that change more rows roll back; saying so up front lets the agent plan batches.
+            c.put("maxAffectedRows", p.access() == AccessLevel.READ_ONLY ? null : p.limits().maxAffectedRows());
             // What is already blocked and masked, so a privacy review can add to it.
             c.put("rowsBlocked", p.denyTableData().isEmpty() ? null : p.denyTableData());
             List<String> masks = p.maskColumns();

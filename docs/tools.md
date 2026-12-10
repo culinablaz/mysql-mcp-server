@@ -4,7 +4,7 @@ What the agent gets, and what comes back.
 
 | Tool | Tier | Inputs | Returns |
 | --- | --- | --- | --- |
-| `list_connections` | read | none | Name, description, access level, default schema, server version, status, blocked tables and masks. Never host, user or password. |
+| `list_connections` | read | none | Name, description, access level, default schema, server version, status, the write row limit (`maxAffectedRows`, writable connections), blocked tables and masks. Never host, user or password. |
 | `search_objects` | read | `connection`, `type?` (schema, table (default), view, column, index, routine), `pattern` (or `query`), `schema?`, `detail` (names, summary), `limit` | Matching objects: names, or with `summary` also types, keys, comments and row estimates. When nothing matches, the answer names tables or columns that do. |
 | `describe_table` | read | `connection`, `table`, `schema?` | Columns, types, nullability, defaults, keys, indexes, foreign keys, row estimate; masked columns are marked |
 | `run_query` | read | `connection`, `sql`, `max_rows?` | `{columns: [{name, type}], rows: [[...]], truncated, rowCount, elapsedMs, note?}`. `EXPLAIN` of a read works here too; plans are not cut at `maxCellChars`. |

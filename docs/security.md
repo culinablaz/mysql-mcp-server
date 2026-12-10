@@ -43,7 +43,9 @@ Every statement is read twice, and both readings must agree:
 
 1. A tokenizer that follows MySQL's own lexing rules decides what is code and what is data. It
    rejects `;` (except one at the end), versioned comments `/*! ... */` (MySQL runs them), optimizer
-   hints `/*+ ... */` (they can override time limits), `:=` assignments, and forbidden functions such as
+   hints `/*+ ... */` other than the ones that only steer the plan (join order, join method, index
+   choice; `MAX_EXECUTION_TIME`, `SET_VAR` and `RESOURCE_GROUP` are refused because they override
+   limits or session settings), `:=` assignments, and forbidden functions such as
    `SLEEP`, `BENCHMARK`, `GET_LOCK` and `LOAD_FILE`, even when written as `` `SLEEP`(1) `` (MySQL still
    calls the built-in). It also knows that `--1` is not a comment in MySQL. Strings are lexed with
    and without backslash escapes, so a statement whose meaning depends on the server's
@@ -54,10 +56,15 @@ Every statement is read twice, and both readings must agree:
    names in places JSqlParser's table finder skips (a subquery in a window's `OVER (...)`,
    `VALUES ROW((SELECT ...))`, `(TABLE t)`), and both sets are checked. A CTE may not take the name
    of a blocked table, because outside its own scope that name still means the real table.
+   JSqlParser reserves some words that MySQL takes as ordinary names (`number`, `full`, `final`,
+   `settings`, ...): when it cannot read a statement that uses one as a name, the parser's copy gets
+   that name in backticks and is parsed once more. The tokenizer's checks, the table scan and the
+   column masks still read the statement as written. `SHOW` and `DESCRIBE <table> [column]` (and its
+   synonym `EXPLAIN <table>`) are read from the tokens, since they only show definitions.
 
 | Tool | Accepts |
 | --- | --- |
-| `run_query` | `SELECT` (including `WITH ... SELECT`), `TABLE`, `VALUES`, `SHOW`, `DESCRIBE`, `EXPLAIN` of a query |
+| `run_query` | `SELECT` (including `WITH ... SELECT`), `TABLE`, `VALUES`, `SHOW`, `DESCRIBE`, `EXPLAIN` of a query (and MariaDB's `ANALYZE` of one) |
 | `execute_write` | `INSERT`, `UPDATE`, `DELETE`, `REPLACE` (and `WITH ... UPDATE/DELETE`); `CALL` if the connection sets `allowCall` |
 | `execute_ddl` | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`RENAME` of tables, views and indexes; `DROP`, `TRUNCATE`, `ALTER ... DROP` and `CREATE OR REPLACE TABLE` need `allowDrop` |
 
@@ -68,7 +75,9 @@ management, `LOAD DATA`, `HANDLER`, `PREPARE`/`EXECUTE`, `DO`, `KILL`, `SELECT .
 `performance_schema` schemas. Reads also reject `FOR UPDATE`, `FOR SHARE`, `LOCK IN SHARE MODE` and
 MariaDB sequence changes (`NEXT VALUE FOR`, `NEXTVAL`, `SETVAL`). Writes to tables that cannot roll
 back (such as MyISAM or Aria) are rejected, because the affected-row limit and `dry_run` depend on
-rollback.
+rollback. Writes run with `sql_safe_updates`, so an `UPDATE` or `DELETE` without a key condition is
+refused. That setting also refuses a key compared with a subquery (`WHERE id IN (SELECT ...)`); such a
+statement is run again with it off for that one statement, still under the affected-row limit.
 
 Anything the parser does not understand is rejected. JSqlParser does not cover all MySQL syntax, so
 some valid statements are refused (for example `SELECT HIGH_PRIORITY 1`); the known cases are listed

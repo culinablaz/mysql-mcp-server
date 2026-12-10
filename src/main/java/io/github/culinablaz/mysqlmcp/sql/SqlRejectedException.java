@@ -9,4 +9,8 @@ public class SqlRejectedException extends Exception {
     public SqlRejectedException(String message) {
         super(message);
     }
+
+    public SqlRejectedException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

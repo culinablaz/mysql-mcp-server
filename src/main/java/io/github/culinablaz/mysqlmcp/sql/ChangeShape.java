@@ -53,6 +53,34 @@ public record ChangeShape(Kind kind, TableRef target, String rowsSql) {
         };
     }
 
+    /**
+     * Whether an UPDATE or DELETE has its own WHERE clause (outside parentheses) with a subquery in
+     * it, as in {@code WHERE id IN (SELECT ...)}. {@code sql_safe_updates} refuses those even when
+     * the key is compared, though they cannot be the forgotten-WHERE mistake it is there to catch.
+     */
+    public static boolean whereHasSubquery(Classification c) {
+        if (c.kind() != StatementKind.UPDATE && c.kind() != StatementKind.DELETE) {
+            return false;
+        }
+        List<Token> tokens;
+        try {
+            tokens = SqlLexer.tokenize(c.sql(), true);
+        } catch (SqlRejectedException e) {
+            return false;
+        }
+        int verb = firstAtDepthZero(tokens, 0, Set.of("UPDATE", "DELETE"));
+        int where = verb < 0 ? -1 : firstAtDepthZero(tokens, verb + 1, Set.of("WHERE"));
+        if (where <= verb) {
+            return false;
+        }
+        for (int i = where + 1; i < tokens.size(); i++) {
+            if (tokens.get(i).isWord("SELECT") && tokens.get(i - 1).is(TokenType.LPAREN)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static ChangeShape update(String sql, List<Token> tokens, int verb, String prefix, TableRef target) {
         int from = skipWords(tokens, verb + 1, UPDATE_MODIFIERS);
         int set = firstAtDepthZero(tokens, from, Set.of("SET"));
