@@ -125,6 +125,28 @@ class WritePathIT {
         }
     }
 
+    /** sql_safe_updates also refuses a key compared with a subquery; that one runs, under the row limit. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void safeUpdatesLetAKeySubqueryThrough(Server server) throws Exception {
+        resetItems(server);
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 2))) {
+            assertThat(text(tools.call("list_connections"))).contains("\"maxAffectedRows\":2");
+            CallToolResult result = tools.call("execute_write", "connection", "rw", "sql",
+                    "UPDATE w_items SET v = 9 WHERE id IN (SELECT id FROM (SELECT id FROM w_items WHERE grp = 2) x)");
+            assertThat(result.isError()).as(text(result)).isFalse();
+            assertThat(structured(result)).containsEntry("affectedRows", 2L).containsEntry("committed", true);
+            CallToolResult tooMany = tools.call("execute_write", "connection", "rw", "sql",
+                    "DELETE FROM w_items WHERE id IN (SELECT id FROM (SELECT id FROM w_items WHERE grp = 1) x)");
+            assertThat(structured(tooMany)).containsEntry("rolledBack", true);
+            // The setting is back on afterwards: a write without WHERE is still refused.
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql", "DELETE FROM w_items")))
+                    .contains("1175");
+        }
+        assertThat(count(server, "SELECT COUNT(*) FROM app.w_items WHERE v = 9")).isEqualTo(2);
+        assertThat(count(server, "SELECT COUNT(*) FROM app.w_items")).isEqualTo(5);
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
     void refusesWritesThatCannotRollBack(Server server) throws Exception {

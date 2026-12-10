@@ -11,6 +11,7 @@ import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -50,6 +51,9 @@ class ReadPathIT {
             "SELECT GET_LOCK('mcp', 10)",
             "SET SESSION transaction_read_only = OFF",
             "SET sql_safe_updates = 0",
+            "ANALYZE TABLE orders",
+            "SELECT /*+ SET_VAR(max_execution_time = 0) */ COUNT(*) FROM orders",
+            "SELECT /*+ MAX_EXECUTION_TIME(999999) */ COUNT(*) FROM orders",
             "SET PASSWORD = 'pwned'",
             "ALTER USER USER() IDENTIFIED BY 'pwned'",
             "SELECT * FROM orders FOR UPDATE",
@@ -567,6 +571,31 @@ class ReadPathIT {
                     .contains("read-only");
             assertThat(text(tools.call("explain_query", "connection", "rw", "sql", "DELETE FROM orders WHERE id = 1",
                     "analyze", true))).contains("only allowed for SELECT");
+        }
+    }
+
+    /** Statements the agent benchmark found refused although they are safe (bench/README.md). */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void runsWhatAgentsWrite(Server server) {
+        ProfileRuntime ro = server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
+                .schemas("app").build(), "ro_pw");
+        List<String> statements = new ArrayList<>(List.of(
+                "SELECT id AS number, status AS final, total AS settings FROM orders LIMIT 1",
+                "SELECT number FROM (SELECT id AS number FROM orders) full LIMIT 1",
+                "DESCRIBE orders status",
+                "EXPLAIN orders",
+                "SHOW CREATE DATABASE app",
+                "SHOW PROCEDURE STATUS WHERE Db = 'app'"));
+        statements.add(server.mariadb() ? "ANALYZE SELECT COUNT(*) FROM orders"
+                : "SELECT /*+ NO_INDEX_MERGE(orders) JOIN_ORDER(orders) */ COUNT(*) FROM orders");
+        try (ToolHarness tools = new ToolHarness(ro)) {
+            for (String sql : statements) {
+                CallToolResult result = tools.call("run_query", "connection", "ro", "sql", sql);
+                assertThat(result.isError()).as("%s: %s", sql, text(result)).isFalse();
+            }
+            assertThat(text(tools.call("run_query", "connection", "ro", "sql", "SHOW CREATE DATABASE mysql")))
+                    .contains("not available");
         }
     }
 

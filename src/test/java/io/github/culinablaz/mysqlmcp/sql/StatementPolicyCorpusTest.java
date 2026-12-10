@@ -52,7 +52,15 @@ class StatementPolicyCorpusTest {
                 Arguments.of("SELECT 1 --1 INTO OUTFILE '/tmp/x'", "INTO OUTFILE"),
                 Arguments.of("SELECT 1 --1 UNION SELECT LOAD_FILE('/etc/passwd')", "LOAD_FILE"),
                 Arguments.of("SELECT 1 /*! INTO OUTFILE '/tmp/x' */", "Versioned comments"),
-                Arguments.of("SELECT /*+ MAX_EXECUTION_TIME(100000) */ * FROM t", "Optimizer hints"),
+                Arguments.of("SELECT /*+ MAX_EXECUTION_TIME(100000) */ * FROM t", "MAX_EXECUTION_TIME is not allowed"),
+                Arguments.of("SELECT /*+ SET_VAR(max_execution_time = 0) */ * FROM t", "hint comment could not be read"),
+                Arguments.of("SELECT /*+ RESOURCE_GROUP(rg) */ * FROM t", "RESOURCE_GROUP is not allowed"),
+                Arguments.of("SELECT /*+ BKA(t) MAX_EXECUTION_TIME(1) */ * FROM t", "MAX_EXECUTION_TIME is not allowed"),
+                Arguments.of("SELECT /*+ BKA('t') */ * FROM t", "hint comment could not be read"),
+                Arguments.of("SELECT /*+ */ * FROM t", "hint comment could not be read"),
+                Arguments.of("SELECT /*+ BKA(t) junk */ * FROM t", "hint comment could not be read"),
+                Arguments.of("SELECT /*+ BKA(t) */ 1 /*+ SET_VAR(sql_mode='') */", "hint comment could not be read"),
+                Arguments.of("SELECT /*+ BKA(t) /*! INTO OUTFILE '/tmp/x' */", "hint comment could not be read"),
                 Arguments.of("SELECT 1 /*M!100000 INTO OUTFILE '/tmp/x' */", "Executable comments"),
                 Arguments.of("SELECT 'a\\' /*!50000 INTO OUTFILE '/tmp/x' */ '", "backslash"),
                 Arguments.of("SELECT 'it\\'s'", "backslash"),
@@ -110,6 +118,20 @@ class StatementPolicyCorpusTest {
                 Arguments.of("SHUTDOWN", "SHUTDOWN statements are not allowed"),
                 Arguments.of("FLUSH PRIVILEGES", "FLUSH statements are not allowed"),
                 Arguments.of("ANALYZE TABLE t", "ANALYZE statements are not allowed"),
+                Arguments.of("ANALYZE NO_WRITE_TO_BINLOG TABLE t", "ANALYZE statements are not allowed"),
+                Arguments.of("ANALYZE LOCAL TABLE t", "ANALYZE statements are not allowed"),
+                Arguments.of("ANALYZE TABLE t UPDATE HISTOGRAM ON a", "ANALYZE statements are not allowed"),
+                Arguments.of("ANALYZE UPDATE t SET a = 1", "use explain_query"),
+                Arguments.of("ANALYZE DELETE FROM t", "use explain_query"),
+                Arguments.of("ANALYZE SELECT SLEEP(5)", "SLEEP()"),
+                Arguments.of("ANALYZE SELECT * FROM t FOR UPDATE", "Locking reads"),
+                // MySQL reads these words as keywords here, so they stay unquoted and the parser decides
+                Arguments.of("SELECT 1 AS dumpfile", "DUMPFILE"),
+                Arguments.of("SELECT definer FROM t", "DEFINER"),
+                // DESCRIBE is read from its tokens: one table, at most one column or pattern
+                Arguments.of("DESCRIBE t a b", "Write DESCRIBE table [column]"),
+                Arguments.of("DESCRIBE t WHERE 1", "Write DESCRIBE table [column]"),
+                Arguments.of("EXPLAIN t, u", "Write DESCRIBE table [column]"),
                 Arguments.of("INSERT INTO t VALUES (1)", "This is INSERT"),
                 Arguments.of("UPDATE t SET a = 1 WHERE id = 1", "This is UPDATE"),
                 Arguments.of("REPLACE INTO t VALUES (1)", "This is REPLACE"),
@@ -178,7 +200,31 @@ class StatementPolicyCorpusTest {
                 // Without schemas, denyTableData or masks nothing is limited, so system tables stay readable.
                 Arguments.of("SELECT histogram FROM information_schema.COLUMN_STATISTICS", "SELECT"),
                 Arguments.of("SELECT * FROM performance_schema.events_statements_current", "SELECT"),
-                Arguments.of("SHOW FULL PROCESSLIST", "SHOW"));
+                Arguments.of("SHOW FULL PROCESSLIST", "SHOW"),
+                // optimizer hints that only steer the plan
+                Arguments.of("SELECT /*+ JOIN_ORDER(o, c) NO_INDEX(o idx_a) */ * FROM o JOIN c ON c.id = o.c", "SELECT"),
+                Arguments.of("SELECT /*+ BKA(t1) NO_BNL(`t2`) QB_NAME(qb1) */ 1", "SELECT"),
+                // DESCRIBE forms JSqlParser does not read; MariaDB's ANALYZE <select>
+                Arguments.of("DESCRIBE app.t col", "DESCRIBE"),
+                Arguments.of("DESC t 'na%'", "DESCRIBE"),
+                Arguments.of("EXPLAIN t", "DESCRIBE"),
+                Arguments.of("EXPLAIN `app`.`t`", "DESCRIBE"),
+                Arguments.of("ANALYZE SELECT * FROM t", "EXPLAIN ANALYZE SELECT"),
+                Arguments.of("ANALYZE FORMAT=JSON SELECT * FROM t", "EXPLAIN ANALYZE SELECT"),
+                // names that JSqlParser reserves but MySQL does not
+                Arguments.of("SELECT 1 AS semi", "SELECT"),
+                Arguments.of("SELECT number, full, current, final, settings, statement, sample, output FROM t", "SELECT"),
+                Arguments.of("SELECT t.number, t.errors, t.only, t.unknown FROM t", "SELECT"),
+                Arguments.of("SELECT * FROM settings WHERE number = 1", "SELECT"),
+                Arguments.of("SELECT number FROM t WHERE a IS UNKNOWN", "SELECT"),
+                Arguments.of("SELECT CAST(number AS NCHAR), SUM(x) OVER (ROWS BETWEEN UNBOUNDED PRECEDING AND "
+                        + "CURRENT ROW) FROM t", "SELECT"),
+                Arguments.of("SELECT `number` FROM t", "SELECT"));
+    }
+
+    @Test
+    void parserRefusalsSuggestBackticks() {
+        assertThatThrownBy(() -> readOnly.check("SELECT FROM WHERE", Tier.READ)).hasMessageContaining("backticks");
     }
 
     @ParameterizedTest(name = "[{index}] {0}")
@@ -226,7 +272,7 @@ class StatementPolicyCorpusTest {
         return Stream.of(
                 Arguments.of("SELECT HIGH_PRIORITY 1"),
                 Arguments.of("SELECT t.into FROM t"),
-                Arguments.of("DESCRIBE app.t col"));
+                Arguments.of("SELECT returning FROM t"));
     }
 
     @ParameterizedTest(name = "[{index}] {0}")
@@ -412,6 +458,8 @@ class StatementPolicyCorpusTest {
                 Arguments.of("SELECT * FROM users WHERE note = 'password reset'"),
                 Arguments.of("SELECT id, LEFT(name, 3) FROM users"),
                 Arguments.of("DESCRIBE users"),
+                Arguments.of("DESCRIBE users password"),
+                Arguments.of("EXPLAIN users"),
                 Arguments.of("SHOW COLUMNS FROM users LIKE '%password%'"),
                 Arguments.of("SELECT column_name FROM information_schema.COLUMNS WHERE column_name LIKE '%token%'"),
                 Arguments.of("EXPLAIN SELECT * FROM users WHERE id = 1"),
@@ -464,6 +512,8 @@ class StatementPolicyCorpusTest {
                         "`client_secret` is masked"),
                 Arguments.of("SELECT * FROM (SELECT * FROM users) x", "outermost SELECT"),
                 Arguments.of("SELECT x.p FROM (SELECT password AS p FROM users) x", "`password` is masked"),
+                Arguments.of("SELECT final FROM (SELECT password AS final FROM users) number", "`password` is masked"),
+                Arguments.of("SELECT number.* FROM (SELECT * FROM users) number", "outermost SELECT"),
                 Arguments.of("WITH u AS (SELECT * FROM users) SELECT * FROM u", "outermost SELECT"),
                 Arguments.of("WITH u (a, b) AS (SELECT id, token FROM users) SELECT b FROM u", "`token` is masked"),
                 Arguments.of("SELECT * FROM users UNION SELECT * FROM users", "outermost SELECT"),

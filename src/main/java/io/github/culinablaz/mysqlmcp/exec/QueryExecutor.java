@@ -31,7 +31,8 @@ import io.github.culinablaz.mysqlmcp.sql.TableRef;
  * Runs statements that already passed the policy, inside the transaction wrapper for their tier:
  * <ul>
  *   <li>reads: read-only session, {@code START TRANSACTION READ ONLY}, always ROLLBACK;</li>
- *   <li>writes: one transaction with {@code sql_safe_updates=1}, rolled back when too many rows
+ *   <li>writes: one transaction with {@code sql_safe_updates=1} (off for a WHERE clause with a
+ *       subquery, which it refuses even on a key), rolled back when too many rows
  *       change or on a dry run;</li>
  *   <li>DDL: run as is (MySQL commits DDL immediately).</li>
  * </ul>
@@ -40,6 +41,8 @@ import io.github.culinablaz.mysqlmcp.sql.TableRef;
 public final class QueryExecutor {
 
     private static final Logger LOG = LoggerFactory.getLogger(QueryExecutor.class);
+    /** ER_UPDATE_WITHOUT_KEY_IN_SAFE_MODE */
+    private static final int SAFE_UPDATES_ERROR = 1175;
     private static final Set<String> TRANSACTIONAL_ENGINES = Set.of("innodb", "ndbcluster", "ndb");
 
     /** Work done on a connection inside a read-only transaction. */
@@ -183,7 +186,7 @@ public final class QueryExecutor {
                         s.execute(c.sql());
                         affected = Math.max(0, s.getLargeUpdateCount());
                     } else {
-                        affected = s.executeLargeUpdate(c.sql(), Statement.RETURN_GENERATED_KEYS);
+                        affected = executeUpdate(s, c);
                         try (ResultSet rs = s.getGeneratedKeys()) {
                             while (rs.next() && keys.size() < profile.limits().maxRows()) {
                                 keys.add(rs.getString(1));
@@ -223,6 +226,31 @@ public final class QueryExecutor {
                         rollback(runtime, connection);
                     }
                 }
+            }
+        }
+    }
+
+    /**
+     * Runs an INSERT, UPDATE, DELETE or REPLACE. {@code sql_safe_updates} also refuses a WHERE
+     * clause that compares the key with a subquery ({@code WHERE id IN (SELECT ...)}); such a
+     * statement is run again with it off for that one statement. The affected-row limit still
+     * applies, and a missing WHERE or a plain non-key condition is still refused.
+     */
+    private static long executeUpdate(Statement s, Classification c) throws SQLException {
+        try {
+            return s.executeLargeUpdate(c.sql(), Statement.RETURN_GENERATED_KEYS);
+        } catch (SQLException e) {
+            if (e.getErrorCode() != SAFE_UPDATES_ERROR || !ChangeShape.whereHasSubquery(c)) {
+                throw e;
+            }
+        }
+        // A separate statement, so the generated keys of the write stay readable from s.
+        try (Statement session = s.getConnection().createStatement()) {
+            session.execute("SET SESSION sql_safe_updates = 0");
+            try {
+                return s.executeLargeUpdate(c.sql(), Statement.RETURN_GENERATED_KEYS);
+            } finally {
+                session.execute("SET SESSION sql_safe_updates = 1");
             }
         }
     }

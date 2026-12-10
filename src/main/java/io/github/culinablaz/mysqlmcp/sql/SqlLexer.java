@@ -42,8 +42,9 @@ public final class SqlLexer {
      *
      * @param backslashEscapes whether a backslash escapes the next character inside string
      *     literals (MySQL's default; off under {@code NO_BACKSLASH_ESCAPES})
-     * @throws SqlRejectedException for versioned comments, optimizer hints, unterminated quotes or
-     *     comments, NUL or stray control characters, and unpaired surrogates
+     * @throws SqlRejectedException for versioned comments, optimizer hints that do more than steer
+     *     the plan, unterminated quotes or comments, NUL or stray control characters, and unpaired
+     *     surrogates
      */
     public static List<Token> tokenize(String sql, boolean backslashEscapes) throws SqlRejectedException {
         checkCharacters(sql);
@@ -160,8 +161,11 @@ public final class SqlLexer {
                     + "inside them. Remove the comment.");
         }
         if (third == '+') {
-            throw new SqlRejectedException("Optimizer hints (/*+ ... */) are not allowed, because they can override "
-                    + "the server's time limits. Remove the hint.");
+            int close = sql.indexOf("*/", pos + 3);
+            if (close < 0) {
+                throw new SqlRejectedException("The SQL has an unterminated /*+ comment.");
+            }
+            checkOptimizerHints(sql.substring(pos + 3, close));
         }
         if ((third == 'M' || third == 'm') && charAt(pos + 3) == '!') {
             throw new SqlRejectedException("Executable comments (/*M! ... */) are not allowed. Remove the comment.");
@@ -172,6 +176,40 @@ public final class SqlLexer {
         }
         pos = end + 2;
         gap = true;
+    }
+
+    /**
+     * Optimizer hints that only steer the plan: join order, join methods, index choice, subquery
+     * strategies. Hints that change limits or session state ({@code MAX_EXECUTION_TIME},
+     * {@code SET_VAR}, {@code RESOURCE_GROUP}) are not on the list. MariaDB before 12 reads
+     * {@code /*+ ... *}{@code /} as a plain comment.
+     */
+    private static final java.util.Set<String> PLAN_HINTS = java.util.Set.of(
+            "JOIN_FIXED_ORDER", "JOIN_ORDER", "JOIN_PREFIX", "JOIN_SUFFIX", "BKA", "NO_BKA", "BNL", "NO_BNL",
+            "HASH_JOIN", "NO_HASH_JOIN", "MRR", "NO_MRR", "NO_ICP", "NO_RANGE_OPTIMIZATION", "SKIP_SCAN",
+            "NO_SKIP_SCAN", "INDEX", "NO_INDEX", "GROUP_INDEX", "NO_GROUP_INDEX", "JOIN_INDEX", "NO_JOIN_INDEX",
+            "ORDER_INDEX", "NO_ORDER_INDEX", "INDEX_MERGE", "NO_INDEX_MERGE", "MERGE", "NO_MERGE", "SEMIJOIN",
+            "NO_SEMIJOIN", "SUBQUERY", "DERIVED_CONDITION_PUSHDOWN", "NO_DERIVED_CONDITION_PUSHDOWN", "QB_NAME");
+    private static final java.util.regex.Pattern HINT =
+            java.util.regex.Pattern.compile("\\s*([A-Za-z_]+)\\s*\\(([A-Za-z0-9_@$.,`\\s]*)\\)\\s*");
+
+    /** Accepts a hint comment only when every hint in it is a plan hint with plain name arguments. */
+    private static void checkOptimizerHints(String body) throws SqlRejectedException {
+        java.util.regex.Matcher m = HINT.matcher(body);
+        int at = 0;
+        while (at < body.length() && m.find(at) && m.start() == at) {
+            String name = m.group(1).toUpperCase(java.util.Locale.ROOT);
+            if (!PLAN_HINTS.contains(name)) {
+                throw new SqlRejectedException("The optimizer hint " + name + " is not allowed: only hints that "
+                        + "steer the plan (join order, join method, index choice) are, not ones that change time "
+                        + "limits or session variables. Remove it.");
+            }
+            at = m.end();
+        }
+        if (at == 0 || at < body.length()) {
+            throw new SqlRejectedException("This optimizer hint comment could not be read. Write hints as "
+                    + "/*+ NAME(args) */ with plain names as arguments, or remove it.");
+        }
     }
 
     /** MySQL only treats {@code --} as a comment when a space, control character or the end follows. */
