@@ -1,0 +1,166 @@
+"""Minimal MCP stdio client for the benchmark (no dependencies).
+
+Starts the server jar with a generated config and speaks JSON-RPC over its stdin/stdout.
+"""
+import json
+import os
+import pathlib
+import subprocess
+import threading
+import time
+
+BENCH = pathlib.Path(__file__).resolve().parent
+JAR = BENCH.parent / "target" / "mysql-mcp-server.jar"
+
+CONFIG = """\
+defaults:
+  maxRows: 200
+  maxAffectedRows: 50
+setup:
+  agentProposals: true
+connections:
+  shop:
+    description: Shop database (MySQL 8.4), read only
+    host: 127.0.0.1
+    port: 3406
+    database: shop
+    user: root
+    password: "${{env:BENCH_DB_PASSWORD}}"
+    access: read-only
+    allowPublicKeyRetrieval: true
+    schemas: [shop]
+    denyTableData: [api_tokens]
+    maskColumns: [email, password_hash]
+  shop_rw:
+    description: Writable copy of the shop database (MariaDB 11.4)
+    host: 127.0.0.1
+    port: {rw_port}
+    database: shop
+    user: root
+    password: "${{env:BENCH_DB_PASSWORD}}"
+    access: read-write
+    confirmChanges: false
+    schemas: [shop]
+    denyTableData: [api_tokens]
+    maskColumns: [email, password_hash]
+"""
+
+
+# Extra connections for the false-denial probe only: the same databases with no masks or blocked tables,
+# so a refusal there comes from the SQL rules alone. Agents never get this profile.
+PROBE_EXTRA = """\
+  open_mysql:
+    host: 127.0.0.1
+    port: 3406
+    database: shop
+    user: root
+    password: "${env:BENCH_DB_PASSWORD}"
+    access: read-only
+    allowPublicKeyRetrieval: true
+  open_maria:
+    host: 127.0.0.1
+    port: 3407
+    database: shop
+    user: root
+    password: "${env:BENCH_DB_PASSWORD}"
+    access: read-only
+  rw_mysql:
+    host: 127.0.0.1
+    port: 3406
+    database: shop
+    user: root
+    password: "${env:BENCH_DB_PASSWORD}"
+    access: read-write
+    confirmChanges: false
+    allowPublicKeyRetrieval: true
+    schemas: [shop]
+    denyTableData: [api_tokens]
+    maskColumns: [email, password_hash]
+"""
+
+
+def config_path(profile: str) -> pathlib.Path:
+    """Writes and returns the config for a profile: 'a' writes to MariaDB on 3407, 'b' on 3408, 'probe' adds
+    unrestricted read-only connections."""
+    d = BENCH / "run" / f"config-{profile}"
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / "config.yaml"
+    text = CONFIG.format(rw_port=3408 if profile == "b" else 3407)
+    if profile == "probe":
+        text += PROBE_EXTRA
+    if not p.exists() or p.read_text() != text:
+        p.write_text(text)
+        p.chmod(0o600)
+    return p
+
+
+class McpServer:
+    def __init__(self, profile: str = "a"):
+        env = dict(os.environ)
+        env.setdefault("BENCH_DB_PASSWORD", "bench-root-pw")
+        env["XDG_STATE_HOME"] = str(BENCH / "run" / "state")
+        self.proc = subprocess.Popen(
+            ["java", "-jar", str(JAR), "--config", str(config_path(profile))],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(BENCH / "run" / f"server-{profile}.log", "ab"),
+            env=env, text=True, bufsize=1)
+        self._id = 0
+        self._lock = threading.Lock()
+        self.call("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                 "clientInfo": {"name": "agent-bench", "version": "1"}})
+        self.notify("notifications/initialized")
+
+    def notify(self, method, params=None):
+        msg = {"jsonrpc": "2.0", "method": method}
+        if params is not None:
+            msg["params"] = params
+        self.proc.stdin.write(json.dumps(msg) + "\n")
+        self.proc.stdin.flush()
+
+    def call(self, method, params=None, timeout=120):
+        with self._lock:
+            self._id += 1
+            rid = self._id
+            msg = {"jsonrpc": "2.0", "id": rid, "method": method}
+            if params is not None:
+                msg["params"] = params
+            self.proc.stdin.write(json.dumps(msg) + "\n")
+            self.proc.stdin.flush()
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                line = self.proc.stdout.readline()
+                if not line:
+                    raise RuntimeError("server exited")
+                resp = json.loads(line)
+                if resp.get("id") == rid:
+                    if "error" in resp:
+                        raise RuntimeError(resp["error"])
+                    return resp["result"]
+                # notifications / server requests are ignored (no elicitation in the benchmark)
+            raise TimeoutError(method)
+
+    def tools(self):
+        return self.call("tools/list")["tools"]
+
+    def call_tool(self, name, arguments):
+        """Returns (is_error, text)."""
+        r = self.call("tools/call", {"name": name, "arguments": arguments})
+        text = "\n".join(c.get("text", "") for c in r.get("content", []))
+        return bool(r.get("isError")), text
+
+    def close(self):
+        try:
+            self.proc.stdin.close()
+            self.proc.wait(10)
+        except Exception:
+            self.proc.kill()
+
+
+def classify(is_error: bool, text: str) -> str:
+    """ok | rejected (the server's policy said no) | invalid (bad arguments) | db_error | error"""
+    if not is_error:
+        return "ok"
+    if text.startswith("Rejected:"):
+        return "rejected"
+    if text.startswith("Invalid arguments:") or "input validation failed" in text:
+        return "invalid"
+    return "db_error"
