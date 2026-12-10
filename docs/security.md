@@ -167,8 +167,8 @@ timeout is shorter than 5 minutes (in Claude Code, `MCP_TOOL_TIMEOUT`), raise it
 full time.
 
 For runs where nobody watches (scripts, CI, headless agents), set `confirmChanges: false` on that
-connection: changes then run at once, within the connection's limits. The setup page has a checkbox
-for it. Agent proposals cannot turn it off.
+connection: changes then run at once, within the connection's limits. The setup page has a switch
+for it (*Ask me before each change*). Agent proposals cannot turn it off.
 
 ## The setup page
 
@@ -234,7 +234,7 @@ commands or read files as you: such an agent can read `config.yaml` and the pass
 the same `cmd:` command the server runs, and approval in the browser is no boundary against it. What
 helps:
 
-- In Claude Code, **Add** on the setup page's Editors tab also adds a rule that keeps Claude Code's
+- In Claude Code, **Add** in the setup page's Editors section also adds a rule that keeps Claude Code's
   own file tools out of the password folder (macOS and Linux). A shell command can still read it.
 - The check on config edits holds against agents that can only edit files (Claude Code without
   shell access, or Cursor with terminal commands needing your approval). An agent that can run any

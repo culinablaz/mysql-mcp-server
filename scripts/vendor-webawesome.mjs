@@ -1,0 +1,79 @@
+// Copies the parts of Web Awesome the setup page uses into src/main/resources/ui/wa, and the
+// Font Awesome Free icons it shows into src/main/resources/ui/icons. Run it after changing the
+// version or the component list:
+//
+//   npm install --prefix /tmp/wa @awesome.me/webawesome@3.16.0 @fortawesome/fontawesome-free@7
+//   node scripts/vendor-webawesome.mjs /tmp/wa/node_modules
+//
+// Only what the page imports is copied (the module graph is walked from the entry points), so the
+// jar carries no code the page does not load. Everything is served from the jar: the page's CSP
+// allows no other origin.
+import fs from 'node:fs';
+import path from 'node:path';
+
+const modules = path.resolve(process.argv[2] || 'node_modules');
+const wa = path.join(modules, '@awesome.me/webawesome/dist-cdn');
+const fa = path.join(modules, '@fortawesome/fontawesome-free/svgs');
+const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..', 'src/main/resources/ui');
+const out = path.join(root, 'wa');
+const iconsOut = path.join(root, 'icons');
+
+export const COMPONENTS = [
+  'badge', 'button', 'callout', 'card', 'checkbox', 'code-highlighter', 'copy-button', 'details', 'dialog', 'divider',
+  'drawer', 'dropdown', 'dropdown-item', 'icon', 'input', 'number-input', 'option', 'radio',
+  'radio-group', 'select', 'spinner', 'step', 'stepper', 'switch', 'tag', 'tag-input', 'textarea', 'tooltip',
+];
+const GRAMMARS = ['sql', 'bash', 'json'];
+// Icons the page names, from Font Awesome Free (solid).
+const ICONS = [
+  'arrow-left', 'arrow-right', 'ban', 'bolt', 'check', 'clock', 'circle-check', 'circle-info', 'circle-xmark', 'code-compare',
+  'copy', 'database', 'ellipsis-vertical', 'eye-slash', 'gear', 'key', 'lock', 'magnifying-glass', 'network-wired',
+  'pen', 'plug', 'plus', 'right-from-bracket', 'robot', 'rotate-left', 'server', 'shield-halved', 'terminal',
+  'trash', 'triangle-exclamation', 'xmark',
+];
+
+fs.rmSync(out, { recursive: true, force: true });
+fs.rmSync(iconsOut, { recursive: true, force: true });
+
+const seen = new Set();
+function copy(rel) {
+  if (seen.has(rel)) return;
+  seen.add(rel);
+  const src = path.join(wa, rel);
+  if (!fs.existsSync(src)) throw new Error('missing ' + rel);
+  fs.mkdirSync(path.dirname(path.join(out, rel)), { recursive: true });
+  fs.copyFileSync(src, path.join(out, rel));
+  const text = fs.readFileSync(src, 'utf8');
+  const re = rel.endsWith('.css') ? /@import\s+url\(['"]?([^'")]+)['"]?\)/g
+    : /(?:import|export)\s*(?:[^'"]*?from\s*)?["'](\.{1,2}\/[^"']+)["']|import\(\s*["'](\.{1,2}\/[^"']+)["']\s*\)/g;
+  for (const m of text.matchAll(re)) {
+    const spec = m[1] || m[2];
+    if (spec.includes('*')) continue; // a bundler's comment, not an import
+    if (/^https?:/.test(spec)) throw new Error(rel + ' loads ' + spec);
+    copy(path.posix.normalize(path.posix.join(path.posix.dirname(rel), spec)));
+  }
+}
+
+copy('webawesome.js');
+copy('styles/webawesome.css');
+for (const c of COMPONENTS) copy(`components/${c}/${c}.js`);
+for (const g of GRAMMARS) copy(`assets/grammars/${g}.js`);
+fs.copyFileSync(path.join(wa, 'assets/grammars/LICENSE'), path.join(out, 'assets/grammars/LICENSE'));
+fs.copyFileSync(path.join(wa, '../LICENSE.md'), path.join(out, 'LICENSE.md'));
+
+// The system icons (chevrons, close, eye...) are built in as data: URLs, which the CSP's connect-src
+// refuses; app.js points the system library at these files instead.
+const system = fs.readdirSync(path.join(wa, 'chunks')).map(f => fs.readFileSync(path.join(wa, 'chunks', f), 'utf8'))
+  .find(t => t.includes('Font Awesome Free') && /\n\s+"?check"?:\s*`/.test(t));
+const systemNames = [...new Set([...system.matchAll(/\n\s+"?([a-z][a-z0-9-]+)"?:\s*`/g)].map(m => m[1]))];
+fs.mkdirSync(path.join(iconsOut, 'system'), { recursive: true });
+for (const n of systemNames) {
+  const f = ['solid', 'regular'].map(s => path.join(fa, s, n + '.svg')).find(fs.existsSync);
+  if (f) fs.copyFileSync(f, path.join(iconsOut, 'system', n + '.svg'));
+}
+for (const n of ICONS) fs.copyFileSync(path.join(fa, 'solid', n + '.svg'), path.join(iconsOut, n + '.svg'));
+fs.copyFileSync(path.join(fa, '../LICENSE.txt'), path.join(iconsOut, 'LICENSE.txt'));
+
+const size = dir => fs.readdirSync(dir, { recursive: true }).map(f => path.join(dir, f))
+  .filter(f => fs.statSync(f).isFile()).reduce((s, f) => s + fs.statSync(f).size, 0);
+console.log(`wa: ${seen.size} files, ${Math.round(size(out) / 1024)} KB; icons: ${Math.round(size(iconsOut) / 1024)} KB`);

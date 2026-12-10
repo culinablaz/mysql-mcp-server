@@ -1,283 +1,393 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="wa-theme-default wa-palette-default wa-brand-indigo">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
   <title>MySQL MCP setup</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/wa/styles/webawesome.css">
   <link rel="stylesheet" href="/app.css">
-  <script src="/app.js" defer></script>
+  <script type="module" src="/app.js"></script>
 </head>
-<body>
-  <header class="topbar">
-    <div class="brand">
-      <img src="/favicon.svg" alt="" class="logo">
-      <span>MySQL MCP Server</span>
-      <span class="brand-sub">setup</span>
+<body class="signed-out">
+<div class="shell">
+  <aside class="side" id="side">
+    <div class="brand"><img src="/favicon.svg" alt="" class="logo"><span>MySQL MCP</span><span class="brand-sub">setup</span></div>
+    <nav class="nav" id="nav">
+      <a href="#" data-view="connections"><wa-icon name="server"></wa-icon>Connections<span class="count" id="nav-count"></span></a>
+      <a href="#" data-view="change" id="nav-change" hidden><wa-icon name="code-compare"></wa-icon>Approval<wa-badge variant="danger" pill>1</wa-badge></a>
+      <a href="#" data-view="editor"><wa-icon name="plug"></wa-icon>Editors</a>
+      <a href="#" data-view="settings"><wa-icon name="gear"></wa-icon>Settings</a>
+    </nav>
+    <div class="side-foot">
+      <p class="later">To come back later, ask your agent to <i>open the MySQL setup</i>, or run
+        <span class="tip" id="setup-tip-anchor" tabindex="0">this command</span>.</p>
+      <wa-tooltip for="setup-tip-anchor" placement="top" class="setup-tip">
+        <code id="setup-command" class="select-all"></code>
+        <span class="tip-note" id="config-path"></span>
+      </wa-tooltip>
+      <wa-button appearance="plain" size="s" id="close-btn"><wa-icon slot="start" name="right-from-bracket"></wa-icon>Close setup</wa-button>
     </div>
-    <div class="topbar-right">
-      <button class="btn ghost" id="close-btn" type="button">Close</button>
-    </div>
-  </header>
+  </aside>
 
-  <nav class="tabs" id="tabs" hidden>
-    <button class="tab active" data-view="connections" type="button">Connections</button>
-    <button class="tab" data-view="editor" type="button">Editors</button>
-    <button class="tab" data-view="settings" type="button">Settings</button>
-  </nav>
-
-  <main id="main">
-    <section class="view" id="view-loading">
-      <div class="center-card"><div class="spinner"></div><p>Signing in…</p></div>
+  <main class="main" id="main">
+    <section class="view center" id="view-loading">
+      <div class="center-card"><wa-spinner></wa-spinner><p>Signing in…</p></div>
     </section>
 
-    <section class="view" id="view-signedout" hidden>
-      <div class="center-card">
+    <section class="view center" id="view-signedout" hidden>
+      <wa-card class="center-card">
         <h2>This page is not signed in</h2>
-        <p>Each link to this page works once. Ask your agent to open the setup page again, or run:</p>
+        <p id="signedout-text">Each link to this page works once. Ask your agent to open the setup page again, or run:</p>
         <pre class="code">java -jar mysql-mcp-server.jar --ui</pre>
-      </div>
+      </wa-card>
     </section>
 
-    <section class="view" id="view-stopped" hidden>
-      <div class="center-card">
-        <h2>Setup UI stopped</h2>
+    <section class="view center" id="view-stopped" hidden>
+      <wa-card class="center-card">
+        <h2>Setup stopped</h2>
         <p>You can close this window. A running <code>mysql</code> server picks up your changes on its own.</p>
-      </div>
+      </wa-card>
     </section>
 
+    <!-- Connections -->
     <section class="view" id="view-connections" hidden>
-      <div class="view-head">
+      <header class="head">
         <div>
           <h1>Connections</h1>
-          <p class="muted">Each connection is a database the AI agent can use. It only ever sees the name.</p>
+          <p class="sub">Databases your agent can use. It only ever sees the name and description.</p>
         </div>
-        <button class="btn primary" id="add-btn" type="button">Add connection</button>
-      </div>
-      <div id="banners"></div>
-      <div id="edited-banner" class="banner edited" hidden>
-        <div class="edited-text">
-          <strong>config.yaml was changed outside this page.</strong>
-          These changes give the agent more access, so they wait for you:
-          <ul id="edited-list"></ul>
-          <span class="muted">Until you choose, those settings stay as they were and this page can't save. Only apply changes you made yourself.</span>
+        <wa-button variant="brand" id="add-btn"><wa-icon slot="start" name="plus"></wa-icon>Add connection</wa-button>
+      </header>
+
+      <div id="banners" class="banners"></div>
+
+      <wa-callout variant="warning" id="edited-banner" hidden>
+        <wa-icon slot="icon" name="triangle-exclamation"></wa-icon>
+        <div class="callout-row">
+          <div><strong>config.yaml was changed outside this page.</strong> <span id="edited-summary"></span>
+            Until you choose, those settings stay as they were and this page can't save.</div>
+          <wa-button size="s" appearance="outlined" id="edited-review-btn">Review changes</wa-button>
         </div>
-        <div class="edited-actions">
-          <button class="btn small" id="edited-undo-btn" type="button">Undo them</button>
-          <button class="btn small primary" id="edited-apply-btn" type="button">Apply them</button>
-        </div>
-      </div>
-      <div id="change-banner" class="banner agent" hidden>
-        <span id="change-banner-text"></span>
-        <button class="btn small" id="change-review-btn" type="button">Review</button>
-      </div>
-      <div id="proposal-banner" class="banner agent" hidden>
-        <span id="proposal-banner-text"></span>
-        <button class="btn small" id="proposal-review-btn" type="button">Review</button>
-      </div>
+      </wa-callout>
+
+      <wa-callout variant="brand" id="change-banner" hidden>
+        <wa-icon slot="icon" name="code-compare"></wa-icon>
+        <div class="callout-row"><span id="change-banner-text"></span><wa-button size="s" variant="brand" id="change-review-btn">Review</wa-button></div>
+      </wa-callout>
+
+      <wa-callout variant="brand" id="proposal-banner" hidden>
+        <wa-icon slot="icon" name="robot"></wa-icon>
+        <div class="callout-row"><span id="proposal-banner-text"></span><wa-button size="s" variant="brand" id="proposal-review-btn">Review</wa-button></div>
+      </wa-callout>
+
       <div id="empty" class="empty" hidden>
-        <div class="empty-icon">🗄️</div>
+        <wa-icon name="database" class="empty-icon"></wa-icon>
         <h2>No connections yet</h2>
-        <p class="muted">Add your first database. The wizard tests the login and saves the password in a file only you can read.</p>
-        <button class="btn primary" id="empty-add-btn" type="button">Add a connection</button>
+        <p class="sub">Add your first database. The wizard tests the login and saves the password in a file only you can read.</p>
+        <wa-button variant="brand" id="empty-add-btn"><wa-icon slot="start" name="plus"></wa-icon>Add a connection</wa-button>
       </div>
-      <div class="cards" id="cards"></div>
-      <p class="later">To add or change a connection later, ask your agent to <i>open the MySQL setup</i>, or run
-        <span class="tip" tabindex="0" aria-describedby="setup-tip">this command<span class="tip-box" id="setup-tip" role="tooltip"><span class="tip-card"><code class="tip-code" id="setup-command"></code><span class="tip-note">One click selects the whole command.</span><span class="tip-note" id="config-path"></span></span></span></span>
-        in a terminal.</p>
-    </section>
 
-    <section class="view" id="view-editor" hidden>
-      <div class="view-head">
-        <div>
-          <h1>Editors</h1>
-          <p class="muted">Add this server to the AI tools you use, then restart the tool or reload its MCP servers.</p>
+      <div id="list">
+        <div class="toolbar">
+          <wa-input placeholder="Filter connections" size="s" with-clear id="filter" class="filter" autocomplete="off" spellcheck="false"><wa-icon slot="start" name="magnifying-glass"></wa-icon></wa-input>
+          <wa-radio-group size="s" value="all" orientation="horizontal" id="access-filter" label="Access" class="access-filter">
+            <wa-radio appearance="button" value="all">All</wa-radio>
+            <wa-radio appearance="button" value="read-only">Read only</wa-radio>
+            <wa-radio appearance="button" value="write">Can write</wa-radio>
+          </wa-radio-group>
+        </div>
+        <div class="table-card">
+          <table class="data">
+            <thead><tr><th>Name</th><th>Reaches</th><th>Access</th><th>Databases</th><th>Protection</th><th>Last test</th><th><span class="visually-hidden">Actions</span></th></tr></thead>
+            <tbody id="rows"></tbody>
+          </table>
+          <p class="no-match" id="no-match" hidden>No connection matches the filter.</p>
         </div>
       </div>
-      <div class="panel editor-list" id="editor-list"></div>
-      <details class="advanced">
-        <summary>Another tool, or set it up by hand</summary>
-        <p class="muted">Any MCP client can start the server with this command (stdio transport):</p>
-        <pre class="code select-all" id="editor-command"></pre>
-      </details>
     </section>
 
+    <!-- Approving a change -->
     <section class="view" id="view-change" hidden>
-      <div class="view-head">
+      <header class="head">
         <div>
           <h1 id="change-title">Approve a change</h1>
-          <p class="muted" id="change-sub"></p>
+          <p class="sub" id="change-sub"></p>
         </div>
-      </div>
-      <div class="panel change">
-        <pre class="code sql" id="change-sql"></pre>
-        <p class="change-count" id="change-count"></p>
-        <p class="banner warn" id="change-warning" hidden></p>
-        <p class="muted" id="change-details" hidden></p>
-        <div class="diff-wrap" id="change-diff" hidden><table class="diff" id="change-table"></table></div>
-        <p class="muted small" id="change-more" hidden></p>
-        <p class="muted small" id="change-note" hidden></p>
-        <div id="change-answer">
-          <label class="change-message">Message to the agent (optional)<textarea id="change-message" rows="2" maxlength="500" spellcheck="true"></textarea></label>
-          <div class="row-actions end">
-            <span class="muted small change-timer" id="change-timer"></span>
-            <button class="btn danger" type="button" id="change-reject">Don’t run it</button>
-            <button class="btn primary" type="button" id="change-approve">Run it</button>
-          </div>
+        <div class="timer" id="change-timer-box"><wa-icon name="clock"></wa-icon><div><strong id="change-timer"></strong><span>left to answer</span><span class="timer-bar"><i id="change-bar"></i></span></div></div>
+      </header>
+
+      <div class="approval-grid">
+        <div class="stack">
+          <wa-card class="sql-card">
+            <div slot="header" class="card-h"><span><wa-badge id="change-type" variant="warning" appearance="filled-outlined"></wa-badge> Statement</span><span class="muted" id="change-conn"></span></div>
+            <wa-code-highlighter language="sql" id="change-sql" wrap without-dedent></wa-code-highlighter>
+          </wa-card>
+
+          <wa-callout variant="danger" id="change-warning" hidden><wa-icon slot="icon" name="triangle-exclamation"></wa-icon><span id="change-warning-text"></span></wa-callout>
+
+          <div class="stats" id="change-stats"></div>
+
+          <wa-card class="diff-card" id="change-diff">
+            <div slot="header" class="card-h">
+              <span>What changes</span>
+              <wa-radio-group size="s" value="inline" orientation="horizontal" id="diff-mode" label="Diff layout" class="diff-mode">
+                <wa-radio appearance="button" value="inline">Inline</wa-radio>
+                <wa-radio appearance="button" value="split">Before / after</wa-radio>
+              </wa-radio-group>
+            </div>
+            <div class="diff-scroll"><table class="data diff" id="change-table"></table></div>
+            <div slot="footer" class="legend" id="change-legend">
+              <span><i class="sw old"></i>before</span><span><i class="sw new"></i>after</span><span><i class="sw key"></i>key column</span>
+              <span class="muted" id="change-more"></span>
+            </div>
+          </wa-card>
+          <wa-card id="change-details-card" hidden><pre class="code" id="change-details"></pre></wa-card>
+          <p class="muted small" id="change-note" hidden></p>
         </div>
-        <div class="result" id="change-result" hidden></div>
+
+        <aside class="stack">
+          <wa-card id="change-answer">
+            <div slot="header" class="card-h"><span>Your answer</span></div>
+            <p class="muted small" id="change-count"></p>
+            <wa-textarea id="change-message" label="Message to the agent" hint="Optional. Sent with your answer." rows="3" maxlength="500" resize="auto" spellcheck="true"></wa-textarea>
+            <div class="answer">
+              <wa-button variant="danger" appearance="outlined" id="change-reject"><wa-icon slot="start" name="xmark"></wa-icon>Don’t run it</wa-button>
+              <wa-button variant="success" id="change-approve"><wa-icon slot="start" name="check"></wa-icon>Run it</wa-button>
+            </div>
+          </wa-card>
+          <wa-callout id="change-result" hidden><wa-icon slot="icon" name="circle-info" id="change-result-icon"></wa-icon><span id="change-result-text"></span></wa-callout>
+        </aside>
       </div>
     </section>
 
-    <section class="view" id="view-settings" hidden>
-      <div class="view-head">
+    <!-- Editors -->
+    <section class="view" id="view-editor" hidden>
+      <header class="head">
         <div>
-          <h1>Settings</h1>
-          <p class="muted">These apply to every connection.</p>
+          <h1>Editors</h1>
+          <p class="sub">Add this server to the AI tools you use, then restart the tool or reload its MCP servers.</p>
+        </div>
+      </header>
+      <p class="sub" id="editor-nojar" hidden>Run the server from its jar to add it to an editor.</p>
+      <div class="editor-grid" id="editor-list"></div>
+      <wa-details summary="Another tool, or set it up by hand" class="manual">
+        <p class="sub">Any MCP client can start the server with this command (stdio transport):</p>
+        <wa-code-highlighter language="bash" id="editor-command" wrap></wa-code-highlighter>
+      </wa-details>
+    </section>
+
+    <!-- Settings -->
+    <section class="view" id="view-settings" hidden>
+      <header class="head">
+        <div><h1>Settings</h1><p class="sub">These apply to every connection.</p></div>
+        <wa-button variant="brand" id="settings-save">Save settings</wa-button>
+      </header>
+      <div class="settings" id="settings-form">
+        <div class="set-group">
+          <div class="set-label"><h3>Agent</h3><p>What the agent may ask of this page.</p></div>
+          <wa-card>
+            <div class="set-row"><div><strong>Connection proposals</strong><p>The agent can fill in a connection for you. This page then opens with its suggestion, and nothing is saved until you check it, type the password and save. The agent never sees passwords.</p></div>
+              <wa-switch id="s-agentProposals" aria-label="Let the agent propose connections"></wa-switch></div>
+          </wa-card>
+        </div>
+        <div class="set-group">
+          <div class="set-label"><h3>Audit log</h3><p>One JSON line per tool call.</p></div>
+          <wa-card>
+            <div class="set-row"><div><strong>Write the audit log</strong><p>One line per tool call.</p></div><wa-switch id="s-auditEnabled" aria-label="Write the audit log"></wa-switch></div>
+            <wa-divider></wa-divider>
+            <div class="set-row"><div><strong>Include the SQL text</strong><p>Values in the SQL are logged as written.</p></div><wa-switch id="s-logSql" aria-label="Include the SQL text"></wa-switch></div>
+            <wa-divider></wa-divider>
+            <wa-input label="Log file" id="s-auditFile" spellcheck="false" autocomplete="off" class="mono-input"></wa-input>
+          </wa-card>
+        </div>
+        <div class="set-group">
+          <div class="set-label"><h3>Limits</h3><p>Defaults for every connection. A connection can set its own under Edit › Access.</p></div>
+          <wa-card>
+            <div class="limits">
+              <wa-input type="number" label="Max rows per query" id="s-maxRows" min="1" max="10000"></wa-input>
+              <wa-input type="number" label="Query timeout" hint="seconds" id="s-queryTimeoutSeconds" min="1" max="3600"></wa-input>
+              <wa-input type="number" label="Max text per cell" hint="characters" id="s-maxCellChars" min="10"></wa-input>
+              <wa-input type="number" label="Max response size" hint="KB" id="s-maxResponseKb" min="1" max="10240"></wa-input>
+              <wa-input type="number" label="Lock wait timeout" hint="seconds" id="s-lockWaitTimeoutSeconds" min="1" max="3600"></wa-input>
+              <wa-input type="number" label="Max rows a write may change" id="s-maxAffectedRows" min="1"></wa-input>
+            </div>
+          </wa-card>
         </div>
       </div>
-      <form class="panel" id="settings-form" autocomplete="off">
-        <h2>Agent</h2>
-        <label class="check"><input type="checkbox" name="agentProposals"> Let the agent propose connections</label>
-        <p class="hint">The agent can fill in a connection for you. This page then opens with its suggestion, and nothing is saved until you check it, type the password and save. The agent never sees passwords.</p>
-        <h2>Audit log</h2>
-        <label class="check"><input type="checkbox" name="auditEnabled"> Write one line per tool call</label>
-        <label class="check"><input type="checkbox" name="logSql"> Include the SQL text</label>
-        <label>Log file<input type="text" name="auditFile" spellcheck="false"></label>
-        <details class="advanced">
-          <summary>Limits for every connection</summary>
-          <div class="grid">
-            <label>Max rows per query<input type="number" min="1" max="10000" name="maxRows"></label>
-            <label>Query timeout (seconds)<input type="number" min="1" max="3600" name="queryTimeoutSeconds"></label>
-            <label>Max text per cell (characters)<input type="number" min="10" name="maxCellChars"></label>
-            <label>Max response size (KB)<input type="number" min="1" max="10240" name="maxResponseKb"></label>
-            <label>Lock wait timeout (seconds)<input type="number" min="1" max="3600" name="lockWaitTimeoutSeconds"></label>
-            <label>Max rows a write may change<input type="number" min="1" name="maxAffectedRows"></label>
-          </div>
-          <p class="hint">A connection can set its own under Edit › Access › Privacy and limits.</p>
-        </details>
-        <div class="row-actions end"><button class="btn primary" type="submit">Save settings</button></div>
-      </form>
     </section>
   </main>
+</div>
 
-  <dialog id="wizard" class="wizard">
-    <form method="dialog" id="wizard-form" autocomplete="off">
-      <header class="wizard-head">
-        <h2 id="wizard-title">Add connection</h2>
-        <button class="icon-btn" type="button" id="wizard-x" aria-label="Close">✕</button>
-      </header>
-      <section class="proposal" id="proposal-box" hidden>
-        <p class="proposal-title" id="proposal-title"></p>
-        <p class="hint">Message from the agent. It is not checked; read it as a suggestion.</p>
+<!-- One connection: details and actions -->
+<wa-drawer id="drawer" placement="end" class="conn-drawer">
+  <div slot="label" class="drawer-title"><span id="d-name"></span><wa-badge id="d-access" appearance="filled-outlined" pill></wa-badge></div>
+  <p class="sub" id="d-desc"></p>
+  <dl class="kv" id="d-kv"></dl>
+  <div id="d-test"></div>
+  <div slot="footer" class="drawer-foot">
+    <wa-button appearance="outlined" variant="danger" id="d-delete"><wa-icon slot="start" name="trash"></wa-icon>Delete</wa-button>
+    <span class="grow"></span>
+    <wa-button appearance="outlined" id="d-test-btn"><wa-icon slot="start" name="bolt"></wa-icon>Test</wa-button>
+    <wa-button variant="brand" id="d-edit"><wa-icon slot="start" name="pen"></wa-icon>Edit</wa-button>
+  </div>
+</wa-drawer>
+
+<!-- Add, edit or review a connection -->
+<wa-dialog id="wizard" class="wizard">
+  <span slot="label" id="wizard-title">Add connection</span>
+  <section class="proposal" id="proposal-box" hidden>
+    <wa-callout variant="brand">
+      <wa-icon slot="icon" name="robot"></wa-icon>
+      <div>
+        <strong id="proposal-title"></strong>
+        <p class="muted small">Message from the agent. It is not checked; read it as a suggestion.</p>
         <blockquote class="agent-note" id="proposal-reason"></blockquote>
-        <ul class="changes" id="proposal-changes"></ul>
-        <label class="check confirm" id="proposal-confirm-row" hidden><input type="checkbox" id="proposal-confirm"> I checked the highlighted changes</label>
-      </section>
-      <ol class="stepper" id="stepper">
-        <li data-step="0">Connect</li>
-        <li data-step="1">Databases</li>
-        <li data-step="2">Access</li>
-        <li data-step="3">Review</li>
-      </ol>
+      </div>
+    </wa-callout>
+    <ul class="changes" id="proposal-changes"></ul>
+    <wa-checkbox id="proposal-confirm" class="confirm" hidden>I checked the highlighted changes</wa-checkbox>
+  </section>
 
+  <div class="wiz">
+    <wa-stepper orientation="vertical" id="stepper" class="wiz-steps" active="connect" clickable>
+      <wa-step name="connect" with-description>Connect<span slot="description">Address and login</span></wa-step>
+      <wa-step name="databases" with-description>Databases<span slot="description">What it can see</span></wa-step>
+      <wa-step name="access" with-description>Access<span slot="description">What it can do</span></wa-step>
+      <wa-step name="review" with-description>Review<span slot="description">Check and save</span></wa-step>
+    </wa-stepper>
+
+    <div class="wiz-body">
       <div class="step" data-step="0">
-        <div class="grid two-one">
-          <label>Name<input name="name" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" placeholder="staging" spellcheck="false">
-            <span class="hint">What the agent sees and asks for.</span></label>
-          <label>Description<input name="description" placeholder="Staging replica"></label>
+        <div class="form-grid">
+          <wa-input id="f-name" label="Name" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" placeholder="staging" spellcheck="false" autocomplete="off" hint="What the agent sees and asks for." class="span2"></wa-input>
+          <wa-input id="f-description" label="Description" placeholder="Staging replica" autocomplete="off"></wa-input>
         </div>
-        <div class="grid two-one" id="direct-row">
-          <label>Host<input name="host" required placeholder="127.0.0.1" spellcheck="false"></label>
-          <label>Port<input name="port" type="number" min="1" max="65535" value="3306"></label>
+        <wa-radio-group id="f-reach" value="direct" orientation="horizontal" label="How to reach it" class="reach">
+          <wa-radio appearance="button" value="direct"><wa-icon name="network-wired"></wa-icon> Host and port</wa-radio>
+          <wa-radio appearance="button" value="tunnel"><wa-icon name="terminal"></wa-icon> Tunnel command</wa-radio>
+        </wa-radio-group>
+        <div class="form-grid" id="direct-row">
+          <wa-input id="f-host" label="Host" required placeholder="127.0.0.1" spellcheck="false" autocomplete="off" class="span2"></wa-input>
+          <wa-input id="f-port" label="Port" type="number" min="1" max="65535" value="3306"></wa-input>
         </div>
-        <label id="tunnel-row" hidden>Tunnel command<input name="tunnel" required maxlength="1000" spellcheck="false" autocomplete="off" placeholder="kubectl port-forward -n db svc/mysql {port}:3306">
-          <span class="hint">Put {port} where the local port goes; the server picks a free one. It starts on first use and stops after 15 idle minutes. No shell, so pipes and &amp;&amp; don't work.</span></label>
-        <label class="check small-check"><input type="checkbox" name="useTunnel"> Reach it through a tunnel command <span class="hint inline">(kubectl port-forward, ssh -L, cloud-sql-proxy…)</span></label>
-        <div class="grid">
-          <label>User<input name="user" required spellcheck="false" autocomplete="off"></label>
-          <label>Password<input name="password" type="password" autocomplete="new-password" spellcheck="false"></label>
+        <div id="tunnel-row" hidden>
+          <wa-input id="f-tunnel" label="Tunnel command" required maxlength="1000" spellcheck="false" autocomplete="off" class="mono-input"
+            placeholder="kubectl port-forward -n db svc/mysql {port}:3306"
+            hint="Put {port} where the local port goes; the server picks a free one. It starts on first use and stops after 15 idle minutes. No shell, so pipes and && don't work."></wa-input>
+        </div>
+        <div class="form-grid">
+          <wa-input id="f-user" label="User" required spellcheck="false" autocomplete="off"></wa-input>
+          <wa-input id="f-password" label="Password" type="password" password-toggle autocomplete="new-password" spellcheck="false" class="span2"></wa-input>
         </div>
         <p class="hint" id="password-hint"></p>
-        <div class="row-actions"><button class="btn" type="button" id="test-btn">Test connection</button></div>
-        <div class="result" id="test-result" hidden></div>
-        <details class="advanced" id="connect-more">
-          <summary>More options: password storage, encryption</summary>
-          <fieldset class="choices compact" id="storage">
-            <legend>Where to keep the password</legend>
-            <label class="choice" data-mode="file"><input type="radio" name="storage" value="file"><span><b>Save it on this computer</b><small>In its own file next to the config, readable only by your user account (like ~/.pgpass). Recommended.</small></span></label>
-            <label class="choice" data-mode="env"><input type="radio" name="storage" value="env"><span><b>Environment variable</b><small>Your editor must start the server with it set.</small></span></label>
-            <label class="choice" data-mode="keep" hidden><input type="radio" name="storage" value="keep"><span><b>Keep the current setting</b><small id="keep-detail"></small></span></label>
-            <label class="choice" data-mode="none"><input type="radio" name="storage" value="none"><span><b>No password</b><small>For accounts without one.</small></span></label>
-          </fieldset>
-          <label id="env-name-row" hidden>Variable name<input name="envName" placeholder="MYSQL_STAGING_PASSWORD" spellcheck="false"></label>
-          <label>Encryption (TLS)
-            <select name="sslMode">
-              <option value="PREFERRED">Preferred: use TLS when the server offers it</option>
-              <option value="REQUIRED">Required</option>
-              <option value="VERIFY_CA">Required, verify the certificate</option>
-              <option value="VERIFY_IDENTITY">Required, verify certificate and host name</option>
-              <option value="DISABLED">Off</option>
-            </select>
-          </label>
-          <label class="check"><input type="checkbox" name="allowPublicKeyRetrieval"> Allow public key retrieval <span class="hint inline">(only for local Docker databases without TLS)</span></label>
-        </details>
+        <div class="test-row">
+          <wa-button appearance="outlined" id="test-btn"><wa-icon slot="start" name="bolt"></wa-icon>Test connection</wa-button>
+        </div>
+        <div id="test-result"></div>
+        <wa-details id="connect-more" summary="Password storage and encryption">
+          <wa-radio-group id="f-storage" label="Where to keep the password" value="file" class="storage">
+            <wa-radio value="file" data-mode="file"><b>Save it on this computer</b><small>In its own file next to the config, readable only by your user account (like ~/.pgpass). Recommended.</small></wa-radio>
+            <wa-radio value="env" data-mode="env"><b>Environment variable</b><small>Your editor must start the server with it set.</small></wa-radio>
+            <wa-radio value="keep" data-mode="keep" hidden><b>Keep the current setting</b><small id="keep-detail"></small></wa-radio>
+            <wa-radio value="none" data-mode="none"><b>No password</b><small>For accounts without one.</small></wa-radio>
+          </wa-radio-group>
+          <wa-input id="f-envName" label="Variable name" placeholder="MYSQL_STAGING_PASSWORD" spellcheck="false" autocomplete="off" hidden></wa-input>
+          <wa-select id="f-sslMode" label="Encryption (TLS)" value="PREFERRED">
+            <wa-option value="PREFERRED">Preferred: use TLS when the server offers it</wa-option>
+            <wa-option value="REQUIRED">Required</wa-option>
+            <wa-option value="VERIFY_CA">Required, verify the certificate</wa-option>
+            <wa-option value="VERIFY_IDENTITY">Required, verify certificate and host name</wa-option>
+            <wa-option value="DISABLED">Off</wa-option>
+          </wa-select>
+          <wa-checkbox id="f-allowPublicKeyRetrieval" hint="Only for local Docker databases without TLS.">Allow public key retrieval</wa-checkbox>
+        </wa-details>
       </div>
 
       <div class="step" data-step="1" hidden>
-        <label>Default database<input name="database" list="schema-list" placeholder="none: the agent writes schema.table" spellcheck="false">
-          <span class="hint">Used for table names without a schema. Leave empty to cover the whole server.</span></label>
-        <datalist id="schema-list"></datalist>
-        <fieldset class="choices compact">
-          <legend>Databases the agent may use</legend>
-          <p class="hint" id="schemas-hint">Run “Test connection” on the previous step to pick from a list, or type names below. Leave empty to allow everything the account can see.</p>
-          <div class="checks" id="schema-checks"></div>
-          <label>Other databases (one per line)<textarea name="schemasExtra" rows="2" spellcheck="false"></textarea></label>
-        </fieldset>
+        <wa-input id="f-database" label="Default database" placeholder="none: the agent writes schema.table" spellcheck="false" autocomplete="off"
+          hint="Used for table names without a schema. Leave empty to cover the whole server."></wa-input>
+        <div class="schemas">
+          <h3>Databases the agent may use</h3>
+          <p class="hint" id="schemas-hint">Run “Test connection” on the first step to pick from a list, or type names below. Leave empty to allow everything the account can see.</p>
+          <div class="schema-pick" id="schema-pick" hidden>
+            <wa-input id="schema-filter" size="s" placeholder="Filter databases" with-clear autocomplete="off" spellcheck="false"><wa-icon slot="start" name="magnifying-glass"></wa-icon></wa-input>
+            <div class="schema-table"><table class="data compact"><thead><tr><th class="check-col"><wa-checkbox id="schema-all" aria-label="All databases"></wa-checkbox></th><th>Database</th></tr></thead><tbody id="schema-checks"></tbody></table></div>
+          </div>
+          <wa-tag-input id="f-schemasExtra" label="Other databases" placeholder="Type a name and press Enter" spellcheck="false"></wa-tag-input>
+        </div>
       </div>
 
       <div class="step" data-step="2" hidden>
-        <fieldset class="choices">
-          <legend>What the agent may do</legend>
-          <label class="choice"><input type="radio" name="access" value="read-only"><span><b>Read only</b><small>Queries, search and explain. Recommended.</small></span></label>
-          <label class="choice"><input type="radio" name="access" value="read-write"><span><b>Read and write</b><small>Also INSERT, UPDATE, DELETE in a transaction with a row limit.</small></span></label>
-          <label class="choice"><input type="radio" name="access" value="ddl"><span><b>Read, write and change the schema</b><small>Also CREATE, ALTER, RENAME. Best for local databases only.</small></span></label>
-        </fieldset>
-        <label class="check" id="require-row"><input type="checkbox" name="requireReadOnlyGrants"> Refuse this connection if its account can write</label>
-        <label class="check" id="drop-row" hidden><input type="checkbox" name="allowDrop"> Allow DROP and TRUNCATE</label>
-        <label class="check" id="call-row" hidden><input type="checkbox" name="allowCall"> Allow CALL of stored procedures</label>
-        <label class="check" id="confirm-row" hidden><input type="checkbox" name="confirmChanges"> Ask me before each change, and show what it would change</label>
-        <details class="advanced">
-          <summary>Privacy and limits</summary>
-          <label>Block the rows of these tables; their columns stay visible (one per line, * allowed)<textarea name="denyTableData" rows="2" placeholder="*.payment_methods" spellcheck="false"></textarea></label>
-          <label>Mask these columns (column names, one per line, * allowed; they apply in every table)<textarea name="maskColumns" rows="2" placeholder="email&#10;*_iban" spellcheck="false"></textarea></label>
-          <p class="hint">Masked columns show as *** and can't be used in WHERE, ORDER BY or joins. Not sure what to put here? Ask your agent to review this connection for secrets: it looks at column names only and proposes both lists for you to approve.</p>
-          <div class="grid">
-            <label>Max rows per query<input type="number" min="1" max="10000" name="limit_maxRows" placeholder="default"></label>
-            <label>Query timeout (s)<input type="number" min="1" max="3600" name="limit_queryTimeoutSeconds" placeholder="default"></label>
-            <label>Max rows a write may change<input type="number" min="1" name="limit_maxAffectedRows" placeholder="default"></label>
+        <wa-radio-group id="f-access" label="What the agent may do" value="read-only" orientation="horizontal" class="access-cards">
+          <wa-radio appearance="button" value="read-only"><b>Read only</b><small>Queries, search and explain. Recommended.</small></wa-radio>
+          <wa-radio appearance="button" value="read-write"><b>Read and write</b><small>Also INSERT, UPDATE, DELETE in a transaction with a row limit.</small></wa-radio>
+          <wa-radio appearance="button" value="ddl"><b>Change the schema</b><small>Also CREATE, ALTER, RENAME. Best for local databases only.</small></wa-radio>
+        </wa-radio-group>
+        <div class="toggles">
+          <div class="set-row" id="require-row"><div><strong>Refuse this connection if its account can write</strong><p>The grants are checked on every connect.</p></div><wa-switch id="f-requireReadOnlyGrants" aria-label="Refuse this connection if its account can write"></wa-switch></div>
+          <div class="set-row" id="confirm-row" hidden><div><strong>Ask me before each change</strong><p>Shows the statement and what it would change, and runs it only when you approve.</p></div><wa-switch id="f-confirmChanges" aria-label="Ask me before each change"></wa-switch></div>
+          <div class="set-row" id="drop-row" hidden><div><strong>Allow DROP and TRUNCATE</strong></div><wa-switch id="f-allowDrop" aria-label="Allow DROP and TRUNCATE"></wa-switch></div>
+          <div class="set-row" id="call-row" hidden><div><strong>Allow CALL of stored procedures</strong></div><wa-switch id="f-allowCall" aria-label="Allow CALL of stored procedures"></wa-switch></div>
+        </div>
+        <wa-details summary="Privacy and limits" id="privacy-more">
+          <wa-tag-input id="f-maskColumns" label="Mask these columns" placeholder="email, *_iban" spellcheck="false"
+            hint="Column names, * allowed; they apply in every table. Masked columns show as *** and can't be used in WHERE, ORDER BY or joins."></wa-tag-input>
+          <wa-tag-input id="f-denyTableData" label="Block the rows of these tables" placeholder="*.payment_methods" spellcheck="false"
+            hint="schema.table, * allowed. Their columns stay visible."></wa-tag-input>
+          <p class="hint">Not sure what to put here? Ask your agent to review this connection for secrets: it looks at column names only and proposes both lists for you to approve.</p>
+          <div class="form-grid">
+            <wa-input type="number" id="f-limit_maxRows" label="Max rows per query" min="1" max="10000" placeholder="default"></wa-input>
+            <wa-input type="number" id="f-limit_queryTimeoutSeconds" label="Query timeout (s)" min="1" max="3600" placeholder="default"></wa-input>
+            <wa-input type="number" id="f-limit_maxAffectedRows" label="Max rows a write may change" min="1" placeholder="default"></wa-input>
           </div>
           <p class="hint">Grants on the database account are the real protection; these are a second line.</p>
-        </details>
+        </wa-details>
       </div>
 
       <div class="step" data-step="3" hidden>
-        <dl class="summary" id="summary"></dl>
+        <dl class="kv summary" id="summary"></dl>
         <p class="hint">Saving writes <code id="summary-config"></code> (the previous version is kept as a .bak file). The password itself goes into its own file, not into the config.</p>
       </div>
 
-      <div class="wizard-error" id="wizard-error" hidden></div>
-      <footer class="wizard-foot">
-        <button class="btn ghost" type="button" id="back-btn">Back</button>
-        <button class="btn danger" type="button" id="reject-btn" hidden>Reject proposal</button>
-        <div class="spacer"></div>
-        <button class="btn" type="button" id="next-btn">Next</button>
-        <button class="btn primary" type="button" id="save-btn" hidden>Save connection</button>
-      </footer>
-    </form>
-  </dialog>
+      <wa-callout variant="danger" id="wizard-error" hidden><wa-icon slot="icon" name="circle-xmark"></wa-icon><span id="wizard-error-text"></span></wa-callout>
+    </div>
+  </div>
 
-  <div class="toasts" id="toasts" aria-live="polite"></div>
+  <div slot="footer" class="wiz-foot">
+    <wa-button appearance="plain" id="wizard-cancel">Cancel</wa-button>
+    <wa-button variant="danger" appearance="outlined" id="reject-btn" hidden>Reject proposal</wa-button>
+    <span class="grow"></span>
+    <wa-button appearance="outlined" id="back-btn"><wa-icon slot="start" name="arrow-left"></wa-icon>Back</wa-button>
+    <wa-button variant="brand" id="next-btn">Next<wa-icon slot="end" name="arrow-right"></wa-icon></wa-button>
+    <wa-button variant="brand" id="save-btn" hidden><wa-icon slot="start" name="check"></wa-icon>Save connection</wa-button>
+  </div>
+</wa-dialog>
+
+<!-- Edits made to config.yaml outside this page -->
+<wa-dialog id="edited-dialog" label="Changes made outside this page" class="edited-dialog">
+  <p class="sub">Someone edited config.yaml. These changes give the agent more access, so they wait for you. Only apply changes you made yourself.</p>
+  <ul class="edited-list" id="edited-list"></ul>
+  <div slot="footer" class="wiz-foot">
+    <wa-button appearance="plain" id="edited-later-btn">Decide later</wa-button>
+    <span class="grow"></span>
+    <wa-button variant="danger" appearance="outlined" id="edited-undo-btn"><wa-icon slot="start" name="rotate-left"></wa-icon>Undo them</wa-button>
+    <wa-button variant="brand" id="edited-apply-btn">Apply them</wa-button>
+  </div>
+</wa-dialog>
+
+<!-- Yes/no questions -->
+<wa-dialog id="confirm" class="confirm-dialog">
+  <span slot="label" id="confirm-title"></span>
+  <p id="confirm-text"></p>
+  <div slot="footer" class="wiz-foot">
+    <span class="grow"></span>
+    <wa-button appearance="plain" id="confirm-no">Cancel</wa-button>
+    <wa-button variant="danger" id="confirm-yes"></wa-button>
+  </div>
+</wa-dialog>
+
+<div class="toasts" id="toasts" aria-live="polite"></div>
 </body>
 </html>

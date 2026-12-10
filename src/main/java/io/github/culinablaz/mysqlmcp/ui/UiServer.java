@@ -21,6 +21,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,6 +66,8 @@ public final class UiServer implements AutoCloseable {
             "css", "text/css; charset=utf-8",
             "js", "text/javascript; charset=utf-8",
             "svg", "image/svg+xml");
+    /** The vendored component library and icons, served as files under {@code /ui/wa} and {@code /ui/icons}. */
+    private static final Pattern LIBRARY = Pattern.compile("/(?:wa|icons)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\\.(?:js|css|svg)");
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
             + "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
@@ -299,6 +302,9 @@ public final class UiServer implements AutoCloseable {
 
     private void serveStatic(HttpExchange ex, String path, String method) throws IOException {
         String resource = STATIC.get(path);
+        if (resource == null && LIBRARY.matcher(path).matches() && !path.contains("..")) {
+            resource = path.substring(1);
+        }
         if (!method.equals("GET") || resource == null) {
             sendText(ex, 404, "Not found");
             return;
