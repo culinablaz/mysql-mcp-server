@@ -8,6 +8,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.LinkedHashMap;
@@ -25,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
+import io.github.culinablaz.mysqlmcp.tools.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -34,7 +36,7 @@ class SetupServiceTest {
 
     private static final JsonMapper JSON = JsonMapper.shared();
     private static final Pattern LINK = Pattern.compile(
-            "^http://127\\.0\\.0\\.1:(\\d+)/#code=([A-Za-z0-9_-]+)(?:&change=([0-9a-f]+))?$");
+            "^http://127\\.0\\.0\\.1:(\\d+)/#code=([A-Za-z0-9_-]+)(?:&proposal=([0-9a-f]+))?(?:&change=([0-9a-f]+))?$");
 
     @TempDir
     Path dir;
@@ -44,13 +46,13 @@ class SetupServiceTest {
     private final HttpClient http = HttpClient.newHttpClient();
     private SetupService setup;
 
-    private SetupService setup(Browser browser) {
-        return setup(browser, SetupHost.CHANGE_WAIT);
+    private SetupService setup(Browser browser, Duration wait) {
+        return setup(browser, wait, SetupHost.CHANGE_WAIT);
     }
 
-    private SetupService setup(Browser browser, Duration changeWait) {
+    private SetupService setup(Browser browser, Duration wait, Duration changeWait) {
         setup = new SetupService(dir.resolve("config.yaml"), new SecretResolver(Map.of(), Duration.ofSeconds(5), w -> { }),
-                browser, changeWait);
+                browser, wait, changeWait);
         setup.onSaved(() -> {
             saves.incrementAndGet();
             return Map.of();
@@ -58,8 +60,8 @@ class SetupServiceTest {
         return setup;
     }
 
-    private SetupService setup() {
-        return setup(url -> opened.add(url));
+    private SetupService setup(Duration wait) {
+        return setup(url -> opened.add(url), wait);
     }
 
     @AfterEach
@@ -114,7 +116,7 @@ class SetupServiceTest {
 
     @Test
     void openShowsThePageWithAFreshOneTimeLinkTheAgentNeverSees() throws Exception {
-        String message = setup().open();
+        String message = setup(Duration.ofSeconds(1)).open();
 
         assertThat(message).contains("Opened the setup page").doesNotContain("127.0.0.1").doesNotContain("code");
         String link = opened.get(0);
@@ -130,16 +132,161 @@ class SetupServiceTest {
 
     @Test
     void openingAgainRightAwayDoesNotOpenAnotherTab() throws Exception {
-        SetupService s = setup();
+        SetupService s = setup(Duration.ofSeconds(1));
         s.open();
         assertThat(s.open()).contains("a moment ago");
         assertThat(opened).hasSize(1);
     }
 
     @Test
+    void proposalsCannotOpenTabAfterTab() throws Exception {
+        SetupService s = setup(Duration.ofMillis(100));
+        s.proposalsEnabled(true);
+        // A mistake does not count: the agent can correct it at once.
+        assertThatThrownBy(() -> s.propose(new SetupHost.Proposal("a", "why", Map.of("user", "u")), l -> { }))
+                .isInstanceOf(InvalidArgumentException.class);
+        s.propose(new SetupHost.Proposal("a", "why", Map.of("host", "h", "user", "u")), l -> { });
+        assertThatThrownBy(() -> s.propose(new SetupHost.Proposal("b", "why", Map.of("host", "h", "user", "u")),
+                l -> { })).isInstanceOf(SetupHost.UnavailableException.class).hasMessageContaining("moment ago");
+        assertThat(opened).hasSize(1);
+
+        // Once the user answered, the next proposal may come right away.
+        String link = opened.get(0);
+        Matcher m = LINK.matcher(link);
+        assertThat(m.matches()).isTrue();
+        call("POST", m.group(1), "/api/proposals/" + m.group(3) + "/reject", signIn(link), Map.of());
+        assertThat(s.propose(new SetupHost.Proposal("b", "why", Map.of("host", "h", "user", "u")), l -> { }).status())
+                .isEqualTo("pending");
+        assertThat(opened).hasSize(2);
+    }
+
+    @Test
+    void openingRightAfterAProposalDoesNotOpenASecondWindow() throws Exception {
+        SetupService s = setup(Duration.ofMillis(100));
+        s.proposalsEnabled(true);
+        s.propose(new SetupHost.Proposal("a", "why", Map.of("host", "h", "user", "u")), l -> { });
+
+        assertThat(s.open()).contains("a moment ago");
+        assertThat(opened).hasSize(1);
+    }
+
+    @Test
     void withoutABrowserTheAgentIsToldWhatToAsk() {
-        SetupService s = setup(url -> false);
+        SetupService s = setup(url -> false, Duration.ofSeconds(1));
+        s.proposalsEnabled(true);
         assertThatThrownBy(s::open).isInstanceOf(SetupHost.UnavailableException.class).hasMessageContaining("--ui");
+        assertThatThrownBy(() -> s.propose(new SetupHost.Proposal("a", "why", Map.of("host", "h", "user", "u")),
+                line -> { })).isInstanceOf(SetupHost.UnavailableException.class).hasMessageContaining("--ui");
+    }
+
+    @Test
+    void proposalsNeedTheSetting() {
+        SetupService s = setup(Duration.ofSeconds(1));
+        assertThatThrownBy(() -> s.propose(new SetupHost.Proposal("a", "why", Map.of()), line -> { }))
+                .isInstanceOf(SetupHost.UnavailableException.class).hasMessageContaining("open_setup");
+        assertThat(opened).isEmpty();
+    }
+
+    @Test
+    void mistakesInAProposalGoBackToTheAgent() {
+        SetupService s = setup(Duration.ofSeconds(1));
+        s.proposalsEnabled(true);
+        assertThatThrownBy(() -> s.propose(new SetupHost.Proposal("a", "why", Map.of("host", "a b", "user", "u")),
+                line -> { })).isInstanceOf(InvalidArgumentException.class).hasMessageContaining("host");
+        assertThat(opened).isEmpty();
+    }
+
+    @Test
+    void theUserApprovesAProposalInTheBrowser() throws Exception {
+        SetupService s = setup(Duration.ofSeconds(30));
+        s.proposalsEnabled(true);
+        List<String> progress = new CopyOnWriteArrayList<>();
+        CompletableFuture<SetupHost.Answer> answer = CompletableFuture.supplyAsync(() -> {
+            try {
+                return s.propose(new SetupHost.Proposal("reporting", "Reports read from the replica.",
+                        Map.of("host", "replica.internal", "user", "reporter")), progress::add);
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+
+        String link = awaitLink(1);
+        Matcher m = LINK.matcher(link);
+        assertThat(m.matches()).isTrue();
+        String token = signIn(link);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> proposal = (Map<String, Object>) call("GET", m.group(1), "/api/state", token, null)
+                .get("proposal");
+        assertThat(proposal).containsEntry("id", m.group(3)).containsEntry("reason", "Reports read from the replica.");
+
+        Map<String, Object> connection = new LinkedHashMap<>(Map.of("name", "reporting", "host", "replica.internal",
+                "user", "reporter", "access", "read-only"));
+        Map<String, Object> saved = call("PUT", m.group(1), "/api/connections/reporting", token, Map.of(
+                "connection", connection, "secret", Map.of("mode", "file", "password", "typed-by-user"),
+                "proposal", m.group(3)));
+        assertThat(saved).containsEntry("status", 200);
+
+        SetupHost.Answer a = answer.get(10, TimeUnit.SECONDS);
+        assertThat(a.status()).isEqualTo("approved");
+        assertThat(a.connection()).isEqualTo("reporting");
+        assertThat(a.message()).contains("ready to use").doesNotContain("typed-by-user", "replica.internal",
+                "reporter", "127.0.0.1");
+        // A new connection: the agent offers to look for sensitive columns, from names and types only.
+        assertThat(a.message()).contains("ask the user whether you should review it",
+                "search_objects connection=reporting type=column detail=summary", "do not read any rows",
+                "key-value tables", "propose_connection");
+        assertThat(progress).isNotEmpty();
+        assertThat(saves.get()).isEqualTo(1);
+        assertThat(Files.readString(dir.resolve("secrets").resolve("reporting"))).isEqualTo("typed-by-user");
+    }
+
+    @Test
+    void anApprovedEditIsNotFollowedByAnotherReviewOffer() {
+        Proposals proposals = new Proposals();
+        Proposals.Pending edit = proposals.add("shop", true, Map.of(), "Mask the API keys.", List.of(), false, false);
+        SetupHost.Answer a = SetupService.answer(edit, new Proposals.Decision("approved", "shop", "read-only", null));
+        assertThat(a.message()).isEqualTo("The user approved and saved connection 'shop' (access: read-only). It is "
+                + "ready to use.");
+        Proposals.Pending added = proposals.add("shop2", false, Map.of(), "why", List.of(), false, false);
+        assertThat(SetupService.answer(added, new Proposals.Decision("approved", "shop2", "read-only",
+                "unknown database 'x'")).message()).doesNotContain("review");
+    }
+
+    @Test
+    void theUserRejectsAProposal() throws Exception {
+        SetupService s = setup(Duration.ofSeconds(30));
+        s.proposalsEnabled(true);
+        CompletableFuture<SetupHost.Answer> answer = CompletableFuture.supplyAsync(() -> {
+            try {
+                return s.propose(new SetupHost.Proposal("x", "why", Map.of("host", "h", "user", "u")), line -> { });
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        String link = awaitLink(1);
+        Matcher m = LINK.matcher(link);
+        assertThat(m.matches()).isTrue();
+        String token = signIn(link);
+        assertThat(call("POST", m.group(1), "/api/proposals/" + m.group(3) + "/reject", token, Map.of()))
+                .containsEntry("status", 200);
+
+        SetupHost.Answer a = answer.get(10, TimeUnit.SECONDS);
+        assertThat(a.status()).isEqualTo("rejected");
+        assertThat(a.message()).contains("rejected");
+        assertThat(Files.exists(dir.resolve("config.yaml"))).isFalse();
+    }
+
+    @Test
+    void anUnansweredProposalStaysOpenAfterTheToolReturns() throws Exception {
+        SetupService s = setup(Duration.ofMillis(300));
+        s.proposalsEnabled(true);
+
+        SetupHost.Answer a = s.propose(new SetupHost.Proposal("x", "why", Map.of("host", "h", "user", "u")), l -> { });
+
+        assertThat(a.status()).isEqualTo("pending");
+        assertThat(a.message()).contains("list_connections");
+        String link = opened.get(0);
+        assertThat(call("GET", port(link), "/api/state", signIn(link), null).get("proposal")).isNotNull();
     }
 
     // ---------------------------------------------------------------- changes waiting for approval
@@ -163,8 +310,8 @@ class SetupServiceTest {
     private static String changeId(String link) {
         Matcher m = LINK.matcher(link);
         assertThat(m.matches()).as(link).isTrue();
-        assertThat(m.group(3)).as("the window opens on the change").isNotNull();
-        return m.group(3);
+        assertThat(m.group(4)).as("the window opens on the change").isNotNull();
+        return m.group(4);
     }
 
     /** The page's API answer and its HTTP status, kept apart (the body has a "status" of its own). */
@@ -190,7 +337,7 @@ class SetupServiceTest {
 
     @Test
     void theUserApprovesAChangeAndWritesToTheAgent() throws Exception {
-        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(20));
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
         CompletableFuture<SetupHost.Approval> answer = confirmLater(s, CHANGE);
         String link = awaitLink(1);
         String id = changeId(link);
@@ -214,7 +361,7 @@ class SetupServiceTest {
 
     @Test
     void theUserRejectsAChange() throws Exception {
-        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(20));
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
         CompletableFuture<SetupHost.Approval> answer = confirmLater(s, CHANGE);
         String link = awaitLink(1);
         String token = signIn(link);
@@ -224,7 +371,7 @@ class SetupServiceTest {
 
     @Test
     void anUnansweredChangeExpiresAndCannotBeApprovedLate() throws Exception {
-        SetupService s = setup(url -> opened.add(url), Duration.ofMillis(400));
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofMillis(400));
         SetupHost.Approval answer = s.confirmChange(CHANGE, line -> { });
         assertThat(answer.status()).isEqualTo("expired");
         String link = opened.get(0);
@@ -236,7 +383,7 @@ class SetupServiceTest {
 
     @Test
     void aChangeTheAgentStoppedWaitingForCannotBeApproved() throws Exception {
-        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(20));
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
         CompletableFuture<SetupHost.Approval> answer = confirmLater(s, CHANGE);
         String link = awaitLink(1);
         String token = signIn(link);
@@ -253,7 +400,7 @@ class SetupServiceTest {
 
     @Test
     void onlyOneChangeWaitsAtATime() throws Exception {
-        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(20));
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
         CompletableFuture<SetupHost.Approval> first = confirmLater(s, CHANGE);
         awaitLink(1);
         assertThat(s.confirmChange(CHANGE, line -> { }).status()).isEqualTo("busy");
@@ -264,7 +411,7 @@ class SetupServiceTest {
 
     @Test
     void withoutABrowserAChangeIsNotLeftWaiting() throws Exception {
-        SetupService s = setup(url -> false, Duration.ofSeconds(20));
+        SetupService s = setup(url -> false, Duration.ofSeconds(1), Duration.ofSeconds(20));
         assertThatThrownBy(() -> s.confirmChange(CHANGE, line -> { })).isInstanceOf(SetupHost.UnavailableException.class);
         // Nothing waits, so the next change is not "busy".
         assertThatThrownBy(() -> s.confirmChange(CHANGE, line -> { })).isInstanceOf(SetupHost.UnavailableException.class);
@@ -272,7 +419,7 @@ class SetupServiceTest {
 
     @Test
     void changesNeedTheSignedInPage() throws Exception {
-        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(20));
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
         CompletableFuture<SetupHost.Approval> answer = confirmLater(s, CHANGE);
         String link = awaitLink(1);
         String id = changeId(link);

@@ -29,4 +29,9 @@ public record Token(TokenType type, String text, int start, int end, boolean spa
     public String upper() {
         return text.toUpperCase(Locale.ROOT);
     }
+
+    /** True for string-like literals whose content is data. */
+    public boolean isLiteralText() {
+        return type == TokenType.STRING || type == TokenType.DQ_STRING || type == TokenType.HEX_BIT_LITERAL;
+    }
 }

@@ -72,6 +72,10 @@
         <span id="change-banner-text"></span>
         <button class="btn small" id="change-review-btn" type="button">Review</button>
       </div>
+      <div id="proposal-banner" class="banner agent" hidden>
+        <span id="proposal-banner-text"></span>
+        <button class="btn small" id="proposal-review-btn" type="button">Review</button>
+      </div>
       <div id="empty" class="empty" hidden>
         <div class="empty-icon">🗄️</div>
         <h2>No connections yet</h2>
@@ -134,6 +138,9 @@
         </div>
       </div>
       <form class="panel" id="settings-form" autocomplete="off">
+        <h2>Agent</h2>
+        <label class="check"><input type="checkbox" name="agentProposals"> Let the agent propose connections</label>
+        <p class="hint">The agent can fill in a connection for you. This page then opens with its suggestion, and nothing is saved until you check it, type the password and save. The agent never sees passwords.</p>
         <h2>Audit log</h2>
         <label class="check"><input type="checkbox" name="auditEnabled"> Write one line per tool call</label>
         <label class="check"><input type="checkbox" name="logSql"> Include the SQL text</label>
@@ -161,6 +168,13 @@
         <h2 id="wizard-title">Add connection</h2>
         <button class="icon-btn" type="button" id="wizard-x" aria-label="Close">✕</button>
       </header>
+      <section class="proposal" id="proposal-box" hidden>
+        <p class="proposal-title" id="proposal-title"></p>
+        <p class="hint">Message from the agent. It is not checked; read it as a suggestion.</p>
+        <blockquote class="agent-note" id="proposal-reason"></blockquote>
+        <ul class="changes" id="proposal-changes"></ul>
+        <label class="check confirm" id="proposal-confirm-row" hidden><input type="checkbox" id="proposal-confirm"> I checked the highlighted changes</label>
+      </section>
       <ol class="stepper" id="stepper">
         <li data-step="0">Connect</li>
         <li data-step="1">Databases</li>
@@ -238,7 +252,7 @@
           <summary>Privacy and limits</summary>
           <label>Block the rows of these tables; their columns stay visible (one per line, * allowed)<textarea name="denyTableData" rows="2" placeholder="*.payment_methods" spellcheck="false"></textarea></label>
           <label>Mask these columns (column names, one per line, * allowed; they apply in every table)<textarea name="maskColumns" rows="2" placeholder="email&#10;*_iban" spellcheck="false"></textarea></label>
-          <p class="hint">Masked columns show as *** and can't be used in WHERE, ORDER BY or joins. Not sure what to put here? Ask your agent to review this connection for secrets: it looks at column names only and suggests both lists for you to paste here.</p>
+          <p class="hint">Masked columns show as *** and can't be used in WHERE, ORDER BY or joins. Not sure what to put here? Ask your agent to review this connection for secrets: it looks at column names only and proposes both lists for you to approve.</p>
           <div class="grid">
             <label>Max rows per query<input type="number" min="1" max="10000" name="limit_maxRows" placeholder="default"></label>
             <label>Query timeout (s)<input type="number" min="1" max="3600" name="limit_queryTimeoutSeconds" placeholder="default"></label>
@@ -256,6 +270,7 @@
       <div class="wizard-error" id="wizard-error" hidden></div>
       <footer class="wizard-foot">
         <button class="btn ghost" type="button" id="back-btn">Back</button>
+        <button class="btn danger" type="button" id="reject-btn" hidden>Reject proposal</button>
         <div class="spacer"></div>
         <button class="btn" type="button" id="next-btn">Next</button>
         <button class="btn primary" type="button" id="save-btn" hidden>Save connection</button>

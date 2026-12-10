@@ -15,13 +15,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
+import io.github.culinablaz.mysqlmcp.tools.InvalidArgumentException;
+import io.github.culinablaz.mysqlmcp.tools.PrivacyReview;
 import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 
 /**
  * The setup page inside a running MCP server. It starts when the agent first asks for it, on a
  * random loopback port, and stops after a while without use. Every time it is opened the browser
  * gets a fresh one-time link; the link never goes to the agent or the log, so the agent cannot
- * sign in to the page and approve its own changes.
+ * sign in to the page and approve its own proposals.
  */
 public final class SetupService implements SetupHost, AutoCloseable {
 
@@ -35,7 +37,9 @@ public final class SetupService implements SetupHost, AutoCloseable {
     private final Path configFile;
     private final SecretResolver resolver;
     private final Browser browser;
+    private final Duration answerWait;
     private final Duration changeWait;
+    private final Proposals proposals = new Proposals();
     private final ChangeApprovals changes = new ChangeApprovals();
     /** Progress tokens of recent calls the client stopped waiting for. */
     private final java.util.Set<String> withdrawn = java.util.Collections.newSetFromMap(new java.util.LinkedHashMap<>() {
@@ -45,20 +49,27 @@ public final class SetupService implements SetupHost, AutoCloseable {
         }
     });
     private volatile Supplier<Map<String, String>> listener = Map::of;
+    private volatile boolean proposalsEnabled;
     private UiServer server;
     private long lastOpenNanos;
 
-    public SetupService(Path configFile, SecretResolver resolver, Browser browser) {
-        this(configFile, resolver, browser, CHANGE_WAIT);
+    /**
+     * @param answerWait how long {@link #propose} waits for the user before it returns "pending"
+     */
+    public SetupService(Path configFile, SecretResolver resolver, Browser browser, Duration answerWait) {
+        this(configFile, resolver, browser, answerWait, CHANGE_WAIT);
     }
 
     /**
+     * @param answerWait how long {@link #propose} waits for the user before it returns "pending"
      * @param changeWait how long {@link #confirmChange} waits before the change expires unanswered
      */
-    public SetupService(Path configFile, SecretResolver resolver, Browser browser, Duration changeWait) {
+    public SetupService(Path configFile, SecretResolver resolver, Browser browser, Duration answerWait,
+            Duration changeWait) {
         this.configFile = configFile;
         this.resolver = resolver;
         this.browser = browser;
+        this.answerWait = answerWait;
         this.changeWait = changeWait;
     }
 
@@ -68,6 +79,16 @@ public final class SetupService implements SetupHost, AutoCloseable {
      */
     public void onSaved(Supplier<Map<String, String>> listener) {
         this.listener = listener;
+    }
+
+    /** Follows {@code setup.agentProposals} in the current config. */
+    public void proposalsEnabled(boolean enabled) {
+        this.proposalsEnabled = enabled;
+    }
+
+    @Override
+    public boolean proposalsEnabled() {
+        return proposalsEnabled;
     }
 
     /** Whether the page was opened in the last few seconds; otherwise records that it is opened now. */
@@ -100,6 +121,56 @@ public final class SetupService implements SetupHost, AutoCloseable {
         }
         return "Opened the setup page in the user's browser. What they save there applies here without a restart; "
                 + "call list_connections when they are done.";
+    }
+
+    @Override
+    public Answer propose(Proposal proposal, Consumer<String> progress)
+            throws InvalidArgumentException, UnavailableException {
+        if (!proposalsEnabled) {
+            throw new UnavailableException("Proposals are turned off. Call open_setup instead.");
+        }
+        Proposals.Pending open = proposals.current();
+        if (open != null && open.created().plus(REOPEN_AFTER).isAfter(java.time.Instant.now())) {
+            // Each proposal opens a tab; do not let a looping agent open one after another.
+            throw new UnavailableException("A proposal was opened a moment ago and is waiting for the user. Wait for "
+                    + "the answer before proposing again.");
+        }
+        Proposals.Pending pending;
+        try {
+            pending = api().propose(proposal.name(), proposal.reason(), proposal.fields());
+        } catch (UiApi.ApiException e) {
+            throw new InvalidArgumentException(e.getMessage());
+        }
+        if (!browser.open(launchUrl("proposal=" + pending.id()))) {
+            proposals.finish(pending.id(), Proposals.Decision.of("expired"));
+            throw new UnavailableException(NO_BROWSER);
+        }
+        // Agents tend to call open_setup alongside; that must not open a second, empty window.
+        markOpened();
+        LOG.info("The agent proposed {} connection '{}'; waiting for the user in the setup page.",
+                pending.edit() ? "changes to" : "a new", pending.name());
+        long deadline = System.nanoTime() + answerWait.toNanos();
+        progress.accept("Waiting for the user to review the connection in their browser");
+        while (true) {
+            long left = deadline - System.nanoTime();
+            if (left <= 0) {
+                return new Answer("pending", null, "No answer yet. The proposal stays open in the user's browser for "
+                        + "up to " + Proposals.LIFETIME.toMinutes() + " minutes; call list_connections later to see "
+                        + "whether '" + pending.name() + "' was added.");
+            }
+            try {
+                Proposals.Decision d = pending.decision()
+                        .get(Math.min(left, PROGRESS_EVERY.toNanos()), TimeUnit.NANOSECONDS);
+                return answer(pending, d);
+            } catch (TimeoutException e) {
+                progress.accept("Still waiting for the user");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return new Answer("pending", null, "Stopped waiting; the proposal is still open in the browser.");
+            } catch (ExecutionException e) {
+                throw new IllegalStateException(e.getCause());
+            }
+        }
     }
 
     @Override
@@ -164,6 +235,32 @@ public final class SetupService implements SetupHost, AutoCloseable {
         }
     }
 
+    static Answer answer(Proposals.Pending pending, Proposals.Decision d) {
+        return switch (d.status()) {
+            case "approved" -> {
+                String text = "The user approved and saved connection '" + d.connection() + "' (access: " + d.access()
+                        + ").";
+                if (d.problem() != null) {
+                    yield new Answer("approved", d.connection(), text + " The server could not load it, though: "
+                            + d.problem() + ". The user can fix that in the setup page.");
+                }
+                if (pending.edit()) {
+                    yield new Answer("approved", d.connection(), text + " It is ready to use.");
+                }
+                // A new connection masks nothing yet: what to mask comes from a look at its schema.
+                yield new Answer("approved", d.connection(), text + " It is ready to use. Nothing is masked on it "
+                        + "yet.\n\nNext, ask the user "
+                        + "whether you should review it for columns and tables that hold secrets or personal data, from "
+                        + "names and types only (no rows), and propose masks. If they agree:\n"
+                        + PrivacyReview.steps(d.connection()));
+            }
+            case "rejected" -> new Answer("rejected", null, "The user rejected the proposal for '" + pending.name()
+                    + "'. Do not propose it again unless they ask.");
+            case "replaced" -> new Answer("rejected", null, "A newer proposal replaced this one.");
+            default -> new Answer("rejected", null, "The proposal expired without an answer.");
+        };
+    }
+
     /** A fresh one-time link to the page, starting the page if it is not running. */
     private String launchUrl(String extra) {
         return server().newLaunchUrl(extra);
@@ -172,7 +269,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
     private synchronized UiServer server() {
         if (server == null || server.isClosed()) {
             ClientSetup client = ClientSetup.detect(configFile);
-            UiApi api = new UiApi(ConfigDocument.load(configFile), resolver, client, changes, () -> listener.get(), true);
+            UiApi api = new UiApi(ConfigDocument.load(configFile), resolver, client, proposals, changes, () -> listener.get(), true);
             try {
                 server = UiServer.start(api, 0, IDLE_TIMEOUT, () -> { });
             } catch (IOException e) {
@@ -181,6 +278,11 @@ public final class SetupService implements SetupHost, AutoCloseable {
             LOG.info("Setup page started on 127.0.0.1:{}", server.port());
         }
         return server;
+    }
+
+    private synchronized UiApi api() {
+        server();
+        return server.api();
     }
 
     @Override

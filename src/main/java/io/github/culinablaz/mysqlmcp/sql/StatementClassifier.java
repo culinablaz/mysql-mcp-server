@@ -533,8 +533,8 @@ public final class StatementClassifier {
         String innerSql = sql.substring(innerFirst.start(), tokens.get(tokens.size() - 1).end());
         Classification inner = classify(innerSql);
         if (!inner.kind().isQuery()) {
-            throw new SqlRejectedException("run_query can EXPLAIN SELECT, TABLE and VALUES statements, not "
-                    + inner.label() + ". Explain the SELECT that finds the same rows instead.");
+            throw new SqlRejectedException("run_query can EXPLAIN SELECT, TABLE and VALUES statements. To see the plan "
+                    + "of " + inner.label() + ", use explain_query.");
         }
         return new Classification(StatementKind.EXPLAIN, executable, inner.tables(), Set.of(), inner.identifiers(),
                 false, inner, analyze, inner.cteNames());

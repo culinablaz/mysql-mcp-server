@@ -39,7 +39,7 @@ images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11`; skip integration tests 
 | `tools` | One class per MCP tool, with its schemas |
 | `audit` | JSON-lines audit writer |
 | `mcp` | SDK wiring for the 2025-11-25 stdio server |
-| `ui` | Setup page (`--ui`, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, editor setup (Claude Code, Cursor, VS Code, Copilot CLI, Codex, Claude Desktop) |
+| `ui` | Setup page (`--ui`, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, editor setup (Claude Code, Cursor, VS Code, Copilot CLI, Codex, Claude Desktop), agent proposals |
 
 ## Rules every change must keep
 
@@ -69,21 +69,22 @@ images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11`; skip integration tests 
   token from the one-time link; Host, Origin and JSON content type are checked; no response ever contains a
   password; page text is set with `textContent` only (the CSP forbids inline code). `UiServerTest` covers this.
 - **The agent never gets the setup page's link** (nor the launch code, nor the session token): `SetupService` hands
-  it to the browser only, and never logs it. Otherwise the agent could approve its own changes.
+  it to the browser only, and never logs it. Otherwise the agent could approve its own proposals.
 - **A saved password only goes to the address it was saved for.** When host, port or user change, saving and testing
-  need the password typed again (`UiApi.addressChanged`). Do not add a way around this.
+  need the password typed again (`UiApi.addressChanged`). Do not add a way around this for proposals.
 - **Config edits made outside the setup page never widen access unseen.** `ConfigGuard` decides what of a file
   the user did not confirm may run; only the setup page confirms (`ConfigApproval`). A new setting that can give
   the agent more goes into `ConfigGuard.widening`, with cases in `ConfigGuardTest`.
-- **The agent cannot fill in or save the setup form.** Connections and their settings change only through what the
-  user types in the setup page, or through config edits `ConfigGuard` holds for the user's confirmation.
-- **The privacy review never reads rows.** `PrivacyReview` steps use names, types and comments only; the agent
-  hands its findings to the user, who applies them in the setup page.
+- **Proposals never carry secrets or access beyond the form's fields** (`ProposeConnectionTool`, `UiApi.propose`).
+  Changes that widen access are flagged and need the user's confirmation. A proposed tunnel must pass
+  `TunnelCommand.checkSuggested`, is always flagged, and runs (Test or Save) only after the user's tick.
+- **The privacy review never reads rows.** `PrivacyReview` steps use names, types and comments only; its findings
+  come back as a proposal the user approves.
 - **Tunnel output never reaches the agent.** It can name hosts and pods: it goes to the log and the setup page only.
 - **A change that waits for approval never runs unseen.** With `confirmChanges`, nothing runs without the user's
   answer (setup window, else MCP elicitation, else refuse). A change the agent stopped waiting for (cancelled call,
   timeout) is withdrawn and cannot be approved late, and an approved write rolls back if its row count differs from
-  the one the user saw. The agent never gets the approval link and cannot turn `confirmChanges` off.
+  the one the user saw. The agent never gets the approval link; proposals cannot turn `confirmChanges` off.
 - **One copy of every result, as JSON text.** Tools return `AbstractTool.success` (or `data`, which leads with the
   data notice) and declare no output schema. Clients show the model either the text or `structuredContent`, never
   both, so a second copy only costs size. Anything the agent must read goes in that JSON (`message`, `note`).

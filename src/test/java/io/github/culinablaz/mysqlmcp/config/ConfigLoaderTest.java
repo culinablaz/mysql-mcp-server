@@ -226,8 +226,10 @@ class ConfigLoaderTest {
         assertError("connections: {'bad name': {host: db, user: u}}", "connection names");
         assertError("defaults: {maxRows: 0}\nconnections: {a: {host: db, user: u}}", "between 1 and 10000");
         assertError("connections: {a: {host: db, user: u}}\nconnections: {b: {host: db, user: u}}", "not valid YAML");
+        assertError("setup: {agentProposal: true}", "unknown key 'agentProposal'");
         assertError("connections: {a: {host: db, user: u, denyTableData: [a.b.c]}}",
                 "connections.a.denyTableData: 'a.b.c' should look like schema.table");
+        assertError("setup: {agentProposals: yes please}", "agentProposals");
     }
 
     @Test
@@ -235,13 +237,10 @@ class ConfigLoaderTest {
         for (String yaml : new String[] {"", "connections: {}", "audit: {enabled: false}"}) {
             ServerConfig config = loader.parse(yaml, Path.of("config.yaml"));
             assertThat(config.connections()).as(yaml).isEmpty();
+            assertThat(config.setup().agentProposals()).as("on by default: " + yaml).isTrue();
         }
-    }
-
-    @Test
-    void theOldSetupSectionLoadsWithAWarning() throws Exception {
-        assertThat(loader.parse("setup: {agentProposals: false}", Path.of("c")).connections()).isEmpty();
-        assertThat(warnings).singleElement().asString().contains("setup is no longer used");
+        assertThat(loader.parse("setup: {agentProposals: false}", Path.of("c")).setup().agentProposals()).isFalse();
+        assertThat(ServerConfig.empty(Path.of("c")).setup().agentProposals()).isTrue();
     }
 
     @Test
@@ -268,8 +267,8 @@ class ConfigLoaderTest {
                   a: {host: '::1', user: u, access: read-write, allowCall: true}
                   b: {host: '[fe80::1]', user: u, access: ddl, allowDrop: true}
                 """, Path.of("c"));
-        assertThat(config.connections().get("a").access()).isEqualTo(AccessLevel.READ_WRITE);
-        assertThat(config.connections().get("b").access()).isEqualTo(AccessLevel.DDL);
+        assertThat(config.anyAllowsWrites()).isTrue();
+        assertThat(config.anyAllowsDdl()).isTrue();
     }
 
     @Test

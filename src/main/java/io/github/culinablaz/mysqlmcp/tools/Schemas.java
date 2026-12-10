@@ -64,6 +64,14 @@ final class Schemas {
         return withDescription(Map.of("type", "boolean"), description);
     }
 
+    static Map<String, Object> type(String type) {
+        return Map.of("type", type);
+    }
+
+    static Map<String, Object> arrayOf(Map<String, Object> items) {
+        return Map.of("type", "array", "items", items);
+    }
+
     private static Map<String, Object> withDescription(Map<String, Object> base, String description) {
         Map<String, Object> m = new LinkedHashMap<>(base);
         if (description != null) {

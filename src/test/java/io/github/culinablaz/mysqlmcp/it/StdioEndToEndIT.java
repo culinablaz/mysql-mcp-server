@@ -95,14 +95,16 @@ class StdioEndToEndIT {
         try (McpSyncClient client = client(config)) {
             client.initialize();
             McpSchema.ListToolsResult tools = client.listTools();
+            // propose_connection is there by default: it changes nothing until the user approves in the browser.
             assertThat(tools.tools()).extracting(McpSchema.Tool::name).containsExactly("list_connections",
-                    "search_objects", "describe_table", "run_query", "open_setup");
+                    "search_objects", "describe_table", "run_query", "explain_query", "open_setup", "propose_connection");
             assertThat(tools.tools()).allSatisfy(t -> assertThat(t.outputSchema()).as(t.name()).isNull());
             int bytes = JSON.writeValueAsString(tools).getBytes(StandardCharsets.UTF_8).length;
             System.out.printf("tools/list for the read tier: %d bytes, about %d tokens%n", bytes, bytes / 4);
             assertThat(bytes).isLessThanOrEqualTo(READ_TIER_TOOLS_LIST_MAX_BYTES);
             for (McpSchema.Tool tool : tools.tools()) {
-                assertThat(tool.annotations().readOnlyHint()).as(tool.name()).isTrue();
+                assertThat(tool.annotations().readOnlyHint() || tool.name().equals("propose_connection"))
+                        .as(tool.name()).isTrue();
                 assertThat(tool.annotations().destructiveHint()).as(tool.name()).isNotEqualTo(Boolean.TRUE);
                 assertThat(tool.annotations().openWorldHint()).as(tool.name()).isFalse();
             }
@@ -189,7 +191,7 @@ class StdioEndToEndIT {
         try (McpSyncClient client = client(missing, Map.of())) {
             client.initialize();
             assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name)
-                    .containsExactly("list_connections", "open_setup");
+                    .containsExactly("list_connections", "open_setup", "propose_connection");
             McpSchema.CallToolResult listed = client.callTool(McpSchema.CallToolRequest.builder("list_connections")
                     .arguments(Map.of()).build());
             assertThat(structured(listed).get("note").toString()).contains("open_setup");
@@ -238,12 +240,12 @@ class StdioEndToEndIT {
     }
 
     /**
-     * The whole setup flow through the jar: the agent opens the setup page, the user (here, HTTP
-     * calls standing in for the browser) adds a connection with its password, and the agent uses it
-     * at once, without a restart.
+     * The whole agent setup flow through the jar: the agent proposes a connection, the user (here,
+     * HTTP calls standing in for the browser) types the password and saves, and the agent uses the
+     * connection at once, without a restart.
      */
     @Test
-    void theUserAddsAConnectionInTheSetupPageAndItWorksWithoutARestart() throws Exception {
+    void agentProposesAConnectionTheUserApprovesAndItWorksWithoutARestart() throws Exception {
         MySqlServers.Server server = dockerServer();
         if (server == null) {
             return;
@@ -257,10 +259,15 @@ class StdioEndToEndIT {
         List<List<McpSchema.Tool>> changes = new java.util.concurrent.CopyOnWriteArrayList<>();
         try (McpSyncClient client = client(config, Map.of("BROWSER", browser.toString()), changes::add)) {
             client.initialize();
-            McpSchema.CallToolResult open = client.callTool(McpSchema.CallToolRequest.builder("open_setup")
-                    .arguments(Map.of()).build());
-            assertThat(open.isError()).as(text(open)).isFalse();
-            assertThat(text(open)).doesNotContain("127.0.0.1", "code=");
+            assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name)
+                    .containsExactly("list_connections", "open_setup", "propose_connection");
+
+            java.util.concurrent.CompletableFuture<McpSchema.CallToolResult> proposed =
+                    java.util.concurrent.CompletableFuture.supplyAsync(() -> client.callTool(McpSchema.CallToolRequest
+                            .builder("propose_connection").arguments(Map.of(
+                                    "name", "staging", "reason", "To answer your question about customers.",
+                                    "host", server.host(), "port", server.port(), "user", "mcp_ro", "database", "app",
+                                    "allowPublicKeyRetrieval", true)).build()));
 
             // The user's browser: the link was handed to $BROWSER, never to the agent.
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
@@ -268,12 +275,15 @@ class StdioEndToEndIT {
                 Thread.sleep(50);
             }
             java.util.regex.Matcher link = java.util.regex.Pattern
-                    .compile("http://127\\.0\\.0\\.1:(\\d+)/#code=([A-Za-z0-9_-]+)")
+                    .compile("http://127\\.0\\.0\\.1:(\\d+)/#code=([A-Za-z0-9_-]+)&proposal=([0-9a-f]+)")
                     .matcher(Files.readString(opened));
-            assertThat(link.find()).as("the setup page was opened").isTrue();
+            assertThat(link.find()).as("the setup page was opened with the proposal").isTrue();
             String base = "http://127.0.0.1:" + link.group(1);
             JsonNode session = post(base + "/api/session", null, Map.of("code", link.group(2)));
             String token = session.get("token").asString();
+            JsonNode state = get(base + "/api/state", token);
+            assertThat(state.get("proposal").get("reason").asString()).isEqualTo("To answer your question about customers.");
+            assertThat(state.get("proposal").get("needsConfirmation").asBoolean()).as("public key retrieval").isTrue();
 
             Map<String, Object> connection = new java.util.LinkedHashMap<>();
             connection.put("name", "staging");
@@ -284,8 +294,16 @@ class StdioEndToEndIT {
             connection.put("access", "read-only");
             connection.put("allowPublicKeyRetrieval", true);
             JsonNode saved = put(base + "/api/connections/staging", token, Map.of("connection", connection,
-                    "secret", Map.of("mode", "file", "password", "ro_pw")));
+                    "secret", Map.of("mode", "file", "password", "ro_pw"), "proposal", link.group(3),
+                    "confirmEscalation", true));
             assertThat(saved.get("problems").size()).isZero();
+
+            McpSchema.CallToolResult answer = proposed.get(30, TimeUnit.SECONDS);
+            assertThat(answer.isError()).as(text(answer)).isFalse();
+            assertThat(structured(answer)).containsEntry("status", "approved");
+            assertThat(structured(answer).get("message").toString())
+                    .contains("ready to use", "review it for columns and tables that hold secrets");
+            assertThat(text(answer)).doesNotContain("ro_pw", server.host() + ":");
 
             List<String> names = client.listTools().tools().stream().map(McpSchema.Tool::name).toList();
             assertThat(names).contains("run_query", "search_objects", "open_setup");

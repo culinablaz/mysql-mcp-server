@@ -184,6 +184,8 @@ class ReadPathIT {
             CallToolResult explain = tools.call("run_query", "connection", "ro", "sql",
                     "EXPLAIN SELECT id FROM integration_tokens WHERE token = 'x'");
             assertThat(text(explain)).contains("`token` is masked");
+            assertThat(text(tools.call("explain_query", "connection", "ro", "sql",
+                    "SELECT id FROM integration_tokens WHERE token = 'x'"))).contains("`token` is masked");
 
             CallToolResult described = tools.call("describe_table", "connection", "ro", "table", "integration_tokens");
             assertThat(described.isError()).as(text(described)).isFalse();
@@ -466,6 +468,7 @@ class ReadPathIT {
             assertThat(structured(search).get("objects")).asList().contains("app.orders").doesNotContain("app.customers");
             assertThat(tools.call("describe_table", "table", "orders").isError()).isFalse();
             assertThat(tools.call("run_query", "sql", "EXPLAIN SELECT * FROM orders").isError()).isFalse();
+            assertThat(tools.call("explain_query", "sql", "SELECT * FROM orders").isError()).isFalse();
         }
         try (ToolHarness tools = new ToolHarness(
                 server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY).build(), "ro_pw"),
@@ -509,6 +512,10 @@ class ReadPathIT {
                     "EXPLAIN SELECT * FROM integration_tokens WHERE id = 1");
             assertThat(explain.isError()).isTrue();
             assertThat(text(explain)).contains("rows of table");
+            CallToolResult explained = tools.call("explain_query", "connection", "ro", "sql",
+                    "SELECT * FROM integration_tokens WHERE id = 1");
+            assertThat(explained.isError()).isTrue();
+            assertThat(text(explained)).contains("rows of table");
             assertThat(tools.call("run_query", "connection", "ro", "sql", "SELECT COUNT(*) FROM orders").isError())
                     .isFalse();
         }
@@ -536,9 +543,30 @@ class ReadPathIT {
                 assertThat(analyze.isError()).as(text(analyze)).isFalse();
                 assertThat(text(analyze)).contains("actual time");
             }
-            // Plans of writes are not available: run_query explains reads only.
+            // run_query explains reads only, and points at explain_query for writes.
             assertThat(text(tools.call("run_query", "connection", "rw", "sql",
-                    "EXPLAIN UPDATE orders SET total = 1 WHERE id = 1"))).contains("not UPDATE");
+                    "EXPLAIN UPDATE orders SET total = 1 WHERE id = 1"))).contains("use explain_query");
+
+            CallToolResult explainTree = tools.call("explain_query", "connection", "ro", "sql", join);
+            assertThat(explainTree.isError()).as(text(explainTree)).isFalse();
+            assertThat(text(explainTree)).contains(server.mariadb() ? "select_type=SIMPLE" : "->");
+            assertThat(structured(explainTree)).containsEntry("format", server.mariadb() ? "traditional" : "tree");
+            CallToolResult explainJson = tools.call("explain_query", "connection", "ro", "sql", join, "format", "json");
+            assertThat(structured(explainJson).get("plan").toString()).contains("query_block");
+            CallToolResult explainAnalyze = tools.call("explain_query", "connection", "ro", "sql", join, "analyze", true);
+            assertThat(explainAnalyze.isError()).as(text(explainAnalyze)).isFalse();
+            assertThat(text(explainAnalyze)).contains(server.mariadb() ? "r_rows" : "actual time");
+            if (server.mariadb()) {
+                assertThat(text(tools.call("explain_query", "connection", "ro", "sql", join, "analyze", true, "format",
+                        "json"))).contains("r_total_time_ms");
+            }
+            CallToolResult update = tools.call("explain_query", "connection", "rw", "sql",
+                    "UPDATE orders SET total = 1 WHERE id = 1");
+            assertThat(update.isError()).as(text(update)).isFalse();
+            assertThat(text(tools.call("explain_query", "connection", "ro", "sql", "UPDATE orders SET total = 1 WHERE id = 1")))
+                    .contains("read-only");
+            assertThat(text(tools.call("explain_query", "connection", "rw", "sql", "DELETE FROM orders WHERE id = 1",
+                    "analyze", true))).contains("only allowed for SELECT");
         }
     }
 

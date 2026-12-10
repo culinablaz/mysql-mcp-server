@@ -65,7 +65,7 @@ public final class ConfigGuard {
             waiting.add("audit log: " + (!next.audit().enabled() ? "turned off"
                     : !next.audit().logSql() ? "SQL left out" : "moved to another file"));
         }
-        ServerConfig safe = new ServerConfig(next.source(), next.defaults(), audit, connections);
+        ServerConfig safe = new ServerConfig(next.source(), next.defaults(), audit, next.setup(), connections);
         return new Result(safe, List.copyOf(waiting));
     }
 

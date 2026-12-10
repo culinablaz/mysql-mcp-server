@@ -91,6 +91,34 @@ public final class SqlPolicy {
         return c;
     }
 
+    /**
+     * Checks the statement given to {@code explain_query}: a query, or a DML statement when the
+     * profile allows writes and {@code analyze} is off.
+     */
+    public Classification checkExplainable(String sql, boolean analyze) throws SqlRejectedException {
+        Classification c = classifier.classify(sql);
+        StatementKind kind = c.kind();
+        if (kind == StatementKind.EXPLAIN) {
+            throw new SqlRejectedException("Pass the statement without EXPLAIN; explain_query adds it.");
+        }
+        if (kind.isDml()) {
+            if (analyze) {
+                throw new SqlRejectedException("analyze runs the statement, so it is only allowed for SELECT, TABLE "
+                        + "and VALUES.");
+            }
+            if (!access.allowsWrites()) {
+                throw new SqlRejectedException("Connection '" + connection + "' is read-only, so explain_query only "
+                        + "explains SELECT, TABLE and VALUES statements on it.");
+            }
+        } else if (!kind.isQuery()) {
+            throw new SqlRejectedException("explain_query explains SELECT, TABLE, VALUES, INSERT, REPLACE, UPDATE and "
+                    + "DELETE statements; this is " + c.label() + ".");
+        }
+        checkReach(c);
+        checkMasks(c);
+        return c;
+    }
+
     /** Masked columns show *** and may not be used in any way that reveals their values. */
     private void checkMasks(Classification c) throws SqlRejectedException {
         if (masks.isEmpty()) {
@@ -261,6 +289,10 @@ public final class SqlPolicy {
 
     public List<String> schemas() {
         return schemas;
+    }
+
+    public String defaultSchema() {
+        return defaultSchema;
     }
 
     public String connection() {

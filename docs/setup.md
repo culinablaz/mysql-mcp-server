@@ -15,7 +15,8 @@ The page has three tabs:
   host or tunnel, user, password, Test), Databases, Access (read-only, read & write, or schema changes;
   blocked tables and masked columns) and Review.
 - **Editors:** add the server to the AI tools on this computer, or remove it.
-- **Settings:** the audit log, and the limits for every connection.
+- **Settings:** whether the agent may propose connections, the audit log, and the limits for every
+  connection.
 
 It writes the same `config.yaml` you can edit by hand ([configuration.md](configuration.md)).
 
@@ -85,7 +86,7 @@ shell's PATH) still find it. Then restart the tool, or reload its MCP servers.
 **Claude Code** gets a little more when its box is ticked (on by default):
 
 - the read tools and the setup tools (`list_connections`, `search_objects`, `describe_table`,
-  `run_query`, `open_setup`) may run without asking. Writes
+  `run_query`, `explain_query`, `open_setup`, `propose_connection`) may run without asking. Writes
   still ask; on connections with `confirmChanges` you may allow them too, since the server then asks
   you itself, with the rows before and after;
 - a deny rule keeps Claude Code's own file tools out of the password folder (macOS and Linux).
@@ -130,13 +131,24 @@ The entry each tool needs, with your own paths:
 ## Let the agent help
 
 **Opening the page.** `open_setup` is always available, also before there is a config file: the
-server then starts without connections, offers only `list_connections` and `open_setup`, and gains
-the other tools as soon as you save a connection. On a machine without a browser (Linux without a
+server then starts without connections, offers only `list_connections`, `open_setup` and
+`propose_connection`, and gains the other tools as soon as you save a connection. On a machine without a browser (Linux without a
 graphical session), the tool says so and the agent asks you to run `--ui`.
 
-**Filling in a connection.** The agent cannot fill in the form or save a connection. Tell it what you
-know ("staging through kubectl, ns db-proxy, user dev-user-1"); it opens the page and tells you what
-to enter, and you type the password and save.
+**Proposing a connection.** Unless you untick *Let the agent propose connections* under Settings
+(`setup.agentProposals: false`), `propose_connection` lets the agent fill in a connection for you:
+host, port or a tunnel command, user, database, access, databases, blocked tables, masked columns and
+TLS. The page opens with its suggestion, the agent's message in a box marked as unchecked, and a list
+of what changes. Changes that give the agent more are highlighted and need your tick. Nothing is saved
+until you type the password and save; **Reject** tells the agent no.
+
+The tool waits up to three minutes for your answer, then tells the agent to check `list_connections`
+later; the proposal stays open for 15 minutes. A new proposal replaces the previous one. The window
+opened for a proposal closes itself once you have saved or rejected it.
+
+What a proposal cannot do (carry a password, turn off approval of changes, run a tunnel before you
+tick it) is in [security.md](security.md#the-setup-page). With proposals off, `open_setup` opens an
+empty form and tells the agent to give you the values to type.
 
 **When something does not take effect.** If the config file is changed by hand and no longer loads,
 the server keeps the connections it had and `list_connections` tells the agent so, without the
@@ -144,6 +156,5 @@ details; the reason is in the server's log. After replacing the jar, restart the
 editor (or reload its MCP servers) to run the new one.
 
 **Reviewing the schema for secrets.** Once a connection works, the agent offers to look for columns
-and tables that may hold secrets, from names and types only, and to suggest masks and blocked tables
-for you to paste into the page.
+and tables that may hold secrets, from names and types only, and to propose masks and blocked tables.
 See [security.md](security.md#privacy-review).

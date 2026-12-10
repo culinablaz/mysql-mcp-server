@@ -53,6 +53,8 @@ defaults:
 audit:
   file: ~/.local/state/mysql-mcp-server/audit.jsonl
   logSql: true
+setup:
+  agentProposals: true      # the agent may propose connections for you to approve (false hides it)
 connections:
   local:
     description: Local dev database (docker)
@@ -112,9 +114,6 @@ connection and check its grants.
 `maskSecrets` from earlier versions is no longer used and logs a warning: there is no built-in mask
 list any more. Ask your agent for a privacy review (`review_privacy`) to fill in `maskColumns`, then
 remove the key.
-
-The top-level `setup` section (`agentProposals`) is no longer used either and logs a warning: the
-agent cannot propose connections. Remove it.
 
 ## Tunnels
 

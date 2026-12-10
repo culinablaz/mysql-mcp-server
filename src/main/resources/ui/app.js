@@ -12,9 +12,25 @@
   let token = null;
   let state = null;
   let view = 'connections';
+  let openedFor = null; // the proposal this tab was opened to review
   let openedForChange = null; // the change this window was opened to approve
   const changeView = { id: null, timer: null, poll: null, deadline: 0 };
-  const wiz = { step: 0, original: null, existing: null, tested: null };
+  const wiz = { step: 0, original: null, existing: null, tested: null, proposal: null };
+  const ESCALATION_NOTES = {
+    access: 'Lets the agent change more than before.',
+    schemas: 'Lets the agent reach more databases.',
+    sslMode: 'Less encryption: the login and data are easier to intercept on the network.',
+    allowPublicKeyRetrieval: 'Without TLS, a fake server could ask for the password in a form it can read. Only for local databases.',
+    denyTableData: 'Lets the agent read rows it could not read before.',
+    maskColumns: 'Lets the agent see values that were masked.',
+  };
+  const COMMAND_NOTE = 'Runs this command on your computer. Read it before you test or save.';
+  const FIELD_LABELS = {
+    description: 'Description', host: 'Host', port: 'Port', tunnel: 'Tunnel command', user: 'User', database: 'Default database',
+    access: 'Access', schemas: 'Databases allowed', sslMode: 'Encryption (TLS)', allowPublicKeyRetrieval: 'Public key retrieval',
+    denyTableData: 'Tables whose rows are blocked', maskColumns: 'Masked columns',
+  };
+
   // ------------------------------------------------------------------ helpers
 
   function el(tag, attrs = {}, ...children) {
@@ -105,6 +121,8 @@
 
   async function signIn() {
     const m = /(?:^#|&)code=([A-Za-z0-9_-]+)/.exec(location.hash);
+    const p = /(?:^#|&)proposal=([0-9a-f]+)/.exec(location.hash);
+    if (p) openedFor = p[1];
     const ch = /(?:^#|&)change=([0-9a-f]+)/.exec(location.hash);
     if (ch) openedForChange = ch[1];
     if (m) {
@@ -186,6 +204,14 @@
     if (state.change) {
       $('#change-banner-text').textContent = 'Your agent is waiting for your approval of a ' + state.change.statementType
         + ' on “' + state.change.connection + '”.';
+    }
+
+    const pb = $('#proposal-banner');
+    pb.hidden = !state.proposal;
+    if (state.proposal) {
+      $('#proposal-banner-text').textContent = state.proposal.edit
+        ? 'Your agent proposes changes to “' + state.proposal.name + '”.'
+        : 'Your agent proposes a new connection, “' + state.proposal.name + '”.';
     }
 
     const cards = $('#cards');
@@ -343,6 +369,7 @@
     f.elements.auditEnabled.checked = !!state.audit.enabled;
     f.elements.logSql.checked = !!state.audit.logSql;
     f.elements.auditFile.value = state.audit.file || '';
+    f.elements.agentProposals.checked = !!state.agentProposals;
   }
 
   // ------------------------------------------------------------------ wizard
@@ -359,21 +386,55 @@
     };
   }
 
-  function openWizard(existing) {
+  /** Opens the wizard on the agent's proposal: its settings filled in, its message and changes on top. */
+  function reviewProposal(p) {
+    const saved = p.edit ? state.connections.find(c => c.name === p.name) : null;
+    openWizard(saved, p);
+  }
+
+  function renderProposal(p) {
+    $('#proposal-box').hidden = !p;
+    $('#reject-btn').hidden = !p;
+    $('#proposal-confirm-row').hidden = !(p && p.needsConfirmation);
+    $('#proposal-confirm').checked = false;
+    if (!p) return;
+    $('#proposal-title').textContent = p.edit
+      ? 'Your agent proposes changes to “' + p.name + '”. Nothing is saved until you save.'
+      : 'Your agent proposes this connection. Nothing is saved until you save.';
+    $('#proposal-reason').textContent = p.reason;
+    const list = $('#proposal-changes');
+    list.replaceChildren();
+    for (const ch of p.changes) {
+      const show = v => (v === null || v === undefined || v === '' ? '(none)'
+        : Array.isArray(v) ? (v.length ? v.join(', ') : ch.field === 'schemas' ? '(all)' : '(none)') : String(v));
+      const item = el('li', { class: ch.flag ? 'flag-' + ch.flag : '' },
+        el('b', { text: (FIELD_LABELS[ch.field] || ch.field) + ': ' }),
+        p.edit ? show(ch.from) + ' → ' : '',
+        el('span', { class: 'to', text: show(ch.to) }));
+      if (ch.flag === 'escalation') item.append(el('small', { text: ESCALATION_NOTES[ch.field] || 'Gives the agent more than before.' }));
+      if (ch.flag === 'address') item.append(el('small', { text: 'A different server or account: you will type the password again.' }));
+      if (ch.flag === 'command') item.append(el('small', { text: COMMAND_NOTE + (p.edit ? ' You will type the password again.' : '') }));
+      list.append(item);
+    }
+  }
+
+  function openWizard(existing, proposal) {
     const f = form();
     f.reset();
     wiz.step = 0;
     wiz.original = existing ? existing.name : null;
     wiz.existing = existing || null;
     wiz.tested = null;
-    $('#wizard-title').textContent = existing ? 'Edit ' + existing.name : 'Add connection';
+    wiz.proposal = proposal || null;
+    renderProposal(wiz.proposal);
+    $('#wizard-title').textContent = proposal ? 'Review proposal' : existing ? 'Edit ' + existing.name : 'Add connection';
     $('#test-result').hidden = true;
     $('#wizard-error').hidden = true;
     $('#schema-checks').replaceChildren();
     $('#schema-list').replaceChildren();
     $('#schemas-hint').hidden = false;
 
-    const c = existing || {};
+    const c = proposal ? proposal.connection : existing || {};
     f.elements.name.value = c.name || '';
     f.elements.description.value = c.description || '';
     f.elements.host.value = c.host || '';
@@ -433,6 +494,7 @@
     wiz.addressNote = true;
     if (!keep.hidden && f.elements.storage.value === 'keep') f.elements.storage.value = 'file';
     keep.hidden = true;
+    if (wiz.proposal && f.elements.storage.value === 'env') f.elements.storage.value = 'file';
     $('#password-hint').textContent = 'The server or user changed, so the saved password is not used for it. Enter the password.';
     updateStorageRows();
   }
@@ -521,6 +583,14 @@
     const on = form().elements.useTunnel.checked;
     $('#direct-row').hidden = on;
     $('#tunnel-row').hidden = !on;
+  }
+
+  /** Whether the form would run a tunnel command the agent proposed before the user ticked the box. */
+  function proposedCommandUnconfirmed(c) {
+    const p = wiz.proposal;
+    if (!p || !c.tunnel || !p.needsConfirmation || $('#proposal-confirm').checked) return false;
+    const saved = wiz.existing ? String(wiz.existing.tunnel || '') : '';
+    return c.tunnel === String(p.connection.tunnel || '') && c.tunnel !== saved;
   }
 
   /** The tunnel command's last lines, under a failed test. */
@@ -619,6 +689,13 @@
     out.textContent = 'Connecting…';
     try {
       const body = { connection: connectionFromForm(), secret: secretFromForm(), original: wiz.original };
+      if (proposedCommandUnconfirmed(body.connection)) {
+        out.className = 'result err';
+        out.textContent = 'Test runs the proposed tunnel command. Read it, then tick the box to confirm the highlighted changes.';
+        $('#proposal-box').scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (wiz.proposal) body.confirmEscalation = $('#proposal-confirm').checked;
       const r = await api('POST', '/api/test', body);
       out.replaceChildren();
       if (r.ok) {
@@ -696,11 +773,22 @@
     try {
       const c = connectionFromForm();
       const body = { connection: c, secret: secretFromForm(), original: wiz.original };
+      if (wiz.proposal && wiz.proposal.needsConfirmation && !$('#proposal-confirm').checked) {
+        wizardError('Tick the box to confirm the highlighted changes first.');
+        $('#proposal-box').scrollIntoView({ block: 'nearest' });
+        return;
+      }
+      if (wiz.proposal) {
+        body.proposal = wiz.proposal.id;
+        body.confirmEscalation = $('#proposal-confirm').checked;
+      }
+      const answered = wiz.proposal && wiz.proposal.id === openedFor;
       const r = await api('PUT', '/api/connections/' + encodeURIComponent(c.name), body);
       form().elements.password.value = '';
       $('#wizard').close();
       savedMessage('Saved ' + c.name + '.', r);
       await refresh();
+      if (answered && !Object.keys((r && r.problems) || {}).length) closeSoon();
     } catch (e) {
       if (!(e instanceof SignedOut)) wizardError(e.message);
     } finally {
@@ -711,6 +799,32 @@
   function closeWizard() {
     form().elements.password.value = '';
     $('#wizard').close();
+  }
+
+  async function rejectProposal() {
+    if (!wiz.proposal) return;
+    let answered = false;
+    try {
+      await api('POST', '/api/proposals/' + encodeURIComponent(wiz.proposal.id) + '/reject', {});
+      toast('Rejected. The agent has been told.');
+      answered = wiz.proposal.id === openedFor;
+    } catch (e) {
+      if (e instanceof SignedOut) return;
+      toast(e.message, 'err');
+    }
+    closeWizard();
+    await refresh().catch(() => {});
+    if (answered) closeSoon();
+  }
+
+  /**
+   * A window opened for one proposal is done once it is answered: close it like a dialog, after
+   * the message has been read. Browsers only let a page close a window that opened on it directly;
+   * elsewhere this does nothing and the page stays.
+   */
+  function closeSoon() {
+    openedFor = null;
+    setTimeout(() => window.close(), 1800);
   }
 
   // ------------------------------------------------------------------ approving a change
@@ -895,6 +1009,7 @@
         const r = await api('PUT', '/api/settings', {
           defaults,
           audit: { enabled: f.elements.auditEnabled.checked, logSql: f.elements.logSql.checked, file: f.elements.auditFile.value },
+          agentProposals: f.elements.agentProposals.checked,
         });
         savedMessage('Settings saved.', r);
         await refresh();
@@ -924,6 +1039,8 @@
       if (validateStep(wiz.step)) showStep(Math.min(STEPS - 1, wiz.step + 1));
     });
     $('#save-btn').addEventListener('click', saveWizard);
+    $('#reject-btn').addEventListener('click', rejectProposal);
+    $('#proposal-review-btn').addEventListener('click', () => { if (state.proposal) reviewProposal(state.proposal); });
     $('#change-review-btn').addEventListener('click', () => { if (state.change) showChange(state.change.id); });
     $('#edited-apply-btn').addEventListener('click', () => answerEdits('confirm'));
     $('#edited-undo-btn').addEventListener('click', () => answerEdits('undo'));
@@ -977,6 +1094,8 @@
         return;
       }
       showView(view);
+      if (openedFor && state.proposal && state.proposal.id === openedFor) reviewProposal(state.proposal);
+      else if (openedFor) toast('That proposal is no longer open: it was answered, replaced or expired.', 'err');
     } catch (e) {
       if (!(e instanceof SignedOut)) {
         showView('signedout');

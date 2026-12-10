@@ -99,10 +99,15 @@ public final class QueryExecutor {
      */
     public <T> T inReadTransaction(ProfileRuntime runtime, ReadWork<T> work)
             throws SQLException, ConnectionUnavailableException {
+        return inRolledBackTransaction(runtime, true, work);
+    }
+
+    private <T> T inRolledBackTransaction(ProfileRuntime runtime, boolean readOnly, ReadWork<T> work)
+            throws SQLException, ConnectionUnavailableException {
         try (Connection connection = runtime.borrow()) {
-            SessionGuard.apply(connection, runtime.profile().limits(), true, runtime.flavor());
+            SessionGuard.apply(connection, runtime.profile().limits(), readOnly, runtime.flavor());
             try (Statement s = connection.createStatement()) {
-                s.execute("START TRANSACTION READ ONLY");
+                s.execute(readOnly ? "START TRANSACTION READ ONLY" : "START TRANSACTION");
             }
             try {
                 return work.run(connection);
@@ -110,6 +115,36 @@ public final class QueryExecutor {
                 rollback(runtime, connection);
             }
         }
+    }
+
+    /**
+     * Runs EXPLAIN text built by explain_query and joins the plan rows into one string. MySQL
+     * refuses EXPLAIN of INSERT, UPDATE or DELETE inside a read-only transaction, so those run in
+     * a read-write transaction that is always rolled back ({@code readOnly = false}).
+     */
+    public String explain(ProfileRuntime runtime, String explainSql, boolean readOnly)
+            throws SQLException, ConnectionUnavailableException {
+        return inRolledBackTransaction(runtime, readOnly, connection -> {
+            try (Statement s = connection.createStatement()) {
+                prepare(s, runtime.profile().limits());
+                StringBuilder plan = new StringBuilder();
+                try (ResultSet rs = s.executeQuery(explainSql)) {
+                    int columns = rs.getMetaData().getColumnCount();
+                    while (rs.next()) {
+                        if (columns == 1) {
+                            plan.append(rs.getString(1)).append('\n');
+                        } else {
+                            for (int i = 1; i <= columns; i++) {
+                                plan.append(i > 1 ? " | " : "").append(rs.getMetaData().getColumnLabel(i)).append('=')
+                                        .append(rs.getString(i));
+                            }
+                            plan.append('\n');
+                        }
+                    }
+                }
+                return plan.toString().strip();
+            }
+        });
     }
 
     /**

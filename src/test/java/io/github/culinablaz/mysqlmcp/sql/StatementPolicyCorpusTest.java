@@ -116,8 +116,8 @@ class StatementPolicyCorpusTest {
                 Arguments.of("TRUNCATE TABLE t", "This is TRUNCATE TABLE"),
                 Arguments.of("CREATE TABLE x (a INT)", "This is CREATE TABLE"),
                 // EXPLAIN in run_query
-                Arguments.of("EXPLAIN DELETE FROM t WHERE id = 1", "not DELETE"),
-                Arguments.of("EXPLAIN ANALYZE DELETE FROM t WHERE id = 1", "not DELETE"),
+                Arguments.of("EXPLAIN DELETE FROM t WHERE id = 1", "use explain_query"),
+                Arguments.of("EXPLAIN ANALYZE DELETE FROM t WHERE id = 1", "use explain_query"),
                 Arguments.of("EXPLAIN FOR CONNECTION 1", "FOR CONNECTION"),
                 Arguments.of("EXPLAIN FORMAT=JSON INTO @v SELECT 1", "INTO"),
                 Arguments.of("EXPLAIN SELECT SLEEP(5)", "SLEEP()"),

@@ -2,6 +2,7 @@ package io.github.culinablaz.mysqlmcp.tools;
 
 import java.sql.SQLException;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -264,6 +265,24 @@ public abstract class AbstractTool {
 
         void recordSql(String text) {
             this.sql = text;
+        }
+
+        List<String> stringList(String name) throws InvalidArgumentException {
+            Object value = args.get(name);
+            if (value == null) {
+                return List.of();
+            }
+            if (!(value instanceof List<?> list)) {
+                throw new InvalidArgumentException("'" + name + "' must be a list of strings.");
+            }
+            List<String> out = new ArrayList<>();
+            for (Object item : list) {
+                if (!(item instanceof String s)) {
+                    throw new InvalidArgumentException("'" + name + "' must be a list of strings.");
+                }
+                out.add(s);
+            }
+            return out;
         }
 
         boolean has(String name) {

@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -24,6 +25,8 @@ import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.config.ServerConfig;
+import io.github.culinablaz.mysqlmcp.config.SslMode;
+import io.github.culinablaz.mysqlmcp.config.TunnelCommand;
 import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 
 /**
@@ -33,8 +36,8 @@ import io.github.culinablaz.mysqlmcp.tools.SetupHost;
  * {@code file:}, so the config stays safe to show or share.
  *
  * <p>A saved password is only ever sent to the address it was saved for: when the host, port or
- * user of a connection changes, the password must be typed again. That keeps a slip in the form,
- * or an edit to the config file, from sending it to another server.
+ * user of a connection changes, the password must be typed again. That keeps a proposal from the
+ * agent (or a slip in the form) from sending it to another server.
  */
 final class UiApi {
 
@@ -75,25 +78,35 @@ final class UiApi {
     private final SecretResolver resolver;
     private final ClientSetup client;
     private final Path secretsDir;
+    private final Proposals proposals;
     private final ChangeApprovals changes;
     private final Listener listener;
     private final boolean hosted;
 
-    /** The UI of {@code --ui}: no agent, and servers pick changes up from the file. */
+    /** The UI of {@code --ui}: no proposals, and servers pick changes up from the file. */
     UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client) {
         this(doc, resolver, client, null, Map::of, false);
     }
 
     /**
-     * @param changes changes waiting for the user's approval, or {@code null} when there is no agent
+     * @param proposals the agent's proposals, or {@code null} when there is no agent
      * @param hosted whether this page runs inside an MCP server, which applies saves at once
      */
-    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, ChangeApprovals changes,
+    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Proposals proposals,
             Listener listener, boolean hosted) {
+        this(doc, resolver, client, proposals, null, listener, hosted);
+    }
+
+    /**
+     * @param changes changes waiting for the user's approval, or {@code null} when there is no agent
+     */
+    UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client, Proposals proposals,
+            ChangeApprovals changes, Listener listener, boolean hosted) {
         this.doc = doc;
         this.resolver = resolver;
         this.client = client;
         this.secretsDir = doc.path().toAbsolutePath().getParent().resolve("secrets");
+        this.proposals = proposals;
         this.changes = changes;
         this.listener = listener;
         this.hosted = hosted;
@@ -132,6 +145,20 @@ final class UiApi {
         }
         out.put("connections", connections);
         out.put("client", client.describe());
+        out.put("agentProposals", !Boolean.FALSE.equals(doc.section("setup").get("agentProposals")));
+        Proposals.Pending p = proposals == null ? null : proposals.current();
+        if (p != null) {
+            Map<String, Object> proposal = new LinkedHashMap<>();
+            proposal.put("id", p.id());
+            proposal.put("name", p.name());
+            proposal.put("edit", p.edit());
+            proposal.put("reason", p.reason());
+            proposal.put("connection", p.connection());
+            proposal.put("changes", p.changes());
+            proposal.put("addressChanged", p.addressChanged());
+            proposal.put("needsConfirmation", p.needsConfirmation());
+            out.put("proposal", proposal);
+        }
         ChangeApprovals.Pending change = changes == null ? null : changes.waiting();
         if (change != null) {
             out.put("change", Map.of("id", change.id(), "connection", change.change().connection(),
@@ -313,10 +340,32 @@ final class UiApi {
         String password;
         synchronized (this) {
             doc.refresh();
+            checkProposedTunnel(profile, str(body.get("original")), body);
             password = passwordForTest(secret, str(body.get("original")), form);
         }
         // Outside the lock: connecting can take a while.
         return ConnectionTester.test(profile, password);
+    }
+
+    /**
+     * Test runs the tunnel command, so a command the agent proposed runs only once the user has
+     * ticked the box, as a save would need.
+     */
+    private void checkProposedTunnel(ConnectionProfile profile, String original, Map<String, Object> body)
+            throws ApiException {
+        if (!profile.hasTunnel() || proposals == null) {
+            return;
+        }
+        Map<String, Object> saved = original == null ? Map.of() : asMap(doc.connections().get(original));
+        if (profile.tunnel().equals(str(saved.get("tunnel")))) {
+            return;
+        }
+        Proposals.Pending p = proposals.current();
+        if (p != null && profile.tunnel().equals(str(p.connection().get("tunnel")))
+                && !Boolean.TRUE.equals(body.get("confirmEscalation"))) {
+            throw new ApiException(409, "Test runs the proposed tunnel command. Tick the box to confirm the "
+                    + "highlighted changes first.");
+        }
     }
 
     private String passwordForTest(Map<String, Object> secret, String original, Map<String, Object> form)
@@ -358,6 +407,17 @@ final class UiApi {
     synchronized Map<String, Object> saveConnection(String name, Map<String, Object> body) throws ApiException {
         doc.refresh();
         requireConfirmed();
+        Proposals.Pending proposal = null;
+        String proposalId = str(body.get("proposal"));
+        if (proposalId != null) {
+            proposal = proposals == null ? null : proposals.current();
+            if (proposal == null || !proposal.id().equals(proposalId)) {
+                throw new ApiException(409, "This proposal is no longer open: it expired, or the agent replaced it.");
+            }
+            if (proposal.needsConfirmation() && !Boolean.TRUE.equals(body.get("confirmEscalation"))) {
+                throw new ApiException(409, "Tick the box to confirm the highlighted changes first.");
+            }
+        }
         if (name == null || !NAME.matcher(name).matches()) {
             throw new ApiException(400, "Connection names may use letters, digits, '-' and '_' (at most 64 "
                     + "characters, starting with a letter or digit).");
@@ -432,7 +492,12 @@ final class UiApi {
         if (previousRef != null && !previousRef.equals(ref)) {
             forgetIfUnused(previousRef);
         }
-        return saved(name, listener.saved());
+        Map<String, String> problems = listener.saved();
+        if (proposal != null) {
+            proposals.finish(proposal.id(), new Proposals.Decision("approved", name, str(profile.get("access")),
+                    problems.get(name)));
+        }
+        return saved(name, problems);
     }
 
     /** The answer to a save: whether the running server could use the change. */
@@ -494,6 +559,14 @@ final class UiApi {
         return Map.of("status", approve ? "approved" : "rejected");
     }
 
+    /** The user said no to the agent's proposal {@code id}. */
+    synchronized Map<String, Object> rejectProposal(String id) throws ApiException {
+        if (proposals == null || !proposals.finish(id, Proposals.Decision.of("rejected"))) {
+            throw new ApiException(409, "This proposal is no longer open: it expired, or the agent replaced it.");
+        }
+        return Map.of("rejected", true);
+    }
+
     synchronized Map<String, Object> deleteConnection(String name) throws ApiException {
         doc.refresh();
         requireConfirmed();
@@ -538,8 +611,20 @@ final class UiApi {
         }
         audit.put("logSql", !Boolean.FALSE.equals(auditIn.get("logSql")));
         root.put("audit", audit);
-        // The setup section held only agentProposals, which is no longer used.
-        root.remove("setup");
+        if (body.containsKey("agentProposals")) {
+            Map<String, Object> setup = new LinkedHashMap<>(asMap(root.get("setup")));
+            // On by default, so only "off" is written down.
+            if (Boolean.FALSE.equals(body.get("agentProposals"))) {
+                setup.put("agentProposals", false);
+            } else {
+                setup.remove("agentProposals");
+            }
+            if (setup.isEmpty()) {
+                root.remove("setup");
+            } else {
+                root.put("setup", setup);
+            }
+        }
         save(root);
         listener.saved();
         return Map.of("saved", "settings");
@@ -569,6 +654,148 @@ final class UiApi {
             throw new ApiException(409, e.getMessage());
         }
         return client.describe();
+    }
+
+    // ---------------------------------------------------------------- proposals
+
+    private static final List<String> PROPOSAL_KEYS = List.of("description", "host", "port", "tunnel", "user",
+            "database", "access", "schemas", "denyTableData", "maskColumns", "sslMode", "allowPublicKeyRetrieval");
+
+    /**
+     * Records the agent's proposal for the user to review. Checks it the way a save would, so the
+     * agent hears about mistakes at once rather than the user.
+     */
+    synchronized Proposals.Pending propose(String name, String reason, Map<String, Object> fields) throws ApiException {
+        if (proposals == null) {
+            throw new ApiException(409, "Proposals are not available here.");
+        }
+        doc.refresh();
+        if (doc.loadError() != null) {
+            // Not the error itself: it may quote the file.
+            throw new ApiException(409, "The config file has a problem the user must fix first. Call open_setup so "
+                    + "they can see it.");
+        }
+        if (name == null || !NAME.matcher(name).matches()) {
+            throw new ApiException(400, "Connection names may use letters, digits, '-' and '_' (at most 64 "
+                    + "characters, starting with a letter or digit).");
+        }
+        Map<String, Object> saved = asMap(doc.connections().get(name));
+        boolean edit = doc.connections().containsKey(name);
+        Map<String, Object> before = edit ? describeConnection(name, saved) : new LinkedHashMap<>(Map.of("name", name));
+        Map<String, Object> after = new LinkedHashMap<>(before);
+        for (String key : PROPOSAL_KEYS) {
+            if (fields.containsKey(key)) {
+                after.put(key, fields.get(key));
+            }
+        }
+        // A tunnel replaces host and port; a host without a tunnel means connecting directly again.
+        String tunnel = str(fields.get("tunnel"));
+        if (tunnel != null && !tunnel.isBlank()) {
+            tunnel = tunnel.strip();
+            after.put("tunnel", tunnel);
+            after.remove("host");
+            after.remove("port");
+            if (!tunnel.equals(str(saved.get("tunnel")))) {
+                try {
+                    TunnelCommand.parse(tunnel).checkSuggested();
+                } catch (IllegalArgumentException e) {
+                    throw new ApiException(400, e.getMessage());
+                }
+            }
+        } else if (fields.containsKey("tunnel") || fields.containsKey("host")) {
+            after.remove("tunnel");
+        }
+        // Flags that the proposed access level does not allow go, as they do in the form.
+        String access = Objects.toString(after.get("access"), "read-only");
+        if (!"ddl".equals(access)) {
+            after.remove("allowDrop");
+        }
+        if ("read-only".equals(access)) {
+            after.remove("allowCall");
+        } else {
+            after.remove("requireReadOnlyGrants");
+        }
+        if (!edit) {
+            after.put("password", describeSecret(null));
+        }
+        String ref = saved.get("password") == null ? null : String.valueOf(saved.get("password"));
+        ConnectionProfile proposed = toProfile(name, profileMap(after, ref));
+        ConnectionProfile current = edit ? toProfile(name, saved) : null;
+
+        List<Map<String, Object>> changes = new ArrayList<>();
+        boolean addressChanged = false;
+        boolean escalates = false;
+        for (String key : PROPOSAL_KEYS) {
+            Object from = current == null ? null : value(current, key);
+            Object to = value(proposed, key);
+            if (current != null && Objects.equals(from, to) || current == null && !fields.containsKey(key)) {
+                continue;
+            }
+            String flag = null;
+            if (key.equals("tunnel") && to != null) {
+                // It runs on the user's computer: always shown, always needs the tick.
+                flag = "command";
+                escalates = true;
+                addressChanged |= edit;
+            } else if (edit && List.of("host", "port", "user", "tunnel").contains(key)) {
+                flag = "address";
+                addressChanged = true;
+            } else if (escalates(key, current, proposed)) {
+                flag = "escalation";
+                escalates = true;
+            }
+            Map<String, Object> change = new LinkedHashMap<>();
+            change.put("field", key);
+            change.put("from", from);
+            change.put("to", to);
+            change.put("flag", flag);
+            changes.add(change);
+        }
+        if (edit && changes.isEmpty()) {
+            throw new ApiException(400, "That is how connection '" + name + "' is set up already.");
+        }
+        return proposals.add(name, edit, after, reason, changes, addressChanged, escalates);
+    }
+
+    /** A setting as the review shows it. */
+    private static Object value(ConnectionProfile p, String key) {
+        return switch (key) {
+            case "description" -> p.description();
+            case "host" -> p.hasTunnel() ? null : p.host();
+            case "port" -> p.hasTunnel() ? null : p.port();
+            case "tunnel" -> p.tunnel();
+            case "user" -> p.user();
+            case "database" -> p.database();
+            case "access" -> p.access().configName();
+            case "schemas" -> p.schemas();
+            case "denyTableData" -> p.denyTableData();
+            case "maskColumns" -> p.maskColumns();
+            case "sslMode" -> p.sslMode().name();
+            case "allowPublicKeyRetrieval" -> p.allowPublicKeyRetrieval();
+            default -> throw new IllegalArgumentException(key);
+        };
+    }
+
+    /** Whether the change gives the agent more than it had, or makes the login easier to intercept. */
+    private static boolean escalates(String key, ConnectionProfile before, ConnectionProfile after) {
+        return switch (key) {
+            case "access" -> before == null ? after.access() != io.github.culinablaz.mysqlmcp.config.AccessLevel.READ_ONLY
+                    : after.access().ordinal() > before.access().ordinal();
+            case "schemas" -> before != null && !before.schemas().isEmpty()
+                    && (after.schemas().isEmpty() || !lower(before.schemas()).containsAll(lower(after.schemas())));
+            // Taking a table or a mask away lets the agent read values it could not; adding one only narrows.
+            case "denyTableData" -> before != null
+                    && !lower(after.denyTableData()).containsAll(lower(before.denyTableData()));
+            case "maskColumns" -> before != null && !lower(after.maskColumns()).containsAll(lower(before.maskColumns()));
+            case "sslMode" -> before == null ? after.sslMode() == SslMode.DISABLED
+                    : after.sslMode().ordinal() < before.sslMode().ordinal();
+            case "allowPublicKeyRetrieval" -> after.allowPublicKeyRetrieval();
+            default -> false;
+        };
+    }
+
+    private static List<String> lower(List<String> items) {
+        return items.stream().map(s -> s.toLowerCase(Locale.ROOT)).toList();
     }
 
     /**

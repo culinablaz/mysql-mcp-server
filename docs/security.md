@@ -16,9 +16,9 @@ This server takes a different stance:
 - **Fail closed.** A statement the server cannot read with certainty is refused, even when it is
   harmless. Some valid SQL is refused; that is the price.
 - **The agent never holds the keys.** It sees connection names, never the host, port, user, password
-  or JDBC URL, and it cannot approve its own changes.
-- **You decide, the agent suggests.** The agent may suggest blocked tables or masks in the chat; only
-  you can add a connection or change its settings, in the setup page.
+  or JDBC URL, and it cannot approve its own proposals or changes.
+- **You decide, the agent suggests.** The agent may propose a connection, blocked tables or masks;
+  nothing takes effect until you approve it in the setup page.
 - **No row is read to decide what is private.** The privacy review works from names, types and
   comments only.
 
@@ -117,12 +117,13 @@ similar). Without that, a histogram in `information_schema.COLUMN_STATISTICS` or
 ## Privacy review
 
 The agent can look for secrets from names, types and comments only, without reading a row, and
-suggest blocked tables and masks for you to add. It catches what fixed name lists miss: a
+propose blocked tables and masks for you to approve. It catches what fixed name lists miss: a
 key-value table (`cfg_key`, `cfg_val`) whose values are API keys, another system's connection
 settings, a JSON `config` column, recovery codes.
 
 - When a connection has nothing masked or blocked, `list_connections` tells the agent to offer the
   review before it reads tables that may hold secrets.
+- After you approve a new connection the agent proposed, it is told to offer the review.
 - At any time, run the `review_privacy` prompt from your editor (in Claude Code,
   `/mcp__mysql__review_privacy <connection>`).
 
@@ -131,8 +132,7 @@ The agent lists every column in one `search_objects` call and starts from a set 
 `*pin*`, `*otp*` and a few more). For each it checks what the pattern matches in this schema, narrows
 the ones that are too wide (`*token*` would also mask `prompt_tokens`) and drops the ones that match
 nothing. Then it looks for what names miss: credential and settings tables, key-value tables, config
-blobs. It shows you a table of findings and gives you the ones you pick as two lists to paste into the
-setup page; only you can apply them.
+blobs. It shows you a table of findings and sends the ones you pick through `propose_connection`.
 Personal data (email, phone, IBAN) is listed for you to decide, not masked by default.
 
 ## Approving changes
@@ -154,7 +154,7 @@ changes no rows runs without asking.
 
 Where the question appears:
 
-1. In the setup window, when a browser can be opened.
+1. In the setup window (the same pop-up as for agent proposals), when a browser can be opened.
 2. Otherwise in the editor's own dialog, through MCP elicitation, when the client supports it
    (Claude Code does). Accept runs the change, decline stops it.
 3. Otherwise nowhere, and the change is refused. Nothing runs without an answer.
@@ -168,7 +168,7 @@ full time.
 
 For runs where nobody watches (scripts, CI, headless agents), set `confirmChanges: false` on that
 connection: changes then run at once, within the connection's limits. The setup page has a checkbox
-for it. The agent cannot turn it off.
+for it. Agent proposals cannot turn it off.
 
 ## The setup page
 
@@ -184,19 +184,27 @@ Only you, on this computer, can use it:
 - No response ever contains a saved password.
 - It stops when you click Close, press Ctrl+C, or leave it idle for 30 minutes.
 
-**The agent never gets the link.** When the agent opens the page (`open_setup`, or a change waiting
-for approval), the server opens the browser itself with a fresh one-time code and never logs it or
-returns it, so the agent cannot sign in and approve its own change.
+**The agent never gets the link.** When the agent opens the page (`open_setup`, or a proposal), the
+server opens the browser itself with a fresh one-time code and never logs it or returns it, so the
+agent cannot sign in and approve its own proposal.
 
 **A saved password only goes to the address it was saved for.** When the host, port, tunnel command
-or user of a connection changes, in the form or in the file, the password must be typed again, so a
-saved password is never sent to another server.
+or user of a connection changes, in a proposal or by hand, the password must be typed again, so a
+proposal cannot send a saved password to another server.
 
-**The agent cannot fill in the form.** The page only ever saves what you typed. An agent that edits
-the config file instead gets nothing new until you confirm the edit (see below).
+**Proposals are on by default** because they change nothing by themselves: each one waits for you in
+the setup window. Without them, agents asked to add a connection edited the config file directly
+(2 of 5 test runs). `setup.agentProposals: false` turns them off.
 
-**Tunnel output never reaches the agent.** It goes to the log and the setup page, since it can name
-hosts and pods.
+**Proposals are limited to the form.** A proposal cannot carry a password, turn off approval of
+changes, or set anything the form does not have. Changes that give the agent more (higher access,
+more databases, fewer blocked tables or masks, weaker TLS, public key retrieval, a tunnel command) are
+highlighted and need your tick before you can test or save. A proposed tunnel can only be
+`kubectl`/`oc port-forward`, `ssh -N -L`, `cloud-sql-proxy` or `aws ssm start-session` with their
+usual options (no paths, no `ProxyCommand`, no remote commands; `--kubeconfig` only for a file in
+`~/.kube`, since a kubeconfig can run programs); it is shown word for word, and
+neither Test nor Save runs it until you tick the box. Tunnel output goes to the log and the setup
+page, never to the agent, since it can name hosts and pods.
 
 ## Edits to the config file
 

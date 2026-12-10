@@ -10,7 +10,7 @@ import io.modelcontextprotocol.spec.McpSchema;
  * How the agent finds the columns and tables that hold secrets or personal data, from their names,
  * types and comments only. The server has no built-in list of what to mask: every schema names things
  * differently, so the agent starts from common patterns, checks what each one catches here, and
- * suggests the result to the user, who applies what they want in the setup page.
+ * proposes the result for the user to approve.
  */
 public final class PrivacyReview {
 
@@ -48,9 +48,10 @@ public final class PrivacyReview {
                 + "since many tasks need it.\n"
                 + "5. Show the user a table: table or column, why, suggested action (block rows or mask column), and "
                 + "for each pattern the columns it matches. Ask which to apply.\n"
-                + "6. Give the user the chosen entries as two lists, ready to paste into the setup page: tables whose "
-                + "rows to block, and columns to mask. Each list replaces the current one, so include the entries "
-                + "from step 1. Then call open_setup; only the user can apply them.\n"
+                + "6. Apply the chosen ones with propose_connection (name " + connection + ", denyTableData, "
+                + "maskColumns). Each list replaces the current one, so include the entries from step 1. The user "
+                + "approves it in the setup page. Without propose_connection, give the user the lists to paste into "
+                + "the setup page.\n"
                 + "Masks match column names in every table, never table.column. For credentials of other systems, "
                 + "also suggest a database account without SELECT on those tables.";
     }
@@ -60,7 +61,7 @@ public final class PrivacyReview {
         McpSchema.Prompt prompt = McpSchema.Prompt.builder(PROMPT)
                 .title("Review a connection for sensitive data")
                 .description("Find columns and tables that hold secrets or personal data, from names and types only, "
-                        + "and suggest masks or blocked tables for you to add.")
+                        + "and propose masks or blocked tables for you to approve.")
                 .arguments(List.of(McpSchema.PromptArgument.builder("connection")
                         .description("Connection name").required(true).build()))
                 .build();

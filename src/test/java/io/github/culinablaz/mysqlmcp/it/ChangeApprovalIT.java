@@ -41,7 +41,17 @@ class ChangeApprovalIT {
         SqlAction meanwhile = () -> { };
 
         @Override
+        public boolean proposalsEnabled() {
+            return false;
+        }
+
+        @Override
         public String open() throws UnavailableException {
+            throw new UnavailableException("not here");
+        }
+
+        @Override
+        public Answer propose(Proposal proposal, Consumer<String> progress) throws UnavailableException {
             throw new UnavailableException("not here");
         }
 
