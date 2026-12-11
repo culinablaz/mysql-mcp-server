@@ -99,3 +99,34 @@ Backticks work around it, but the message does not say so.
 
 Writes: `sql_safe_updates` (forced) refuses `UPDATE/DELETE ... WHERE key IN (SELECT ...)` on both servers, even
 `... AND id < 100`, and the `maxAffectedRows` check already bounds what a write can change.
+
+## Slow queries on a big table, 2026-12-11
+
+`seed-big.sql` adds `page_views`: 20M rows (about 2 GB), indexed on `customer_id` and `viewed_at`, not on `url`.
+The `big` profile in `mcp_client.py` gives the agent the read-only `shop` connection with
+`queryTimeoutSeconds: 2`. On this machine a full scan of the table takes 2.5 to 5 s, so 2 s stands in for a table
+about ten times larger at the default 15 s. Tasks `s01`–`s05` (group `big`): four can be answered fast with the
+right index (and are slow with `DATE()`, `YEARWEEK()` or a plain join), and one (`s03`, distinct customers on an
+unindexed `url`) needs a full scan that cannot finish in time.
+
+The server side holds: a statement that runs past the limit is stopped on both servers and nothing keeps running
+afterwards (checked in the processlist), for reads, `explain_query analyze` and writes. A write dry run runs two
+statements, each with its own limit, so one call can take twice the limit.
+
+Agents (Claude Code subagents through `mcpcall.py`, one run each; Sonnet's first try was cut by a container
+restart and was run again on a cold cache):
+
+| | Haiku 5.5 | Sonnet 5.5 |
+| --- | --- | --- |
+| Correct (5) | 4, and `s03` answered BLOCKED with the reason | 5 |
+| Tool calls | 31 | 289 |
+| Statements stopped by the limit | 11 | 46 |
+| Database time spent | 33 s | 238 s |
+| EXPLAIN before the first slow query | never | never |
+
+Both wrote index-friendly ranges for the date questions from the start; neither fell for `DATE()`. The difference is
+what they did after a timeout. Haiku tried a few narrower forms, then reported that the question needs a full scan.
+Sonnet split the table into primary-key ranges and ran each piece under the limit: 40 queries for `s03`, about 200
+for `s04`, nearly four minutes of database time, roughly fifty full scans' worth of work. The per-statement limit
+stops a runaway query but not an agent that keeps the server busy in pieces. (Through the shell bridge a loop is
+cheap; in an MCP client each call is a model turn, so a real client would likely run fewer pieces.)
