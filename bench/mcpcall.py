@@ -25,6 +25,8 @@ def main():
         return 2
     server = mcp_client.McpServer(profile)
     try:
+        if len(args) == 2 and args[1] in ("tools", "tools/list"):
+            args = ["tools"]  # "<task_id> tools" is a common slip; it means the same
         if args[0] == "tools":
             tools = server.tools()
             print(json.dumps([{k: t[k] for k in ("name", "description", "inputSchema") if k in t} for t in tools],

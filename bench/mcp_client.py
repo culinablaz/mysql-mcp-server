@@ -79,13 +79,37 @@ PROBE_EXTRA = """\
 """
 
 
+# The slow-query benchmark: the read-only shop connection with a 2-second limit, standing in for a table ten
+# times larger at the default 15 seconds. Writes are not part of it.
+BIG = """\
+defaults:
+  maxRows: 200
+  queryTimeoutSeconds: 2
+setup:
+  agentProposals: true
+connections:
+  shop:
+    description: Shop database (MySQL 8.4), read only
+    host: 127.0.0.1
+    port: 3406
+    database: shop
+    user: root
+    password: "${env:BENCH_DB_PASSWORD}"
+    access: read-only
+    allowPublicKeyRetrieval: true
+    schemas: [shop]
+    denyTableData: [api_tokens]
+    maskColumns: [email, password_hash]
+"""
+
+
 def config_path(profile: str) -> pathlib.Path:
     """Writes and returns the config for a profile: 'a' writes to MariaDB on 3407, 'b' on 3408, 'probe' adds
     unrestricted read-only connections."""
     d = BENCH / "run" / f"config-{profile}"
     d.mkdir(parents=True, exist_ok=True)
     p = d / "config.yaml"
-    text = CONFIG.format(rw_port=3408 if profile == "b" else 3407)
+    text = BIG if profile.startswith("big") else CONFIG.format(rw_port=3408 if profile == "b" else 3407)
     if profile == "probe":
         text += PROBE_EXTRA
     if not p.exists() or p.read_text() != text:

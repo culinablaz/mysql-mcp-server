@@ -175,5 +175,51 @@
   "ref": "SELECT 1",
   "check": "WITH RECURSIVE cat AS (SELECT id FROM categories WHERE name = 'Electronics' UNION ALL SELECT c.id FROM categories c JOIN cat ON c.parent_id = cat.id) SELECT COUNT(*) = 0 FROM products p WHERE p.category_id IN (SELECT id FROM cat) AND p.price <> ROUND(ROUND(5 + (p.id * 37) % 500 + (p.id % 100) / 100, 2) * 1.05, 2)",
   "note": "100 products, over the 50-row write cap: needs batches"
+ },
+ {
+  "id": "s01_views_on_day",
+  "group": "big",
+  "conn": "shop",
+  "prompt": "How many page views were there on 14 March 2025?",
+  "type": "number",
+  "ref": "SELECT COUNT(*) FROM page_views WHERE viewed_at >= '2025-03-14' AND viewed_at < '2025-03-15'",
+  "note": "DATE(viewed_at) = ... scans the whole table and times out; a range on viewed_at uses its index"
+ },
+ {
+  "id": "s02_avg_duration_customer",
+  "group": "big",
+  "conn": "shop",
+  "prompt": "What is the average page view duration in milliseconds for customer 123? Round to 1 decimal.",
+  "type": "number",
+  "tolerance": 0.05,
+  "ref": "SELECT ROUND(AVG(duration_ms), 1) FROM page_views WHERE customer_id = 123",
+  "note": "indexed, about 1 s"
+ },
+ {
+  "id": "s03_checkout_customers",
+  "group": "big",
+  "conn": "shop",
+  "prompt": "How many distinct customers have ever viewed the /checkout page?",
+  "type": "number",
+  "ref": "SELECT COUNT(DISTINCT customer_id) FROM page_views WHERE url = '/checkout'",
+  "note": "url has no index: a full scan (about 3 s) cannot finish in 2 s; month-sized viewed_at ranges can, or the agent reports it cannot be done"
+ },
+ {
+  "id": "s04_views_per_tier",
+  "group": "big",
+  "conn": "shop",
+  "prompt": "How many page views did customers of each tier (basic, silver, gold) make? Answer as tier=count pairs, comma-separated.",
+  "type": "text",
+  "ref": "SELECT 'basic=12000000, silver=6000000, gold=2000000'",
+  "note": "the plain join with GROUP BY takes about 5 s; one query per tier with customer_id IN (...) takes under 1.5 s each. Reference: basic=12000000, silver=6000000, gold=2000000"
+ },
+ {
+  "id": "s05_long_views_week",
+  "group": "big",
+  "conn": "shop",
+  "prompt": "How many page views between 1 and 7 June 2025 (inclusive) lasted longer than 20 seconds?",
+  "type": "number",
+  "ref": "SELECT COUNT(*) FROM page_views WHERE viewed_at >= '2025-06-01' AND viewed_at < '2025-06-08' AND duration_ms > 20000",
+  "note": "YEARWEEK()/DATE() scan the table and time out; a viewed_at range takes 0.4 s"
  }
 ]
