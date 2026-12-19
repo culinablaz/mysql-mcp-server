@@ -35,7 +35,7 @@ This server takes a different stance:
 | 7 | Resource limits | `max_execution_time` on MySQL or `max_statement_time` on MariaDB, JDBC query timeout, short lock waits, row limit, cell size limit, response size limit. |
 | 8 | Data reach | Per-connection `schemas` allowlist, tables whose rows are blocked (`denyTableData`), and masked columns (`maskColumns`). |
 | 9 | Your approval | Writes and schema changes wait for your answer, with the rows before and after. So do edits to the config file made outside the setup page that give the agent more. |
-| 10 | Audit log | One JSON line per call. |
+| 10 | Audit log | One JSON line per call, rotated at 10 MB with three older files kept. |
 
 ## Statement policy
 

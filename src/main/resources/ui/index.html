@@ -195,7 +195,7 @@
         <div class="set-group">
           <div class="set-label"><h3>Audit log</h3><p>One JSON line per tool call.</p></div>
           <wa-card>
-            <div class="set-row"><div><strong>Write the audit log</strong><p>One line per tool call.</p></div><wa-switch id="s-auditEnabled" aria-label="Write the audit log"></wa-switch></div>
+            <div class="set-row"><div><strong>Write the audit log</strong><p>One line per tool call. Older lines are dropped once the log passes about 40 MB.</p></div><wa-switch id="s-auditEnabled" aria-label="Write the audit log"></wa-switch></div>
             <wa-divider></wa-divider>
             <div class="set-row"><div><strong>Include the SQL text</strong><p>Values in the SQL are logged as written.</p></div><wa-switch id="s-logSql" aria-label="Include the SQL text"></wa-switch></div>
             <wa-divider></wa-divider>

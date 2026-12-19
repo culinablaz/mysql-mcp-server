@@ -178,6 +178,10 @@ One JSON line per tool call, in `audit.file` (created readable by its owner only
 `outcome` is `ok`, `rejected` (by the policy) or `error`. Set `logSql: false` to leave the SQL out, or
 `enabled: false` to turn the log off.
 
+The file does not grow without limit: at 10 MB it becomes `audit.jsonl.1`, and the three most recent
+older files are kept (`.1` to `.3`), so the log takes at most about 40 MB. With `logSql` on, the lines
+hold the statements as the agent wrote them, including any names or values typed into a `WHERE`.
+
 ## Command line
 
 | Flag | Meaning |
