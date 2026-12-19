@@ -36,7 +36,7 @@ every statement before it runs, and asks you before anything changes.
    Without Homebrew, you need Java 21 or newer. Download `mysql-mcp-server-<version>.jar` from the
    [latest release](https://github.com/culinablaz/mysql-mcp-server/releases/latest) and put it somewhere
    it can stay, such as `~/tools/mysql-mcp-server.jar`, since your editors will start it from there.
-   To build it yourself instead (Maven 3.9), run `mvn -q package -DskipITs`; the jar is
+   To build it yourself instead, run `./mvnw -q package -DskipITs`; the jar is
    `target/mysql-mcp-server.jar`.
 
 2. **Open the setup page:**
@@ -110,16 +110,20 @@ the design choices behind them, and where the protection ends.
   audit log, command-line flags
 - [Tools](docs/tools.md): every tool's inputs and results
 - [Security design](docs/security.md): the layers, the statement policy, masks, approvals, limits
-- [Contributing](CLAUDE.md): build, code layout and the rules every change must keep
+- [Changelog](CHANGELOG.md): what changed in each version
+- [Contributing](CONTRIBUTING.md): reporting, building, and the rules every change must keep
+- [Reporting a vulnerability](SECURITY.md)
 
 ## Status
 
 A local server over stdio (MCP 2025-11-25, official MCP Java SDK 2.1, no framework). A remote mode
-over Streamable HTTP, where the credentials live on another machine, is planned. To build and run the
-full test suite (it starts MySQL and MariaDB with Testcontainers when Docker is available):
+over Streamable HTTP, where the credentials live on another machine, is planned. It is developed on macOS
+and tested on Linux; Windows is untested. Versions before 1.0 may change the config format, and the
+[changelog](CHANGELOG.md) says when one does. To build and run the full test suite (it starts MySQL and
+MariaDB with Testcontainers when Docker is available):
 
 ```bash
-mvn -q verify
+./mvnw -q verify
 ```
 
 ## License

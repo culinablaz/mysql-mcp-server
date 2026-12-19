@@ -8,6 +8,9 @@ README.md is the project's front page: what it is, quick start, links. The detai
 
 ## Build and test
 
+`./mvnw` is the Maven wrapper (it downloads Maven 3.9); plain `mvn` works the same. A change a user can see
+also gets a line under *Unreleased* in `CHANGELOG.md`.
+
 While working, run only the tests for what you changed:
 
 ```bash
