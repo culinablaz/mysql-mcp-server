@@ -50,6 +50,7 @@ defaults:
   queryTimeoutSeconds: 15  # per statement; agents see it in list_connections
   lockWaitTimeoutSeconds: 5
   maxAffectedRows: 1000     # writes that change more rows are rolled back
+  maxApprovedQueryTimeoutSeconds: 300  # a read that hits the time limit asks you to let it run this long; 0: never ask
 audit:
   file: ~/.local/state/mysql-mcp-server/audit.jsonl
   logSql: true

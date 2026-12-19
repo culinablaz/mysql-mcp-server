@@ -29,6 +29,7 @@ import io.github.culinablaz.mysqlmcp.exec.QueryExecutor;
 import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 /** The read path against real MySQL 8.0 and 8.4 servers. */
@@ -259,6 +260,54 @@ class ReadPathIT {
             assertThat(text(result)).contains("ran longer than 1 seconds", "do not split it");
             assertThat(text(tools.call("list_connections"))).contains("\"queryTimeoutSeconds\":1");
             assertThat(seconds).isLessThan(10);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void aQueryThatHitsTheLimitMayRunLongerWithTheUsersApproval(Server server) {
+        // Tens of millions of rows: several seconds, past the 1-second limit and well inside the approved 120.
+        String slow = "SELECT COUNT(*) FROM numbers a, numbers b, numbers c WHERE a.label < b.label AND c.n <= 250";
+        Limits limits = new Limits(50, 1000, 64, 1, 1, 1000, 120);
+        ChangeApprovalIT.FakeUser user = new ChangeApprovalIT.FakeUser();
+        try (ToolHarness tools = new ToolHarness(user, readOnly(server, limits))) {
+            user.answer = new SetupHost.Approval("rejected", "not now");
+            CallToolResult declined = tools.call("run_query", "connection", "ro", "sql", slow);
+            assertThat(declined.isError()).isTrue();
+            assertThat(text(declined)).contains("chose not to let it run longer", "not now", "Do not split it");
+            assertThat(user.shown).hasSize(1);
+            SetupHost.Change asked = user.shown.get(0);
+            assertThat(asked.runSeconds()).isEqualTo(120);
+            assertThat(asked.longRead()).isTrue();
+            assertThat(asked.warning()).contains("1-second limit");
+            assertThat(asked.previewText()).contains("about", "rows");
+
+            user.answer = new SetupHost.Approval("approved", null);
+            CallToolResult approved = tools.call("run_query", "connection", "ro", "sql", slow);
+            assertThat(approved.isError()).isFalse();
+            assertThat(text(approved)).contains("approved one run of up to 120 seconds");
+            assertThat(rows(approved)).hasSize(1);
+
+            // The longer limit was for that run only.
+            user.shown.clear();
+            user.answer = new SetupHost.Approval("rejected", null);
+            assertThat(tools.call("run_query", "connection", "ro", "sql", slow).isError()).isTrue();
+            assertThat(user.shown).hasSize(1);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void anApprovedRunStillStopsAtTheLongerLimit(Server server) {
+        Limits limits = new Limits(50, 1000, 64, 1, 1, 1000, 2);
+        ChangeApprovalIT.FakeUser user = new ChangeApprovalIT.FakeUser();
+        try (ToolHarness tools = new ToolHarness(user, readOnly(server, limits))) {
+            long start = System.nanoTime();
+            CallToolResult result = tools.call("run_query", "connection", "ro", "sql",
+                    "SELECT COUNT(*) FROM numbers a, numbers b, numbers c WHERE a.label < b.label");
+            assertThat(result.isError()).isTrue();
+            assertThat(text(result)).contains("up to 2 seconds", "stopped again");
+            assertThat((System.nanoTime() - start) / 1_000_000_000).isLessThan(15);
         }
     }
 

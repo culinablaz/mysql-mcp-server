@@ -54,12 +54,18 @@ public final class QueryExecutor {
     /** Runs a classified read and returns its rows. */
     public QueryResult query(ProfileRuntime runtime, Classification c, int maxRows)
             throws SQLException, ConnectionUnavailableException {
+        return query(runtime, c, maxRows, runtime.profile().limits());
+    }
+
+    /** Runs a classified read under {@code limits}: the connection's, or with a run time the user approved. */
+    public QueryResult query(ProfileRuntime runtime, Classification c, int maxRows, Limits limits)
+            throws SQLException, ConnectionUnavailableException {
         // A plan is one long text cell (FORMAT=TREE or JSON): only the response size limit cuts it.
         ResultReader reader = c.kind() == StatementKind.EXPLAIN ? reader(runtime.profile(), maxRows,
                 runtime.profile().limits().maxResponseBytes()) : reader(runtime.profile(), maxRows);
-        return inReadTransaction(runtime, connection -> {
+        return inRolledBackTransaction(runtime, true, limits, connection -> {
             try (Statement s = connection.createStatement()) {
-                prepare(s, runtime.profile().limits());
+                prepare(s, limits);
                 s.setMaxRows(maxRows + 1);
                 long start = System.nanoTime();
                 if (!s.execute(c.sql())) {
@@ -107,8 +113,14 @@ public final class QueryExecutor {
 
     private <T> T inRolledBackTransaction(ProfileRuntime runtime, boolean readOnly, ReadWork<T> work)
             throws SQLException, ConnectionUnavailableException {
+        return inRolledBackTransaction(runtime, readOnly, runtime.profile().limits(), work);
+    }
+
+    private <T> T inRolledBackTransaction(ProfileRuntime runtime, boolean readOnly, Limits limits, ReadWork<T> work)
+            throws SQLException, ConnectionUnavailableException {
         try (Connection connection = runtime.borrow()) {
-            SessionGuard.apply(connection, runtime.profile().limits(), readOnly, runtime.flavor());
+            // Every borrow sets the session limits again, so a longer approved limit ends with this call.
+            SessionGuard.apply(connection, limits, readOnly, runtime.flavor());
             try (Statement s = connection.createStatement()) {
                 s.execute(readOnly ? "START TRANSACTION READ ONLY" : "START TRANSACTION");
             }

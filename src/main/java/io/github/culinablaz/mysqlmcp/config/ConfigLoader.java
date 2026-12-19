@@ -37,7 +37,7 @@ public final class ConfigLoader {
     private static final Set<String> ROOT_KEYS = Set.of("defaults", "audit", "setup", "connections");
     private static final Set<String> SETUP_KEYS = Set.of("agentProposals");
     private static final Set<String> LIMIT_KEYS = Set.of("maxRows", "maxCellChars", "maxResponseKb",
-            "queryTimeoutSeconds", "lockWaitTimeoutSeconds", "maxAffectedRows");
+            "queryTimeoutSeconds", "lockWaitTimeoutSeconds", "maxAffectedRows", "maxApprovedQueryTimeoutSeconds");
     private static final Set<String> AUDIT_KEYS = Set.of("enabled", "file", "logSql");
     private static final Set<String> PROFILE_KEYS = union(LIMIT_KEYS, Set.of("description", "host", "port",
             "database", "user", "password", "access", "allowDrop", "allowCall", "confirmChanges", "sslMode",
@@ -256,7 +256,8 @@ public final class ConfigLoader {
                 optInt(node, "maxResponseKb", path, base.maxResponseKb(), 1, 10_240),
                 optInt(node, "queryTimeoutSeconds", path, base.queryTimeoutSeconds(), 1, 3_600),
                 optInt(node, "lockWaitTimeoutSeconds", path, base.lockWaitTimeoutSeconds(), 1, 3_600),
-                optInt(node, "maxAffectedRows", path, base.maxAffectedRows(), 1, 10_000_000));
+                optInt(node, "maxAffectedRows", path, base.maxAffectedRows(), 1, 10_000_000),
+                optInt(node, "maxApprovedQueryTimeoutSeconds", path, base.maxApprovedQueryTimeoutSeconds(), 0, 3_600));
     }
 
     private static AuditConfig audit(JsonNode node) throws ConfigException {

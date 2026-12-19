@@ -280,8 +280,10 @@ function renderConnections() {
 
   $('#change-banner').hidden = !state.change;
   if (state.change) {
-    $('#change-banner-text').textContent = 'Your agent is waiting for your approval of ' + article(state.change.statementType) + ' ' + state.change.statementType
-      + ' on “' + state.change.connection + '”.';
+    $('#change-banner-text').textContent = state.change.runSeconds > 0
+      ? 'A query on “' + state.change.connection + '” ran too long. Your agent is waiting for you to say whether it may run longer.'
+      : 'Your agent is waiting for your approval of ' + article(state.change.statementType) + ' ' + state.change.statementType
+        + ' on “' + state.change.connection + '”.';
   }
   $('#proposal-banner').hidden = !state.proposal;
   if (state.proposal) {
@@ -533,7 +535,7 @@ async function editorAction(c, action, btn, extra) {
 
 // ------------------------------------------------------------------ settings
 
-const LIMIT_KEYS = ['maxRows', 'queryTimeoutSeconds', 'maxCellChars', 'maxResponseKb', 'lockWaitTimeoutSeconds', 'maxAffectedRows'];
+const LIMIT_KEYS = ['maxRows', 'queryTimeoutSeconds', 'maxCellChars', 'maxResponseKb', 'lockWaitTimeoutSeconds', 'maxAffectedRows', 'maxApprovedQueryTimeoutSeconds'];
 
 function renderSettings() {
   for (const [k, v] of Object.entries(state.defaults)) {
@@ -1062,15 +1064,19 @@ function renderChange(d) {
     return;
   }
   $('#change-result').hidden = true;
-  $('#change-title').textContent = 'Approve a change';
-  $('#change-sub').textContent = 'Your agent wants to run this ' + d.statementType + ' on connection “' + d.connection
-    + '”. It runs only if you say so.';
+  const longRead = d.runSeconds > 0;
+  $('#change-title').textContent = longRead ? 'Let a slow query run longer?' : 'Approve a change';
+  $('#change-sub').textContent = longRead
+    ? 'Your agent’s query on connection “' + d.connection + '” hit the time limit. It reads only, but a long query keeps the database busy.'
+    : 'Your agent wants to run this ' + d.statementType + ' on connection “' + d.connection + '”. It runs only if you say so.';
   const n = d.affectedRows;
   const p = d.preview;
   const kind = p && p.kind;
   const [did, does] = kind === 'delete' ? ['deleted', 'deletes'] : kind === 'insert' ? ['added', 'adds'] : ['changed', 'changes'];
-  $('#change-count').textContent = n < 0 ? 'It runs only if you approve.' : 'A trial run ' + did + ' ' + n + (n === 1 ? ' row' : ' rows')
+  $('#change-count').textContent = longRead ? 'If you approve, it runs once more, for up to ' + d.runSeconds + ' seconds.'
+    : n < 0 ? 'It runs only if you approve.' : 'A trial run ' + did + ' ' + n + (n === 1 ? ' row' : ' rows')
     + ' and was rolled back. If you approve, it runs for real, and only if it still ' + does + ' exactly ' + n + '.';
+  $('#change-warning').setAttribute('variant', longRead ? 'warning' : 'danger');
   $('#change-warning').hidden = !d.warning;
   $('#change-warning-text').textContent = d.warning || '';
   renderStats(d);
@@ -1102,6 +1108,7 @@ function renderStats(d) {
     const changed = p.columns.filter((c, i) => !keys.has(c) && p.rows.some(r => r.before && r.after && !same(r.before[i], r.after[i])));
     out.push(stat('Columns changed', String(changed.length), changed.join(', ')));
   }
+  if (d.runSeconds > 0) out.push(stat('Longest run', d.runSeconds + ' s', 'if you approve'));
   out.push(stat('Connection', d.connection, d.statementType, true));
   $('#change-stats').replaceChildren(...out);
 }

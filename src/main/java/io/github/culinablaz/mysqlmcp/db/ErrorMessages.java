@@ -28,6 +28,12 @@ public final class ErrorMessages {
     private ErrorMessages() {
     }
 
+    /** Whether {@code e} says the statement ran past the time limit. */
+    public static boolean isTimeout(SQLException e) {
+        int code = e.getErrorCode();
+        return e instanceof SQLTimeoutException || code == 3024 || code == 1969; // 1969: MariaDB max_statement_time
+    }
+
     /** A message for a failed tool call on {@code profile}. */
     public static String describe(SQLException e, ConnectionProfile profile) {
         if (e.getCause() instanceof ConnectionUnavailableException unavailable) {
@@ -42,7 +48,7 @@ public final class ErrorMessages {
         }
         int code = e.getErrorCode();
         String message;
-        if (e instanceof SQLTimeoutException || code == 3024 || code == 1969) { // 1969: MariaDB max_statement_time
+        if (isTimeout(e)) {
             int limit = profile.limits().queryTimeoutSeconds();
             message = "The statement ran longer than " + limit + " seconds and was stopped. Narrow it with an "
                     + "indexed WHERE or LIMIT, or check the plan with explain_query. If the answer needs a full scan, "

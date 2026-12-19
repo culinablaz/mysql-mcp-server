@@ -208,6 +208,7 @@
             <div class="limits">
               <wa-input type="number" label="Max rows per query" id="s-maxRows" min="1" max="10000"></wa-input>
               <wa-input type="number" label="Query timeout" hint="seconds" id="s-queryTimeoutSeconds" min="1" max="3600"></wa-input>
+              <wa-input type="number" label="Longest run I can approve" hint="seconds; a query that hits the timeout asks you first. 0: never ask" id="s-maxApprovedQueryTimeoutSeconds" min="0" max="3600"></wa-input>
               <wa-input type="number" label="Max text per cell" hint="characters" id="s-maxCellChars" min="10"></wa-input>
               <wa-input type="number" label="Max response size" hint="KB" id="s-maxResponseKb" min="1" max="10240"></wa-input>
               <wa-input type="number" label="Lock wait timeout" hint="seconds" id="s-lockWaitTimeoutSeconds" min="1" max="3600"></wa-input>
