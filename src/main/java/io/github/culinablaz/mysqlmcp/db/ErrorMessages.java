@@ -43,8 +43,12 @@ public final class ErrorMessages {
         int code = e.getErrorCode();
         String message;
         if (e instanceof SQLTimeoutException || code == 3024 || code == 1969) { // 1969: MariaDB max_statement_time
-            message = "The statement ran longer than " + profile.limits().queryTimeoutSeconds()
-                    + " seconds and was stopped. Narrow it with WHERE or LIMIT, or check the plan with explain_query.";
+            int limit = profile.limits().queryTimeoutSeconds();
+            message = "The statement ran longer than " + limit + " seconds and was stopped. Narrow it with an "
+                    + "indexed WHERE or LIMIT, or check the plan with explain_query. If the answer needs a full scan, "
+                    + "do not split it into smaller ranges to get around the limit: that puts the same load on the "
+                    + "server, and each piece reads a different moment, so the total can be wrong. Tell the user it does not fit this connection's " + limit + "-second limit "
+                    + "(they can add an index or raise queryTimeoutSeconds).";
         } else if (code == 1175) {
             message = "sql_safe_updates refused an UPDATE or DELETE whose WHERE clause does not use a key column. "
                     + "Add a WHERE condition on a key column, or a LIMIT.";
