@@ -103,10 +103,12 @@ public final class Main {
 
         Path configFile = cli.config() != null ? Paths.expandHome(cli.config()) : Paths.defaultConfigFile();
         ServerConfig config;
-        ConnectionRegistry registry;
+        ConnectionRegistry opened;
         ServerNotices notices = new ServerNotices();
         SecretResolver secrets = new SecretResolver();
         StatementClassifier classifier = new StatementClassifier();
+        // Whether the first config that loads is recorded as the user's, as a start with a good file does.
+        boolean recordFirstLoad = false;
         try {
             if (!cli.check() && Files.notExists(configFile)) {
                 // First run: start anyway, so the agent can open the setup page with open_setup.
@@ -119,11 +121,31 @@ public final class Main {
                     config = confirmedPart(configFile, config, notices, log);
                 }
             }
-            registry = ConnectionRegistry.open(config, secrets, classifier);
         } catch (ConfigException e) {
             log.error("Config error: {}", e.getMessage());
-            return CONFIG_ERROR;
+            if (cli.check()) {
+                return CONFIG_ERROR;
+            }
+            // An editor shows a server that exits as failed, and hides this message. Start without connections
+            // instead, so the agent can tell the user and open the setup page; the file is applied once it loads.
+            log.error("Starting without connections. Fix {} (the setup page, --ui, shows what is wrong); the "
+                    + "running server picks the fix up without a restart.", configFile);
+            config = ServerConfig.empty(configFile);
+            notices.configNotLoadedAtStart();
+            recordFirstLoad = new ConfigApproval(configFile).read().state() == ConfigApproval.State.NONE;
         }
+        try {
+            opened = ConnectionRegistry.open(config, secrets, classifier);
+        } catch (ConfigException e) {
+            log.error("Config error: {}", e.getMessage());
+            if (cli.check()) {
+                return CONFIG_ERROR;
+            }
+            // A password that cannot be read takes out its own connection, not the others.
+            opened = new ConnectionRegistry(List.of());
+            notices.notLoaded(opened.update(config, secrets, classifier).failed().keySet());
+        }
+        ConnectionRegistry registry = opened;
 
         Duration probeWait = cli.check() ? Duration.ofSeconds(60) : STARTUP_PROBE_WAIT;
         // A tunnel starts on first use, or here when the user runs --check.
@@ -158,7 +180,8 @@ public final class Main {
         InputStream watched = new CancelWatch(new EofSignal(in, inputClosed),
                 Set.of(ExecuteWriteTool.NAME, ExecuteDdlTool.NAME), setup::withdrawChange);
         McpSyncServer server = McpServerFactory.stdio(watched, protocolOut, tools, Version.get());
-        LiveConfig live = new LiveConfig(configFile, config, registry, secrets, classifier, context, setup, server, tools);
+        LiveConfig live = new LiveConfig(configFile, config, registry, secrets, classifier, context, setup, server, tools,
+                recordFirstLoad);
         setup.onSaved(live::reload);
         live.watch(CONFIG_POLL);
         log.info("mysql-mcp-server {} ready on stdio: {} connection(s), tools: {}{}", Version.get(),

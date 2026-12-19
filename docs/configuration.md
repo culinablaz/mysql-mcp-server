@@ -196,6 +196,11 @@ One JSON line per tool call, in `audit.file` (created readable by its owner only
   `requireReadOnlyGrants` whose account can write stops the server from starting. A database that
   does not answer in time is checked again on first use, and the connection stays unusable until its
   check passes.
+- A config file that does not load at startup (a typo, an unknown key) does not stop the server: it starts
+  without connections, `list_connections` tells the agent to send you to the setup page, and the file is
+  applied as soon as it loads, without a restart. The reason is in the server's log, and `--check` prints it
+  and exits with 78. A connection whose password cannot be read (a missing file or variable, a failing
+  `cmd:`) is left out by itself and named in `list_connections`; the others work.
 - The server exits when the client closes stdin.
 - The JVM flags the setup page writes (`-Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1`) keep
   memory use around 90 MB and startup short. They are optional.

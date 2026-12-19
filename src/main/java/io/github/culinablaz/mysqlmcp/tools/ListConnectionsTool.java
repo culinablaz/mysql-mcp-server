@@ -65,7 +65,7 @@ public final class ListConnectionsTool extends AbstractTool {
             connections.add(c);
         }
         List<String> notes = new ArrayList<>(context.notices().current());
-        if (connections.isEmpty()) {
+        if (connections.isEmpty() && notes.isEmpty()) {
             notes.add(0, context.setup() == SetupHost.NONE ? "No connections are configured."
                     : "No connections yet. Call open_setup so the user can add one.");
         } else if (!unprotected.isEmpty()) {

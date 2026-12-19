@@ -74,10 +74,15 @@ final class LiveConfig implements AutoCloseable {
     private String lastText;
     /** The last config text the user confirmed, put back if its record goes missing or is changed. */
     private String confirmed;
+    /**
+     * Set when the server started with a file that did not load and no record of a confirmed config: the
+     * first text that loads is then recorded as the user's, exactly as a start with that file would have.
+     */
+    private boolean recordFirstLoad;
 
     LiveConfig(Path file, ServerConfig running, ConnectionRegistry registry, SecretResolver secrets,
             StatementClassifier classifier, ToolContext context, SetupService setup, McpSyncServer server,
-            List<AbstractTool> tools) {
+            List<AbstractTool> tools, boolean recordFirstLoad) {
         this.file = file;
         this.registry = registry;
         this.secrets = secrets;
@@ -88,6 +93,7 @@ final class LiveConfig implements AutoCloseable {
         tools.forEach(t -> registered.put(t.definition().name(), t.definition()));
         this.approval = new ConfigApproval(file);
         this.running = running;
+        this.recordFirstLoad = recordFirstLoad;
         ConfigApproval.Record record = approval.read();
         this.confirmed = record.state() == ConfigApproval.State.VALID ? record.text() : null;
         this.seen = observe();
@@ -137,6 +143,7 @@ final class LiveConfig implements AutoCloseable {
             return Map.of("config", e.getMessage());
         }
         context.notices().configLoaded(true);
+        recordFirstLoad(blank ? null : text);
         keepRecord();
         ConfigGuard.Result guarded = ConfigGuard.guard(blank ? "" : text, next, running, approval);
         if (!guarded.waiting().isEmpty()) {
@@ -148,6 +155,7 @@ final class LiveConfig implements AutoCloseable {
         running = config;
         seen = observe(text);
         ConnectionRegistry.Update update = registry.update(config, secrets, classifier);
+        context.notices().notLoaded(update.failed().keySet());
         setup.proposalsEnabled(config.setup().agentProposals());
         int toolChanges = applyTools(Tools.create(context));
         if (update.changed() || toolChanges > 0) {
@@ -160,6 +168,26 @@ final class LiveConfig implements AutoCloseable {
             CompletableFuture.runAsync(() -> ConnectionRegistry.probeWithoutTunnels(update.added(), PROBE_WAIT));
         }
         return update.failed();
+    }
+
+    private void recordFirstLoad(String text) {
+        if (!recordFirstLoad) {
+            return;
+        }
+        if (text == null) {
+            return;
+        }
+        recordFirstLoad = false;
+        if (approval.read().state() != ConfigApproval.State.NONE) {
+            return;
+        }
+        try {
+            approval.approve(text);
+            LOG.info("Recorded {} as confirmed. From now on, changes made outside the setup page that give the "
+                    + "agent more wait for your confirmation there.", file);
+        } catch (IOException e) {
+            LOG.warn("Could not record the config as confirmed: {}", e.getMessage());
+        }
     }
 
     /**
