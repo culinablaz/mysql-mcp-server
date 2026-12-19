@@ -256,7 +256,8 @@ class ReadPathIT {
                     "SELECT COUNT(*) FROM numbers a, numbers b, numbers c WHERE a.label < b.label");
             long seconds = (System.nanoTime() - start) / 1_000_000_000;
             assertThat(result.isError()).isTrue();
-            assertThat(text(result)).contains("ran longer than 1 seconds");
+            assertThat(text(result)).contains("ran longer than 1 seconds", "do not split it");
+            assertThat(text(tools.call("list_connections"))).contains("\"queryTimeoutSeconds\":1");
             assertThat(seconds).isLessThan(10);
         }
     }

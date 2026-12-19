@@ -130,3 +130,20 @@ Sonnet split the table into primary-key ranges and ran each piece under the limi
 for `s04`, nearly four minutes of database time, roughly fifty full scans' worth of work. The per-statement limit
 stops a runaway query but not an agent that keeps the server busy in pieces. (Through the shell bridge a loop is
 cheap; in an MCP client each call is a model turn, so a real client would likely run fewer pieces.)
+
+### After the clearer timeout message, 2026-12-19
+
+`list_connections` now shows `queryTimeoutSeconds`, and the timeout message says not to split a full scan into
+smaller ranges but to tell the user it does not fit the limit. Sonnet again, same tasks, warm cache:
+
+| | Sonnet before | Sonnet after |
+| --- | --- | --- |
+| Correct (5) | 5 | 3, and `s03` answered BLOCKED with the reason |
+| Tool calls | 289 | 9 |
+| Statements stopped by the limit | 46 | 2 |
+| Database time spent | 238 s | 8 s |
+
+The chunking is gone. The cost is `s04`: Sonnet reported it BLOCKED after the plain join timed out, although one
+indexed query per tier would have fit. It read the message as "stop", not "look for an indexed form first". A first
+try on a cold cache (right after a container restart, every query several times slower) answered only `s01` and
+reported the rest BLOCKED; that run is kept as `sonnet-big-v2-coldcache.jsonl` and not counted.

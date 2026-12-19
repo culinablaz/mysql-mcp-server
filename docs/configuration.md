@@ -47,7 +47,7 @@ defaults:
   maxRows: 200              # hard cap per call; a tool call may ask for fewer
   maxCellChars: 1000
   maxResponseKb: 64
-  queryTimeoutSeconds: 15
+  queryTimeoutSeconds: 15  # per statement; agents see it in list_connections
   lockWaitTimeoutSeconds: 5
   maxAffectedRows: 1000     # writes that change more rows are rolled back
 audit:

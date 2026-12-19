@@ -55,7 +55,7 @@ class ErrorMessagesTest {
     @Test
     void timeoutsAndSafeUpdatesGetActionableMessages() {
         assertThat(ErrorMessages.describe(new SQLTimeoutException("Statement cancelled due to timeout"), profile))
-                .contains("ran longer than 15 seconds");
+                .contains("ran longer than 15 seconds", "do not split it", "15-second limit", "queryTimeoutSeconds");
         assertThat(ErrorMessages.describe(new SQLException("Query execution was interrupted, maximum statement "
                 + "execution time exceeded", "HY000", 3024), profile)).contains("ran longer than");
         assertThat(ErrorMessages.describe(new SQLException("Query execution was interrupted (max_statement_time "
