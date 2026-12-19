@@ -107,6 +107,7 @@ connection and check its grants.
 | `schemas` | all | Databases the agent may touch (`information_schema` is always readable) |
 | `denyTableData` | none | `schema.table` glob patterns, case-insensitive (`*.secrets` or bare `secrets` match any schema): the structure stays visible, statements that use the rows are refused. `denyTables` is read as the same list |
 | `maskColumns` | none | Column-name globs to mask in every table (`cfg_val`, not `app_config.cfg_val`): values come back as `***`, and statements may not use them except as columns a write sets |
+| `privacyReviewed` | false | You answered the offer of a privacy review: `list_connections` stops telling the agent to offer one while nothing is masked or blocked. It changes no access |
 | `poolSize` | 2 | Maximum pooled connections |
 | `connectTimeoutSeconds` | 10 | TCP connect timeout |
 | any key from `defaults` | `defaults` | Per-connection limit override |

@@ -307,6 +307,12 @@ class ReadPathIT {
             // Nothing is masked without the user's approval of a review, so the agent is told to offer one.
             assertThat(structured(tools.call("list_connections")).get("note").toString())
                     .contains("Nothing is masked or blocked on ro, rw", "review_privacy");
+            // Once the user has answered the offer, it stops for that connection.
+            ProfileRuntime answered = server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
+                    .privacyReviewed(true).build(), "ro_pw");
+            try (ToolHarness quiet = new ToolHarness(answered)) {
+                assertThat(structured(quiet.call("list_connections"))).doesNotContainKey("note");
+            }
 
             // Without a type, search_objects looks for tables.
             CallToolResult untyped = tools.call("search_objects", "connection", "ro", "pattern", "orders");

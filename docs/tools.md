@@ -12,7 +12,7 @@ What the agent gets, and what comes back.
 | `execute_write` | write | `connection`, `sql`, `max_affected_rows?`, `dry_run?` | Affected rows, generated keys, whether it committed or rolled back. Each call is its own transaction. A dry run also shows the rows it would change, before and after. On a connection with `confirmChanges`, your answer. |
 | `execute_ddl` | ddl | `connection`, `sql` | Success, warnings, and a note that DDL commits immediately (and, without `allowDrop`, that this connection cannot undo it). On a connection with `confirmChanges`, your answer. |
 | `open_setup` | setup | none | Opens the setup page on your screen. The agent never gets the link. |
-| `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `tunnel?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `denyTableData?`, `maskColumns?`, `sslMode?`, `allowPublicKeyRetrieval?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Not with `setup.agentProposals: false`. |
+| `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `tunnel?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `denyTableData?`, `maskColumns?`, `sslMode?`, `allowPublicKeyRetrieval?`, `privacyReviewed?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Not with `setup.agentProposals: false`. |
 
 And one prompt, `review_privacy <connection>` (in Claude Code, `/mcp__mysql__review_privacy`), which
 walks the agent through a review of the schema for secrets ([security.md](security.md#privacy-review)).

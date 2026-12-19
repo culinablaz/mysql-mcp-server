@@ -28,6 +28,8 @@ import java.util.List;
  *     use (the config's older {@code denyTables} key means the same)
  * @param maskColumns column-name glob patterns whose values are masked in results and that statements may not use
  *     (the agent's privacy review suggests them; there are no built-in ones)
+ * @param privacyReviewed the user has answered the offer of a privacy review, so {@code list_connections} stops
+ *     telling the agent to offer one while nothing is masked or blocked
  * @param limits effective limits (defaults plus profile overrides)
  * @param poolSize maximum pooled connections
  * @param connectTimeoutSeconds TCP connect timeout
@@ -51,6 +53,7 @@ public record ConnectionProfile(
         List<String> schemas,
         List<String> denyTableData,
         List<String> maskColumns,
+        boolean privacyReviewed,
         Limits limits,
         int poolSize,
         int connectTimeoutSeconds) {

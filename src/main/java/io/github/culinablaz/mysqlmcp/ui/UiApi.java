@@ -659,7 +659,8 @@ final class UiApi {
     // ---------------------------------------------------------------- proposals
 
     private static final List<String> PROPOSAL_KEYS = List.of("description", "host", "port", "tunnel", "user",
-            "database", "access", "schemas", "denyTableData", "maskColumns", "sslMode", "allowPublicKeyRetrieval");
+            "database", "access", "schemas", "denyTableData", "maskColumns", "sslMode", "allowPublicKeyRetrieval",
+            "privacyReviewed");
 
     /**
      * Records the agent's proposal for the user to review. Checks it the way a save would, so the
@@ -772,6 +773,7 @@ final class UiApi {
             case "maskColumns" -> p.maskColumns();
             case "sslMode" -> p.sslMode().name();
             case "allowPublicKeyRetrieval" -> p.allowPublicKeyRetrieval();
+            case "privacyReviewed" -> p.privacyReviewed();
             default -> throw new IllegalArgumentException(key);
         };
     }
@@ -871,6 +873,7 @@ final class UiApi {
         }
         putFlag(p, "allowPublicKeyRetrieval", form.get("allowPublicKeyRetrieval"));
         putFlag(p, "requireReadOnlyGrants", form.get("requireReadOnlyGrants"));
+        putFlag(p, "privacyReviewed", form.get("privacyReviewed"));
         putList(p, "schemas", form.get("schemas"));
         putList(p, "denyTableData", form.get("denyTableData"));
         putList(p, "maskColumns", form.get("maskColumns"));

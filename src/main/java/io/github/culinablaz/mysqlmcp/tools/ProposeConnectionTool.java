@@ -47,7 +47,8 @@ public final class ProposeConnectionTool extends AbstractTool {
                 "denyTableData", Schemas.arrayOf(Schemas.type("string")),
                 "maskColumns", Schemas.arrayOf(Schemas.type("string")),
                 "sslMode", Schemas.enumOf(null, Arrays.stream(SslMode.values()).map(Enum::name).toList()),
-                "allowPublicKeyRetrieval", Schemas.bool(null));
+                "allowPublicKeyRetrieval", Schemas.bool(null),
+                "privacyReviewed", Schemas.bool("The user answered the privacy review offer: stop offering it"));
         return McpSchema.Tool.builder(NAME, Schemas.object(props, "name", "reason"))
                 .title("Propose a connection")
                 .description("Propose a new connection, or changes to one, for the user to review in their browser. "
@@ -78,6 +79,9 @@ public final class ProposeConnectionTool extends AbstractTool {
         }
         if (call.has("allowPublicKeyRetrieval")) {
             fields.put("allowPublicKeyRetrieval", call.optionalBool("allowPublicKeyRetrieval", false));
+        }
+        if (call.has("privacyReviewed")) {
+            fields.put("privacyReviewed", call.optionalBool("privacyReviewed", false));
         }
         for (String key : List.of("schemas", "denyTableData", "maskColumns")) {
             if (call.has(key)) {

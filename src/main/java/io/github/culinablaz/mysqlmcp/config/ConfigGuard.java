@@ -20,7 +20,8 @@ import java.util.stream.Collectors;
  * <li>more databases, fewer blocked tables or masked columns, weaker TLS, public key retrieval;
  * <li>the audit log turned off, moved, or without the SQL.
  * </ul>
- * Descriptions, limits, the default schema and removed connections apply at once.
+ * Descriptions, limits, the default schema, {@code privacyReviewed} (it only stops a reminder) and removed
+ * connections apply at once.
  */
 public final class ConfigGuard {
 

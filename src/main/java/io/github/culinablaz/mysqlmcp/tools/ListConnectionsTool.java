@@ -58,7 +58,7 @@ public final class ListConnectionsTool extends AbstractTool {
             c.put("rowsBlocked", p.denyTableData().isEmpty() ? null : p.denyTableData());
             List<String> masks = p.maskColumns();
             c.put("maskColumns", masks.isEmpty() ? null : masks);
-            if (masks.isEmpty() && p.denyTableData().isEmpty()) {
+            if (masks.isEmpty() && p.denyTableData().isEmpty() && !p.privacyReviewed()) {
                 unprotected.add(p.name());
             }
             c.values().removeIf(v -> v == null);
@@ -70,9 +70,12 @@ public final class ListConnectionsTool extends AbstractTool {
                     : "No connections yet. Call open_setup so the user can add one.");
         } else if (!unprotected.isEmpty()) {
             // Nothing is masked until the user approves the agent's privacy review, so make sure it is offered.
-            notes.add("Nothing is masked or blocked on " + String.join(", ", unprotected) + ". Unless the user has "
-                    + "said no, offer a privacy review (prompt " + PrivacyReview.PROMPT + ": names and types only, no "
-                    + "rows) before reading tables that may hold secrets.");
+            notes.add("Nothing is masked or blocked on " + String.join(", ", unprotected) + ". Offer a privacy review "
+                    + "(prompt " + PrivacyReview.PROMPT + ": names and types only, no rows) before reading tables that "
+                    + "may hold secrets. If the user declines, or the review finds nothing to protect, "
+                    + (context.setup().proposalsEnabled() ? "call propose_connection with privacyReviewed=true"
+                            : "tell them to switch on \"Privacy review done\" for the connection in the setup page")
+                    + ": this note then stops.");
         }
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("connections", connections);

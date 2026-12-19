@@ -131,7 +131,10 @@ key-value table (`cfg_key`, `cfg_val`) whose values are API keys, another system
 settings, a JSON `config` column, recovery codes.
 
 - When a connection has nothing masked or blocked, `list_connections` tells the agent to offer the
-  review before it reads tables that may hold secrets.
+  review before it reads tables that may hold secrets. The offer stops once you answer it: when you
+  decline, or the review finds nothing to protect, the agent proposes `privacyReviewed: true` for you
+  to approve, or you switch on *Privacy review done* for the connection yourself (under *Privacy and
+  limits*).
 - After you approve a new connection the agent proposed, it is told to offer the review.
 - At any time, run the `review_privacy` prompt from your editor (in Claude Code,
   `/mcp__mysql__review_privacy <connection>`).
