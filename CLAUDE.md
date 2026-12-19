@@ -97,3 +97,10 @@ command into editors instead of `java -jar`, so `brew upgrade` never leaves an e
   data notice) and declare no output schema. Clients show the model either the text or `structuredContent`, never
   both, so a second copy only costs size. Anything the agent must read goes in that JSON (`message`, `note`).
 - Keep tool descriptions short: `StdioEndToEndIT` caps the read-tier `tools/list` size (about 2k tokens).
+
+## Git attribution
+
+- No Claude attribution in commits or pull requests.
+- No `Co-Authored-By: Claude` trailer, no `Claude-Session` trailer and no session link in commit messages.
+- No "Generated with Claude Code" line in PR descriptions or PR comments.
+- Commits are authored and committed by culinablaz. Before committing, set this repo's `git config user.name` to `Blaž Čulina` and `user.email` to his GitHub noreply address `114929262+culinablaz@users.noreply.github.com` (this repo is public), never Claude's.
