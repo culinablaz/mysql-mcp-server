@@ -28,15 +28,18 @@ import tools.jackson.databind.json.JsonMapper;
 
 /**
  * Editor setup: adds this server to the AI tools on this computer (Claude Code, Cursor, VS Code,
- * GitHub Copilot CLI, Codex, Claude Desktop), or removes it again. Each gets the absolute path of the
- * running {@code java}, so tools started from the Dock or Start menu (which do not see the shell's
- * PATH) still find it. Another server that happens to be called {@value #SERVER_NAME} is never
+ * GitHub Copilot CLI, Codex, Claude Desktop), or removes it again. Each gets an absolute command, so tools
+ * started from the Dock or Start menu (which do not see the shell's PATH) still find it: the launcher an
+ * installer names in {@value #LAUNCHER_ENV} (Homebrew's {@code mysql-mcp-server}), else the running
+ * {@code java} and jar. A Homebrew Java is named by its {@code opt} path, which survives upgrades. Another server that happens to be called {@value #SERVER_NAME} is never
  * replaced or removed without the user asking for it.
  */
 final class ClientSetup {
 
     static final String SERVER_NAME = "mysql";
     static final String PLACEHOLDER_JAR = "/path/to/mysql-mcp-server.jar";
+    /** Set by a launcher script (the Homebrew formula's) to its own stable path, which editors then run. */
+    static final String LAUNCHER_ENV = "MYSQL_MCP_LAUNCHER";
     private static final List<String> JVM_FLAGS = List.of("-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1");
     /** Tools Claude Code may run without asking: they read, or open the setup page where the user decides. */
     static final List<String> CLAUDE_ALLOWED = List.of("list_connections", "search_objects", "describe_table",
@@ -89,20 +92,40 @@ final class ClientSetup {
             Path folder, String program) {
     }
 
-    private final String java;
+    /** What editors run: the launcher, or {@code java} followed by {@link #JVM_FLAGS} and the jar. */
+    private final String command;
     private final String jar;
+    private final boolean launcher;
     private final Path config;
     private final Host host;
 
     ClientSetup(String java, String jar, Path config, Host host) {
-        this.java = java;
+        this(java, jar, false, config, host);
+    }
+
+    private ClientSetup(String command, String jar, boolean launcher, Path config, Host host) {
+        this.command = command;
         this.jar = jar;
+        this.launcher = launcher;
         this.config = config;
         this.host = host;
     }
 
+    /** Editors run the launcher itself, which brings its own Java and jar. */
+    static ClientSetup launcher(String launcher, Path config, Host host) {
+        return new ClientSetup(launcher, null, true, config, host);
+    }
+
     static ClientSetup detect(Path config) {
-        String java = ProcessHandle.current().info().command().orElse("java");
+        Host host = Host.current();
+        String launcher = host.env().get(LAUNCHER_ENV);
+        if (launcher != null && !launcher.isBlank()) {
+            Path p = Path.of(launcher);
+            if (p.isAbsolute() && Files.isExecutable(p)) {
+                return launcher(p.toString(), config.toAbsolutePath(), host);
+            }
+        }
+        String java = stableJava(ProcessHandle.current().info().command().orElse("java"));
         String jar = PLACEHOLDER_JAR;
         try {
             Path location = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
@@ -112,7 +135,23 @@ final class ClientSetup {
         } catch (URISyntaxException | RuntimeException e) {
             // Keep the placeholder; the UI shows it.
         }
-        return new ClientSetup(java, jar, config.toAbsolutePath(), Host.current());
+        return new ClientSetup(java, jar, config.toAbsolutePath(), host);
+    }
+
+    private static final Pattern CELLAR = Pattern.compile("^(.*)/Cellar/([^/]+)/[^/]+/(.*)$");
+
+    /**
+     * The path of a Homebrew Java that outlives {@code brew upgrade}: {@code <prefix>/opt/<formula>/…}
+     * instead of the versioned {@code <prefix>/Cellar/<formula>/<version>/…}, which an upgrade deletes.
+     * Any other path, or one whose {@code opt} twin does not exist, is returned as it is.
+     */
+    static String stableJava(String java) {
+        Matcher m = CELLAR.matcher(java.replace('\\', '/'));
+        if (!m.matches()) {
+            return java;
+        }
+        Path opt = Path.of(m.group(1), "opt", m.group(2)).resolve(m.group(3));
+        return Files.isExecutable(opt) ? opt.toString() : java;
     }
 
     static Os os(String osName) {
@@ -130,6 +169,9 @@ final class ClientSetup {
     }
 
     List<String> args() {
+        if (launcher) {
+            return List.of("--config", config.toString());
+        }
         List<String> args = new ArrayList<>(JVM_FLAGS);
         args.addAll(List.of("-jar", jar, "--config", config.toString()));
         return args;
@@ -137,7 +179,8 @@ final class ClientSetup {
 
     /** The terminal command that opens the setup page for this config. */
     String setupCommand() {
-        return shell(java) + " -jar " + shell(jar) + " --ui --config " + shell(config.toString());
+        String run = launcher ? shell(command) : shell(command) + " -jar " + shell(jar);
+        return run + " --ui --config " + shell(config.toString());
     }
 
     private List<Client> clients() {
@@ -172,7 +215,7 @@ final class ClientSetup {
         out.put("serverName", SERVER_NAME);
         out.put("fromJar", fromJar());
         out.put("setupCommand", setupCommand());
-        out.put("command", shell(java) + " " + String.join(" ", args().stream().map(ClientSetup::shell).toList()));
+        out.put("command", shell(command) + " " + String.join(" ", args().stream().map(ClientSetup::shell).toList()));
         List<Map<String, Object>> list = new ArrayList<>();
         for (Client c : clients()) {
             Map<String, Object> row = new LinkedHashMap<>();
@@ -191,9 +234,9 @@ final class ClientSetup {
         return out;
     }
 
-    /** Whether the server runs from its jar, so editors have something to start. */
+    /** Whether the server runs from its jar or a launcher, so editors have something to start. */
     boolean fromJar() {
-        return jar.endsWith(".jar") && !jar.equals(PLACEHOLDER_JAR);
+        return launcher || (jar.endsWith(".jar") && !jar.equals(PLACEHOLDER_JAR));
     }
 
     private boolean found(Client c) {
@@ -226,10 +269,10 @@ final class ClientSetup {
             if (!(map.get(SERVER_NAME) instanceof Map<?, ?> e)) {
                 return "other";
             }
-            if (java.equals(e.get("command")) && args().equals(e.get("args"))) {
+            if (command.equals(e.get("command")) && args().equals(e.get("args"))) {
                 return "added";
             }
-            return String.valueOf(e.get("args")).contains("mysql-mcp-server") ? "outdated" : "other";
+            return (e.get("command") + " " + e.get("args")).contains("mysql-mcp-server") ? "outdated" : "other";
         } catch (IOException | JacksonException e) {
             return "none";
         }
@@ -240,7 +283,7 @@ final class ClientSetup {
         if (c.extra().containsKey("type")) {
             entry.put("type", c.extra().get("type"));
         }
-        entry.put("command", java);
+        entry.put("command", command);
         entry.put("args", args());
         if (c.extra().containsKey("tools")) {
             entry.put("tools", c.extra().get("tools"));
@@ -250,7 +293,7 @@ final class ClientSetup {
 
     /** The arguments of {@code claude} that add this server for the user (stdio, every project). */
     private List<String> claudeAdd() {
-        List<String> out = new ArrayList<>(List.of("mcp", "add", "-s", "user", SERVER_NAME, "--", java));
+        List<String> out = new ArrayList<>(List.of("mcp", "add", "-s", "user", SERVER_NAME, "--", command));
         out.addAll(args());
         return out;
     }
@@ -405,7 +448,7 @@ final class ClientSetup {
     /** The {@code [mcp_servers.mysql]} table, as written to Codex's {@code config.toml}. */
     String tomlEntry() {
         StringBuilder sb = new StringBuilder("[mcp_servers.").append(SERVER_NAME).append("]\n");
-        sb.append("command = ").append(toml(java)).append('\n');
+        sb.append("command = ").append(toml(command)).append('\n');
         sb.append("args = [").append(String.join(", ", args().stream().map(ClientSetup::toml).toList())).append("]\n");
         return sb.toString();
     }

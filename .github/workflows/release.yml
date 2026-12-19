@@ -1,0 +1,93 @@
+name: Release
+
+# Push a tag like v0.2.0 to publish a release: the full test suite runs against all four servers, then the
+# jar and its SHA-256 go on a GitHub release, and the Homebrew formula in culinablaz/homebrew-tap moves to it.
+# Updating the formula needs a HOMEBREW_TAP_TOKEN secret (a fine-grained token with Contents: read and write
+# on culinablaz/homebrew-tap); without it the release is still published and the formula step is skipped.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Test and publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    env:
+      TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Version from the tag
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag $GITHUB_REF_NAME is not vMAJOR.MINOR.PATCH"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Set the version
+        run: mvn -B -ntp -q org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion=${{ steps.version.outputs.version }} -DgenerateBackupPoms=false
+
+      - name: Unit, integration and end-to-end tests
+        run: mvn -B -ntp verify -Dit.mysql.images=mysql:8.0,mysql:8.4,mariadb:10.11,mariadb:11.4
+
+      - name: Check the jar reports its version
+        run: |
+          out="$(java -jar target/mysql-mcp-server.jar --version)"
+          echo "$out"
+          [ "$out" = "mysql-mcp-server ${{ steps.version.outputs.version }}" ]
+
+      - name: Package
+        id: package
+        run: |
+          mkdir dist
+          jar="mysql-mcp-server-${{ steps.version.outputs.version }}.jar"
+          cp target/mysql-mcp-server.jar "dist/$jar"
+          (cd dist && sha256sum "$jar" > "$jar.sha256")
+          echo "jar=$jar" >> "$GITHUB_OUTPUT"
+          echo "sha256=$(cut -d' ' -f1 "dist/$jar.sha256")" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
+
+      - name: Check out the Homebrew tap
+        if: ${{ env.TAP_TOKEN != '' }}
+        uses: actions/checkout@v4
+        with:
+          repository: culinablaz/homebrew-tap
+          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          path: tap
+
+      - name: Move the formula to this release
+        if: ${{ env.TAP_TOKEN != '' }}
+        env:
+          URL: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/${{ steps.package.outputs.jar }}
+          SHA256: ${{ steps.package.outputs.sha256 }}
+        working-directory: tap
+        run: |
+          formula=Formula/mysql-mcp-server.rb
+          sed -i -E "s|^  url \".*\"|  url \"$URL\"|; s|^  sha256 \".*\"|  sha256 \"$SHA256\"|" "$formula"
+          grep -q "$SHA256" "$formula"
+          git config user.name "Blaž Čulina"
+          git config user.email "114929262+culinablaz@users.noreply.github.com"
+          git commit -am "mysql-mcp-server ${{ steps.version.outputs.version }}"
+          git push

@@ -126,6 +126,48 @@ class ClientSetupTest {
     }
 
     @Test
+    void aLauncherIsWhatEditorsRunAndReplacesAJavaEntry() throws IOException {
+        String brew = "/opt/homebrew/bin/mysql-mcp-server";
+        ClientSetup launcher = ClientSetup.launcher(brew, config, host(home));
+        Path file = home.resolve(".cursor/mcp.json");
+
+        setup().add("cursor", false, true, null);
+        assertThat(launcher.state("cursor")).isEqualTo("outdated");
+
+        launcher.add("cursor", false, true, null);
+        Map<?, ?> entry = (Map<?, ?>) ((Map<?, ?>) json(file).get("mcpServers")).get("mysql");
+        assertThat(entry.get("command")).isEqualTo(brew);
+        assertThat(strings(entry.get("args"))).containsExactly("--config", config.toString());
+        assertThat(launcher.state("cursor")).isEqualTo("added");
+        // An entry written by the launcher is still recognised as ours by a jar run.
+        assertThat(setup().state("cursor")).isEqualTo("outdated");
+
+        assertThat(launcher.fromJar()).isTrue();
+        assertThat(launcher.setupCommand()).isEqualTo(brew + " --ui --config " + config);
+        assertThat(launcher.tomlEntry()).contains("command = \"" + brew + "\"")
+                .contains("args = [\"--config\", ");
+    }
+
+    @Test
+    void aHomebrewJavaIsNamedByItsOptPathThatSurvivesUpgrades() throws IOException {
+        Path prefix = dir.resolve("homebrew");
+        String tail = "libexec/openjdk.jdk/Contents/Home/bin/java";
+        Path cellar = prefix.resolve("Cellar/openjdk@21/21.0.5").resolve(tail);
+        Path opt = prefix.resolve("opt/openjdk@21").resolve(tail);
+
+        // No opt link (not really Homebrew): keep the path as it is.
+        assertThat(ClientSetup.stableJava(cellar.toString())).isEqualTo(cellar.toString());
+
+        Files.createDirectories(opt.getParent());
+        Files.createFile(opt);
+        assertThat(opt.toFile().setExecutable(true)).isTrue();
+        assertThat(ClientSetup.stableJava(cellar.toString())).isEqualTo(opt.toString());
+
+        assertThat(ClientSetup.stableJava("/usr/lib/jvm/java-21/bin/java")).isEqualTo("/usr/lib/jvm/java-21/bin/java");
+        assertThat(ClientSetup.stableJava("java")).isEqualTo("java");
+    }
+
+    @Test
     void vsCodeUsesItsServersKeyInTheUserFolder() throws IOException {
         setup(Os.LINUX, Map.of("XDG_CONFIG_HOME", dir.resolve("xdg").toString()), n -> null)
                 .add("vscode", false, true, null);
