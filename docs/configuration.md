@@ -85,7 +85,7 @@ connections:
 ```
 
 Unknown keys are errors, so a typo cannot silently switch a check off. Run
-`java -jar mysql-mcp-server.jar --check` to validate the file, resolve secrets, connect to every
+`mysql-mcp-server --check` (or `java -jar mysql-mcp-server.jar --check`) to validate the file, resolve secrets, connect to every
 connection and check its grants.
 
 ## Connection keys

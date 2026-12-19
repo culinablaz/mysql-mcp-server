@@ -27,30 +27,27 @@ every statement before it runs, and asks you before anything changes.
 
 ## Quick start
 
-You need Java 21 or newer (and Maven 3.9 to build the jar).
-
-1. **Build the jar** and put it somewhere it can stay, since your editors will start it from there:
+1. **Install it.** With [Homebrew](https://brew.sh) (macOS and Linux), which also brings Java 21:
 
    ```bash
-   git clone https://github.com/culinablaz/mysql-mcp-server.git
+   brew install culinablaz/tap/mysql-mcp-server
    ```
 
-   ```bash
-   cd mysql-mcp-server && mvn -q package -DskipITs
-   ```
-
-   ```bash
-   mkdir -p ~/tools && cp target/mysql-mcp-server.jar ~/tools/
-   ```
+   Without Homebrew, you need Java 21 or newer. Download `mysql-mcp-server-<version>.jar` from the
+   [latest release](https://github.com/culinablaz/mysql-mcp-server/releases/latest) and put it somewhere
+   it can stay, such as `~/tools/mysql-mcp-server.jar`, since your editors will start it from there.
+   To build it yourself instead (Maven 3.9), run `mvn -q package -DskipITs`; the jar is
+   `target/mysql-mcp-server.jar`.
 
 2. **Open the setup page:**
 
    ```bash
-   java -jar ~/tools/mysql-mcp-server.jar --ui
+   mysql-mcp-server --ui
    ```
 
-   A small window opens. Click **Add connection**, fill in the host, user and password, click **Test**,
-   then follow the steps and **Save**.
+   Or, with the downloaded jar, `java -jar ~/tools/mysql-mcp-server.jar --ui`. A small window opens.
+   Click **Add connection**, fill in the host, user and password, click **Test**, then follow the steps
+   and **Save**.
 
 3. **Add it to your editor.** Under **Editors**, click **Add** next to your tool, then restart the
    tool or reload its MCP servers.
@@ -64,7 +61,7 @@ You need Java 21 or newer (and Maven 3.9 to build the jar).
 ## Coming back later
 
 - **Add or change a connection:** ask your agent to *open the MySQL setup*, or run the same
-  `java -jar … --ui` command again (hover *this command* at the bottom of the sidebar to see
+  `--ui` command again (hover *this command* at the bottom of the sidebar to see
   it). Saved changes reach your editors within seconds: no restart, and nothing to set up in the
   editor again.
 - **Use another editor:** open the setup page and click **Add** next to it. All your editors share
@@ -73,8 +70,9 @@ You need Java 21 or newer (and Maven 3.9 to build the jar).
   db-proxy, user dev-user-1"). It suggests the connection, tunnel included; the page opens with that
   suggestion, and nothing is saved until you check it, type the password and save. To turn this off,
   switch off *Connection proposals* under **Settings**.
-- **Upgraded or moved the jar?** Open the setup page from the new jar. The Editors section marks your
-  editors "update it"; click **Update**.
+- **Upgrading.** With Homebrew, `brew upgrade mysql-mcp-server` is all it takes: editors run the
+  `mysql-mcp-server` command, whose path stays the same. With a jar you replaced or moved, open the setup
+  page from the new jar; the Editors section marks your editors "update it"; click **Update**.
 
 ## What the agent gets
 
