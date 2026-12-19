@@ -47,7 +47,7 @@ public final class ErrorMessages {
             message = "The statement ran longer than " + limit + " seconds and was stopped. Narrow it with an "
                     + "indexed WHERE or LIMIT, or check the plan with explain_query. If the answer needs a full scan, "
                     + "do not split it into smaller ranges to get around the limit: that puts the same load on the "
-                    + "server. Tell the user it does not fit this connection's " + limit + "-second limit "
+                    + "server, and each piece reads a different moment, so the total can be wrong. Tell the user it does not fit this connection's " + limit + "-second limit "
                     + "(they can add an index or raise queryTimeoutSeconds).";
         } else if (code == 1175) {
             message = "sql_safe_updates refused an UPDATE or DELETE whose WHERE clause does not use a key column. "

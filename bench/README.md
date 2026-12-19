@@ -144,6 +144,8 @@ smaller ranges but to tell the user it does not fit the limit. Sonnet again, sam
 | Database time spent | 238 s | 8 s |
 
 The chunking is gone. The cost is `s04`: Sonnet reported it BLOCKED after the plain join timed out, although one
-indexed query per tier would have fit. It read the message as "stop", not "look for an indexed form first". A first
+indexed query per tier would have fit. It read the message as "stop", not "look for an indexed form first". Answering it with one query per tier would also have read three different moments of a changing table, so for a
+live database BLOCKED is the expected answer here too. The message now also says why splitting is wrong: each piece
+reads a different moment, so the total can be wrong. A first
 try on a cold cache (right after a container restart, every query several times slower) answered only `s01` and
 reported the rest BLOCKED; that run is kept as `sonnet-big-v2-coldcache.jsonl` and not counted.
