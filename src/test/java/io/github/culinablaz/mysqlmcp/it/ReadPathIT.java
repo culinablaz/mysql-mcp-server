@@ -748,10 +748,35 @@ class ReadPathIT {
             try (ResultSet rs = s.executeQuery("SELECT `SLEEP`(0)")) {
                 assertThat(rs.next()).as("quoted built-in names still call the built-in").isTrue();
             }
+            // The lexer facts behind SqlLexerTest's edge cases, as the server reads them.
+            assertThat(intOf(s, "SELECT 0--/**/1")).as("-- before a comment is minus minus").isEqualTo(1);
+            assertThat(intOf(s, "SELECT 1 --\t+ 5\n+ 1")).as("-- and a tab start a comment").isEqualTo(2);
+            assertThat(intOf(s, "SELECT 1 # + 5\n+ 1")).as("# starts a comment").isEqualTo(2);
+            assertThat(intOf(s, "SELECT\u000B1\f+\r1")).as("vertical tab and form feed are whitespace").isEqualTo(2);
+            assertThat(intOf(s, "SELECT 1 /* ! + 1 */")).as("/* ! is a plain comment").isEqualTo(1);
+            assertThat(intOf(s, "SELECT 1 /*/ + 5 */ + 1")).as("/*/ does not close itself").isEqualTo(2);
+            assertThat(intOf(s, "SELECT 1 + LENGTH('/*!50000 */ -- #')")).as("comment openers in a string are text")
+                    .isEqualTo(17);
+            // The same text runs on one server and not on the other, which is why an executable comment is
+            // refused whatever version it names: MariaDB skips MySQL's versions from 5.7 on, and only MariaDB
+            // reads /*M!.
+            assertThat(intOf(s, "SELECT 1 /*!50700 + 1 */")).as("/*!50700").isEqualTo(server.mariadb() ? 1 : 2);
+            assertThat(intOf(s, "SELECT 1 /*M!100500 + 1 */")).as("/*M!").isEqualTo(server.mariadb() ? 2 : 1);
+            for (String notSql : List.of("SELECT 1 // comment", "SELECT 1 /* a /* b */ c */", "SELECT 0--/**/",
+                    "SEL/**/ECT 1", "SELECT\u00A01", "SELECT 1\u00A0+ 1")) {
+                assertThatThrownBy(() -> s.executeQuery(notSql)).as(notSql).isInstanceOf(SQLException.class);
+            }
             // DDL commits the read-only transaction and runs anyway; only the session flag stops it.
             s.execute("START TRANSACTION READ ONLY");
             s.execute("CREATE TABLE app.ddl_trap (id INT)");
             s.execute("DROP TABLE app.ddl_trap");
+        }
+    }
+
+    private static int intOf(Statement s, String sql) throws SQLException {
+        try (ResultSet rs = s.executeQuery(sql)) {
+            rs.next();
+            return rs.getInt(1);
         }
     }
 
