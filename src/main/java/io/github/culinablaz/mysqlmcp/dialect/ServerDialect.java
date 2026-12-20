@@ -1,0 +1,48 @@
+package io.github.culinablaz.mysqlmcp.dialect;
+
+import java.sql.Connection;
+import java.sql.SQLException;
+import java.util.List;
+
+import io.github.culinablaz.mysqlmcp.config.Limits;
+import io.github.culinablaz.mysqlmcp.db.GrantReport;
+
+/**
+ * A driver bound to one server it has identified ({@link DialectDriver#attach}): everything that depends on the
+ * product and version goes through here, decided by the driver's quirk flags for that server.
+ */
+public interface ServerDialect {
+
+    ServerIdentity identity();
+
+    /** {@code MySQL}, {@code MariaDB}: the product's name for people. */
+    String productName();
+
+    /**
+     * Resets a connection that was just taken from the pool, so nothing an earlier call changed carries over:
+     * ends any open transaction, sets the time and lock limits and the session's read-only mode. Runs on every
+     * borrow; the statement policy already rejects session changes, so this is the second line.
+     */
+    void resetSession(Connection connection, Limits limits, boolean readOnly) throws SQLException;
+
+    /** The account's effective privileges, sorted into read-safe, extra, write-capable and risky. */
+    GrantReport grants(Connection connection) throws SQLException;
+
+    /** The schemas the account can see, without the server's own (system) schemas. */
+    List<String> userSchemas(Connection connection) throws SQLException;
+
+    /**
+     * The statement that explains {@code sql}.
+     *
+     * @param format {@code tree} or {@code json}
+     * @param analyze run the statement and report real timings
+     * @throws IllegalArgumentException when this server cannot explain that way; the message says why
+     */
+    Explain explain(String format, boolean analyze, String sql);
+
+    /**
+     * SQL for one column of an index in {@code information_schema.STATISTICS}, for the catalog queries of
+     * {@code describe_table} and {@code search_objects}.
+     */
+    String indexColumnExpression();
+}

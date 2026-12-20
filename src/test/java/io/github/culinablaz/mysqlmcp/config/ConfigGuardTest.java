@@ -11,6 +11,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import io.github.culinablaz.mysqlmcp.TestProfiles;
+
 class ConfigGuardTest {
 
     private static final String BASE = """
@@ -92,6 +94,26 @@ class ConfigGuardTest {
 
         assertThat(result.waiting()).containsExactly("app: access read-only -> read-write",
                 "app: changes no longer wait for approval");
+    }
+
+    @Test
+    void switchingTheGrantCheckOffWaitsUnlessAccessRisesToo() throws Exception {
+        ServerConfig checked = edited("access: read-write", "access: read-only\n    requireReadOnlyGrants: true");
+
+        assertThat(ConfigGuard.check(edited("access: read-write", "access: read-only"), checked, null).waiting())
+                .containsExactly("app: read-only grant check off");
+        // Raising access already says more, and the check only applies to read-only connections.
+        assertThat(ConfigGuard.check(parse(BASE), checked, null).waiting())
+                .containsExactly("app: access read-only -> read-write");
+    }
+
+    @Test
+    void anotherDatabaseTypeWaits() {
+        ConnectionProfile mysql = TestProfiles.builder("app").build();
+        ConnectionProfile other = TestProfiles.builder("app").type("postgres").build();
+
+        assertThat(ConfigGuard.widening(mysql, other)).containsExactly("database type mysql -> postgres");
+        assertThat(ConfigGuard.widening(mysql, mysql)).isEmpty();
     }
 
     static Stream<Arguments> narrowing() {

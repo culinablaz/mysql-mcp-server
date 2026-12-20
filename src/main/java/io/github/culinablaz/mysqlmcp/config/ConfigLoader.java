@@ -22,6 +22,9 @@ import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.dataformat.yaml.YAMLMapper;
 
+import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
+import io.github.culinablaz.mysqlmcp.dialect.Dialects;
+
 /**
  * Reads and validates the YAML config file. Unknown keys are errors, so a typo such as
  * {@code requireReadOnlyGrant} cannot silently turn a safety check off.
@@ -40,7 +43,7 @@ public final class ConfigLoader {
             "queryTimeoutSeconds", "lockWaitTimeoutSeconds", "maxAffectedRows", "maxApprovedQueryTimeoutSeconds");
     private static final Set<String> AUDIT_KEYS = Set.of("enabled", "file", "logSql");
     private static final Set<String> PROFILE_KEYS = union(LIMIT_KEYS, Set.of("description", "host", "port",
-            "database", "user", "password", "access", "allowDrop", "allowCall", "confirmChanges", "sslMode",
+            "database", "user", "password", "access", "type", "allowDrop", "allowCall", "confirmChanges", "sslMode",
             "allowPublicKeyRetrieval", "requireReadOnlyGrants", "schemas", "denyTables", "denyTableData", "maskColumns",
             "maskSecrets", "privacyReviewed", "tunnel", "poolSize", "connectTimeoutSeconds"));
 
@@ -115,6 +118,9 @@ public final class ConfigLoader {
         checkKeys(node, path, PROFILE_KEYS);
 
         String description = optString(node, "description", path, "");
+        String type = optString(node, "type", path, Dialects.DEFAULT_TYPE);
+        DialectDriver driver = Dialects.find(type).orElseThrow(() -> new ConfigException(path + ".type '" + type
+                + "' is not a database this server supports; use one of " + String.join(", ", Dialects.typeNames())));
         String tunnel = optString(node, "tunnel", path, null);
         String host;
         int port;
@@ -136,7 +142,7 @@ public final class ConfigLoader {
                 throw new ConfigException(path + ".host must be a host name or IP address, without scheme, port or "
                         + "path");
             }
-            port = optInt(node, "port", path, 3306, 1, 65535);
+            port = optInt(node, "port", path, driver.defaultPort(), 1, 65535);
         }
         String database = optString(node, "database", path, null);
         String user = requiredString(node, "user", path);
@@ -227,7 +233,7 @@ public final class ConfigLoader {
         int poolSize = optInt(node, "poolSize", path, 2, 1, 20);
         int connectTimeoutSeconds = optInt(node, "connectTimeoutSeconds", path, 10, 1, 120);
 
-        return new ConnectionProfile(name, description, host, port, tunnel, database, user, password, access,
+        return new ConnectionProfile(name, description, driver.type(), host, port, tunnel, database, user, password, access,
                 allowDrop, allowCall, confirmChanges, sslMode, allowPublicKeyRetrieval, requireReadOnlyGrants, schemas,
                 denyTableData, maskColumns, privacyReviewed, limits, poolSize,
                 connectTimeoutSeconds);

@@ -68,7 +68,7 @@ public final class RunQueryTool extends AbstractTool {
             result = context.executor().query(runtime, c, maxRows);
         } catch (SQLException e) {
             Limits limits = runtime.profile().limits();
-            if (!ErrorMessages.isTimeout(e) || !limits.asksBeforeLongerRuns()) {
+            if (!ErrorMessages.isTimeout(e, runtime.profile()) || !limits.asksBeforeLongerRuns()) {
                 throw e;
             }
             return askForLongerRun(call, runtime, c, maxRows, e);
@@ -99,7 +99,7 @@ public final class RunQueryTool extends AbstractTool {
         try {
             result = context.executor().query(runtime, c, maxRows, limits.withQueryTimeout(longer));
         } catch (SQLException e) {
-            if (ErrorMessages.isTimeout(e)) {
+            if (ErrorMessages.isTimeout(e, runtime.profile())) {
                 return error("The user let this statement run for up to " + longer + " seconds, and it was stopped "
                         + "again. Tell the user; do not split it into smaller pieces, which gives totals from "
                         + "different moments. An index, or a narrower question, is the way forward.");

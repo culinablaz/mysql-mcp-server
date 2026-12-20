@@ -22,7 +22,6 @@ import io.github.culinablaz.mysqlmcp.TestProfiles;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 
 /**
  * One container per image in the {@code it.mysql.images} system property (default MySQL 8.4 and
@@ -73,7 +72,7 @@ public final class MySqlServers {
         }
 
         public ProfileRuntime runtime(ConnectionProfile profile, String password) {
-            return ProfileRuntime.open(profile, password, new StatementClassifier());
+            return ProfileRuntime.open(profile, password);
         }
 
         @Override

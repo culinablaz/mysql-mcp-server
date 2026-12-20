@@ -1,9 +1,7 @@
 package io.github.culinablaz.mysqlmcp.db;
 
 import java.sql.Connection;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
 import java.time.Duration;
 import java.util.Properties;
 import java.util.concurrent.Executors;
@@ -19,12 +17,14 @@ import com.zaxxer.hikari.HikariDataSource;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.TunnelCommand;
+import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
+import io.github.culinablaz.mysqlmcp.dialect.Dialects;
+import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
-import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 
 /**
- * A connection profile at runtime: its pool, its SQL policy, and the result of the startup
- * probe (server version and grant check).
+ * A connection profile at runtime: its driver, pool and SQL policy, and the result of the startup
+ * probe (which server answered, and the grant check).
  */
 public final class ProfileRuntime implements AutoCloseable {
 
@@ -50,14 +50,14 @@ public final class ProfileRuntime implements AutoCloseable {
     });
 
     private final ConnectionProfile profile;
+    private final DialectDriver driver;
     private final HikariDataSource dataSource;
     private final SqlPolicy policy;
     private final Tunnel tunnel;
     private final Duration tunnelIdle;
     private final ScheduledFuture<?> idleCheck;
     private volatile long lastUse = System.nanoTime();
-    private volatile String serverVersion;
-    private volatile ServerFlavor flavor = ServerFlavor.MYSQL;
+    private volatile ServerDialect dialect;
     private volatile GrantState grantState = GrantState.UNCHECKED;
     private volatile String blockedReason;
 
@@ -68,6 +68,7 @@ public final class ProfileRuntime implements AutoCloseable {
     ProfileRuntime(ConnectionProfile profile, HikariDataSource dataSource, SqlPolicy policy, Tunnel tunnel,
             Duration tunnelIdle) {
         this.profile = profile;
+        this.driver = Dialects.of(profile);
         this.dataSource = dataSource;
         this.policy = policy;
         this.tunnel = tunnel;
@@ -78,14 +79,13 @@ public final class ProfileRuntime implements AutoCloseable {
     }
 
     /** The pool, policy and (for a tunnel profile) tunnel for {@code profile}. Nothing connects yet. */
-    public static ProfileRuntime open(ConnectionProfile profile, String password, StatementClassifier classifier) {
-        return open(profile, password, classifier, TUNNEL_IDLE);
+    public static ProfileRuntime open(ConnectionProfile profile, String password) {
+        return open(profile, password, TUNNEL_IDLE);
     }
 
-    /** {@link #open(ConnectionProfile, String, StatementClassifier)} with another idle time, for tests. */
-    public static ProfileRuntime open(ConnectionProfile profile, String password, StatementClassifier classifier,
-            Duration tunnelIdle) {
-        SqlPolicy policy = new SqlPolicy(classifier, profile);
+    /** {@link #open(ConnectionProfile, String)} with another idle time, for tests. */
+    public static ProfileRuntime open(ConnectionProfile profile, String password, Duration tunnelIdle) {
+        SqlPolicy policy = Dialects.of(profile).policy(profile);
         if (!profile.hasTunnel()) {
             return new ProfileRuntime(profile, DataSourceFactory.create(profile, password), policy);
         }
@@ -152,19 +152,28 @@ public final class ProfileRuntime implements AutoCloseable {
 
     /** Server version from the last successful probe, or {@code null}. */
     public String serverVersion() {
-        return serverVersion;
+        ServerDialect d = dialect;
+        return d == null ? null : d.identity().versionText();
+    }
+
+    /** The profile's database driver. */
+    public DialectDriver driver() {
+        return driver;
     }
 
     public GrantState grantState() {
         return grantState;
     }
 
-    /** MySQL or MariaDB. Probes the server first if no connection has been made yet. */
-    public ServerFlavor flavor() throws SQLException {
-        if (grantState == GrantState.UNCHECKED) {
+    /**
+     * The driver bound to the server that answered, with its version's quirks. Probes the server first if no
+     * connection has been made yet.
+     */
+    public ServerDialect dialect() throws SQLException {
+        if (dialect == null) {
             probe();
         }
-        return flavor;
+        return dialect;
     }
 
     /**
@@ -183,8 +192,10 @@ public final class ProfileRuntime implements AutoCloseable {
     }
 
     /**
-     * Connects, reads the server version and, for read-only profiles, checks the grants. Safe to
-     * call more than once.
+     * Connects, reads the server version and checks the grants: a read-only profile whose account can write gets
+     * a warning (or is refused with {@code requireReadOnlyGrants}), and risky privileges are logged for every
+     * profile. Safe
+     * to call more than once.
      *
      * @throws SQLException when the database cannot be reached
      */
@@ -202,28 +213,48 @@ public final class ProfileRuntime implements AutoCloseable {
         // Connect directly rather than through the pool: the pool retries a refused login until
         // its timeout, while a direct connection reports "access denied" at once.
         try (Connection c = directConnection()) {
-            try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT VERSION()")) {
-                serverVersion = rs.next() ? rs.getString(1) : null;
-            }
-            flavor = ServerFlavor.fromVersion(serverVersion);
-            if (profile.access() == AccessLevel.READ_ONLY) {
-                applyGrantReport(GrantChecker.check(c, flavor));
-            } else {
+            ServerDialect attached = driver.attach(driver.identify(c));
+            dialect = attached;
+            GrantReport report;
+            try {
+                report = attached.grants(c);
+            } catch (SQLException e) {
+                if (profile.access() == AccessLevel.READ_ONLY) {
+                    throw e;
+                }
+                // A connection that may write is not refused for its grants, so it need not be refused here either.
+                LOG.warn("Could not read the grants of connection '{}': {}", profile.name(), e.getMessage());
                 grantState = GrantState.VERIFIED;
+                return;
             }
+            applyGrantReport(report);
         }
     }
 
     private void applyGrantReport(GrantReport report) {
-        if (!report.extraPrivileges().isEmpty()) {
+        if (report.risky()) {
+            LOG.warn("Connection '{}' uses a database account with {}. An agent's account should not need them: they "
+                    + "reach the server's files, other sessions, stored routines or other accounts. Use an account "
+                    + "with only the privileges its access level needs.", profile.name(),
+                    String.join(", ", report.riskyPrivileges()));
+        }
+        if (profile.access() != AccessLevel.READ_ONLY) {
+            grantState = GrantState.VERIFIED;
+            return;
+        }
+        java.util.Set<String> extra = new java.util.TreeSet<>(report.extraPrivileges());
+        extra.removeAll(report.riskyPrivileges());
+        if (!extra.isEmpty()) {
             LOG.warn("Connection '{}' is read-only, but its database account also has {}. A read-only account only "
-                    + "needs SELECT (and SHOW VIEW).", profile.name(), String.join(", ", report.extraPrivileges()));
+                    + "needs SELECT (and SHOW VIEW).", profile.name(), String.join(", ", extra));
         }
         if (report.canWrite()) {
             String privileges = String.join(", ", report.writePrivileges());
             if (profile.requireReadOnlyGrants()) {
-                blockedReason = "Connection '" + profile.name() + "' is disabled: it is configured read-only with "
-                        + "requireReadOnlyGrants, but its database account has write privileges (" + privileges + ").";
+                blockedReason = "Connection '" + profile.name() + "' is disabled: it is read-only, but its database "
+                        + "account can write (" + privileges + "). Read-only connections need an account that can "
+                        + "only read (requireReadOnlyGrants). The user can fix this on the setup page (open_setup): use "
+                        + "such an account, or switch off \"Refuse this connection if its account can write\".";
                 grantState = GrantState.BLOCKED;
                 LOG.error(blockedReason);
                 return;
@@ -247,11 +278,7 @@ public final class ProfileRuntime implements AutoCloseable {
         if (dataSource.getPassword() != null) {
             props.setProperty("password", dataSource.getPassword());
         }
-        Connection c = new com.mysql.cj.jdbc.Driver().connect(dataSource.getJdbcUrl(), props);
-        if (c == null) {
-            throw new SQLException("the MySQL driver did not accept the connection URL");
-        }
-        return c;
+        return driver.connect(dataSource.getJdbcUrl(), props);
     }
 
     /** Removes a connection whose state is uncertain (for example, a failed ROLLBACK) from the pool. */

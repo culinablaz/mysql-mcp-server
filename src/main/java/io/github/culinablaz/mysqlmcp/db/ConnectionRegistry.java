@@ -28,7 +28,6 @@ import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.config.ServerConfig;
-import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 
 /**
  * All connection profiles by name. {@link #update} swaps in a new config while the server runs:
@@ -65,14 +64,14 @@ public final class ConnectionRegistry implements AutoCloseable {
     }
 
     /** Resolves every profile's password and creates its pool. Nothing connects yet. */
-    public static ConnectionRegistry open(ServerConfig config, SecretResolver secrets, StatementClassifier classifier)
+    public static ConnectionRegistry open(ServerConfig config, SecretResolver secrets)
             throws ConfigException {
         List<ProfileRuntime> runtimes = new ArrayList<>();
         Map<String, String> fingerprints = new LinkedHashMap<>();
         try {
             for (ConnectionProfile profile : config.connections().values()) {
                 String password = secrets.resolve(profile.password(), "connections." + profile.name() + ".password");
-                runtimes.add(create(profile, password, classifier));
+                runtimes.add(create(profile, password));
                 fingerprints.put(profile.name(), fingerprint(password));
             }
         } catch (ConfigException e) {
@@ -102,7 +101,7 @@ public final class ConnectionRegistry implements AutoCloseable {
      * Makes the registry match {@code config}. A profile keeps its pool when its settings and
      * password are unchanged. A profile whose password cannot be read is left out, and reported.
      */
-    public synchronized Update update(ServerConfig config, SecretResolver secrets, StatementClassifier classifier) {
+    public synchronized Update update(ServerConfig config, SecretResolver secrets) {
         Map<String, ProfileRuntime> current = profiles;
         Map<String, ProfileRuntime> next = new LinkedHashMap<>();
         Map<String, String> nextFingerprints = new LinkedHashMap<>();
@@ -131,7 +130,7 @@ public final class ConnectionRegistry implements AutoCloseable {
             if (same && fingerprint.equals(fingerprints.get(name))) {
                 next.put(name, old);
             } else {
-                ProfileRuntime runtime = create(profile, password, classifier);
+                ProfileRuntime runtime = create(profile, password);
                 next.put(name, runtime);
                 added.add(runtime);
             }
@@ -155,8 +154,8 @@ public final class ConnectionRegistry implements AutoCloseable {
         return new Update(List.copyOf(added), List.copyOf(removed), Collections.unmodifiableMap(failed));
     }
 
-    private static ProfileRuntime create(ConnectionProfile profile, String password, StatementClassifier classifier) {
-        return ProfileRuntime.open(profile, password, classifier);
+    private static ProfileRuntime create(ConnectionProfile profile, String password) {
+        return ProfileRuntime.open(profile, password);
     }
 
     private static String fingerprint(String password) {
@@ -233,7 +232,7 @@ public final class ConnectionRegistry implements AutoCloseable {
                     LOG.warn("{} It will be tried again on first use.", u.getMessage());
                 } else {
                     LOG.warn("Connection '{}': could not connect ({}); it will be checked on first use.",
-                            runtime.name(), ErrorMessages.connectionProblem(cause));
+                            runtime.name(), ErrorMessages.connectionProblem(cause, runtime.profile()));
                 }
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

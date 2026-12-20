@@ -7,6 +7,14 @@ does, it says so here.
 
 ### Changed
 
+- Connections take an optional `type` (default `mysql`; `mariadb` means the same). Nothing changes for
+  existing configs. Inside, everything that differs between databases and versions now goes through one
+  driver per database family and a table of version quirks, the groundwork for other databases. On MySQL
+  before 8.0.16 `explain_query` now returns the classic plan instead of failing on `FORMAT=TREE`.
+- Every connection's grants are checked, not only read-only ones. A read-only connection whose account can
+  write still works, with a warning (`requireReadOnlyGrants: true` refuses it, as before). An account with `FILE`, `SUPER`,
+  `PROCESS`, routine privileges, `EXECUTE`, `GRANT OPTION`, `CREATE USER` or `ALL PRIVILEGES` gets a warning
+  in the log, and **Test** on the setup page shows badges for what the account can do.
 - `mysql-mcp-server` run in a terminal opens the setup page; run by an editor, it is the MCP server as
   before. `setup` and `serve` name the one you want, and `--ui` still works. Editors added from the setup
   page now run `serve`; the Editors section marks ones added before as *update it*, though they keep

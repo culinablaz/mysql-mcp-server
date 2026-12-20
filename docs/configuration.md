@@ -94,6 +94,7 @@ connection and check its grants.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `description` | empty | Shown by `list_connections` |
+| `type` | `mysql` | Which database: `mysql` (also MariaDB; `mariadb` means the same). The server finds out the product and version itself when it connects |
 | `host`, `port` | –, 3306 | Server address |
 | `tunnel` | none | Instead of `host`/`port`: a command that forwards a local port to the server, with `{port}` where the local port goes (see Tunnels) |
 | `database` | none | Default schema for unqualified table names |
@@ -102,7 +103,7 @@ connection and check its grants.
 | `allowDrop` | false | Allow `DROP`, `TRUNCATE` and `ALTER ... DROP` (needs `ddl`) |
 | `allowCall` | false | Allow `CALL` in `execute_write` (needs `read-write` or `ddl`) |
 | `confirmChanges` | true when writable | Ask before each write or schema change, with a before/after preview ([security.md](security.md#approving-changes)) |
-| `requireReadOnlyGrants` | false | Refuse a `read-only` connection whose account can write |
+| `requireReadOnlyGrants` | false | Refuse a `read-only` connection whose account can write. Without it, such an account gets a warning in the log and on the setup page |
 | `sslMode` | `PREFERRED` | Connector/J `sslMode` |
 | `allowPublicKeyRetrieval` | false | Needed for `caching_sha2_password` without TLS (local docker) |
 | `schemas` | all | Databases the agent may touch (`information_schema` is always readable) |
@@ -199,8 +200,11 @@ hold the statements as the agent wrote them, including any names or values typed
 
 - stdout carries only the MCP protocol; all logs go to stderr. Raise the log level with
   `-Dorg.slf4j.simpleLogger.defaultLogLevel=debug`.
-- At startup every connection is probed in parallel for up to 3 seconds. A read-only connection with
-  `requireReadOnlyGrants` whose account can write stops the server from starting. A database that
+- At startup every connection is probed in parallel for up to 3 seconds. A read-only connection whose
+  account can write gets a warning, or is refused with `requireReadOnlyGrants: true` (the agent is told it
+  is disabled and why). Any connection whose account holds `FILE`, `SUPER`, `PROCESS`, routine privileges, `EXECUTE`,
+  `GRANT OPTION`, `CREATE USER` or `ALL PRIVILEGES` gets a warning in the log, and **Test** on the setup page
+  shows it. A database that
   does not answer in time is checked again on first use, and the connection stays unusable until its
   check passes.
 - A config file that does not load at startup (a typo, an unknown key) does not stop the server: it starts

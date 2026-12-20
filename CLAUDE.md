@@ -57,13 +57,31 @@ a deleted path.
 | --- | --- |
 | `app` | `Main`, CLI flags, `LiveConfig` (applies config file changes to the running server) |
 | `config` | Config model, YAML loader and validation, secret resolvers, file permission checks |
-| `db` | Connection registry, HikariCP pools, tunnels, forced driver settings, session guard, grant check, error scrubbing |
-| `sql` | MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, per-profile policy |
+| `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `QuirkTable`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
+| `dialect.mysql` | The MySQL and MariaDB driver: JDBC URL and forced Connector/J settings, version probe, `MySqlQuirk` table, session guard, grant check, EXPLAIN syntax, error codes |
+| `db` | Connection registry, HikariCP pools, tunnels, grant report, error scrubbing |
+| `sql` | The MySQL driver's safety engine: MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, per-profile policy |
 | `exec` | Query executor (transaction wrappers, limits), value formatting, write previews |
 | `tools` | One class per MCP tool, with its schemas |
 | `audit` | JSON-lines audit writer |
 | `mcp` | SDK wiring for the 2025-11-25 stdio server |
 | `ui` | Setup page (`setup`, or no command in a terminal, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, editor setup (Claude Code, Cursor, VS Code, Copilot CLI, Codex, Claude Desktop), agent proposals. The page uses Web Awesome components and Font Awesome icons vendored under `src/main/resources/ui/wa` and `ui/icons`; regenerate them with `scripts/vendor-webawesome.mjs`, never load them from a CDN |
+
+## Database drivers
+
+Everything that depends on which database answered goes through the connection's driver, so another database
+is a new driver, not branches through the code. A connection's `type` (default `mysql`; `mariadb` is an alias)
+picks a `DialectDriver`; on first connect the driver identifies the server (product and version) and `attach`
+binds it as a `ServerDialect`, with the flags its quirk table sets for that version. Keep to these:
+
+- Code outside a driver never compares product names or versions. A behaviour that differs gets a quirk flag
+  and a table row, and the flag's Javadoc names its tests.
+- Quirk rows only add flags; a server's flags are every matching row's. Deny-lists in a driver are additive and
+  allow-lists intersect, so a related product never inherits a looser default.
+- Every driver ships in the jar and is listed in `META-INF/services`; there are no third-party drivers.
+- A changed `type` counts as widening in `ConfigGuard`.
+- The catalog SQL in `describe_table`, `search_objects` and the write previews is still `information_schema` as
+  MySQL and MariaDB have it; it moves behind the driver with the second database family.
 
 ## Rules every change must keep
 
@@ -82,13 +100,14 @@ a deleted path.
   only ever sees comment-free SQL with string literals replaced by placeholders.
 - **No secrets or connection details in tool output.** Host, port, user, password and JDBC URL never appear in
   results or error messages; scrub driver messages with `ErrorMessages`.
-- **The server builds the JDBC URL.** Driver safety settings live in `DataSourceFactory.forcedProperties` and are
+- **The server builds the JDBC URL.** Driver safety settings live in the driver's `forcedProperties` (`MySqlDriver`) and are
   never taken from the config.
-- **Every pooled connection is reset on borrow** (`SessionGuard`), and reads always roll back.
+- **Every pooled connection is reset on borrow** (`ServerDialect.resetSession`, `SessionGuard` for MySQL), and reads always roll back.
 - **Writes need rollback.** Do not loosen the non-transactional engine check: dry runs and the affected-row limit
   depend on it.
 - **Both servers.** Anything that touches server-specific SQL (session variables, EXPLAIN, information_schema
-  columns, grants) goes through `ServerFlavor` and is covered by the integration tests on MySQL and MariaDB.
+  columns, grants) asks a `MySqlQuirk` flag, never the product name or version, and is covered by the integration
+  tests on MySQL and MariaDB. A flag's Javadoc names the tests that cover it.
 - **The setup UI stays local and private.** It binds to 127.0.0.1 only; every API call needs the session
   token from the one-time link; Host, Origin and JSON content type are checked; no response ever contains a
   password; page text is set with `textContent` only (the CSP forbids inline code). `UiServerTest` covers this.

@@ -18,7 +18,6 @@ import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.db.FakeTunnel;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
-import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 
 /** Connections through a tunnel command: started on first use, again after it dies, stopped when idle. */
 @Testcontainers(disabledWithoutDocker = true)
@@ -58,7 +57,7 @@ class TunnelIT {
             int customers = count(runtime);
             assertThat(customers).isPositive();
             assertThat(runtime.tunnel().running()).isTrue();
-            assertThat(runtime.flavor().name()).isEqualTo(server.mariadb() ? "MARIADB" : "MYSQL");
+            assertThat(runtime.dialect().productName()).isEqualTo(server.mariadb() ? "MariaDB" : "MySQL");
 
             killTunnelProcesses();
             assertThat(runtime.tunnel().running()).isFalse();
@@ -74,7 +73,7 @@ class TunnelIT {
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
     void anIdleTunnelStopsAndStartsAgainWhenNeeded(Server server) throws Exception {
-        try (ProfileRuntime runtime = ProfileRuntime.open(profile(server, "idle"), "ro_pw", new StatementClassifier(),
+        try (ProfileRuntime runtime = ProfileRuntime.open(profile(server, "idle"), "ro_pw",
                 Duration.ofSeconds(2))) {
             int customers = count(runtime);
             long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();

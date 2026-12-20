@@ -31,7 +31,7 @@ This server takes a different stance:
 | # | Layer | What it does |
 | --- | --- | --- |
 | 1 | MySQL grants | The account is the real boundary. Read connections should use an account with `SELECT` (and `SHOW VIEW`) only. |
-| 2 | Grant self-check | At startup the server runs `SHOW GRANTS` (including active roles). A read-only connection whose account can write gets a warning, or is refused with `requireReadOnlyGrants: true`. |
+| 2 | Grant self-check | At startup the server runs `SHOW GRANTS` (including active roles). A read-only connection whose account can write gets a warning, or is refused with `requireReadOnlyGrants: true`. Accounts with `FILE`, `SUPER`, `PROCESS`, routine privileges, `EXECUTE`, `GRANT OPTION`, `CREATE USER` or `ALL PRIVILEGES` get a warning on any connection. **Test** on the setup page shows the result as badges. |
 | 3 | Driver settings | The server builds the JDBC URL itself: `allowMultiQueries=false`, `allowLoadLocalInfile=false`, `allowUrlInLocalInfile=false`, `autoDeserialize=false`. No connection can turn them on. |
 | 4 | Statement policy | Exactly one statement, whose type must match the tool. See below. |
 | 5 | Transactions | Reads: `SET SESSION TRANSACTION READ ONLY` (the layer that stops DDL, which commits implicitly), `START TRANSACTION READ ONLY`, always `ROLLBACK`. Writes: one transaction, rolled back when too many rows change or on `dry_run`. |

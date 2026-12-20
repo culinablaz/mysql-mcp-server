@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.db;
+package io.github.culinablaz.mysqlmcp.dialect.mysql;
 
 import java.sql.Connection;
 import java.sql.SQLException;
@@ -13,7 +13,7 @@ import io.github.culinablaz.mysqlmcp.config.Limits;
  * call changes can carry into the next. The statement policy already rejects SET; this is the
  * second line.
  */
-public final class SessionGuard {
+final class SessionGuard {
 
     private SessionGuard() {
     }
@@ -22,15 +22,17 @@ public final class SessionGuard {
      * Ends any transaction left open, then sets the time limits, {@code sql_safe_updates} and the
      * session's transaction access mode. {@code sql_select_limit} is left to Connector/J, which
      * tracks it for {@code setMaxRows}.
+     *
+     * @param timeLimit the session assignment that limits statement run time, or {@code null} when the server
+     *     has none (the JDBC query timeout still applies)
      */
-    public static void apply(Connection connection, Limits limits, boolean readOnly, ServerFlavor flavor)
-            throws SQLException {
+    static void apply(Connection connection, Limits limits, boolean readOnly, String timeLimit) throws SQLException {
         try (Statement s = connection.createStatement()) {
             if (inTransaction(connection)) {
                 s.execute("ROLLBACK");
             }
-            s.execute("SET SESSION " + flavor.timeLimitAssignment(limits.queryTimeoutSeconds())
-                    + ", innodb_lock_wait_timeout = " + limits.lockWaitTimeoutSeconds()
+            s.execute("SET SESSION " + (timeLimit == null ? "" : timeLimit + ", ")
+                    + "innodb_lock_wait_timeout = " + limits.lockWaitTimeoutSeconds()
                     + ", lock_wait_timeout = " + limits.lockWaitTimeoutSeconds()
                     + ", sql_safe_updates = 1");
             // Sent explicitly instead of trusting setReadOnly(): Connector/J reads MariaDB 10.x as

@@ -394,6 +394,47 @@ class UiApiTest {
     }
 
     @Test
+    void anEditKeepsTheDatabaseType() throws Exception {
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, """
+                connections:
+                  maria:
+                    type: mariadb
+                    host: db.internal
+                    user: reader
+                """);
+        Map<String, Object> c = connection("maria");
+        c.put("description", "MariaDB replica");
+        api().saveConnection("maria", body(c, "none", "", "maria"));
+        assertThat(ConfigDocument.load(config).connections().get("maria")).isEqualTo(Map.of(
+                "description", "MariaDB replica", "type", "mariadb", "host", "db.internal", "user", "reader",
+                "access", "read-only"));
+    }
+
+    /** The grant check is off by default, so only "on" is written. */
+    @Test
+    void writesTheGrantCheckOnlyWhenItIsTurnedOn() throws Exception {
+        Map<String, Object> c = connection("r");
+        c.put("requireReadOnlyGrants", false);
+        api().saveConnection("r", body(c, "none", "", null));
+        assertThat(ConfigDocument.load(config).connections().get("r")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-only"));
+        assertThat(loadConfig().connections().get("r").requireReadOnlyGrants()).isFalse();
+
+        c.put("requireReadOnlyGrants", true);
+        api().saveConnection("r", body(c, "none", "", "r"));
+        assertThat(ConfigDocument.load(config).connections().get("r")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-only", "requireReadOnlyGrants", true));
+        assertThat(loadConfig().connections().get("r").requireReadOnlyGrants()).isTrue();
+
+        // It only applies to read-only connections.
+        c.put("access", "read-write");
+        api().saveConnection("r", body(c, "none", "", "r"));
+        assertThat(ConfigDocument.load(config).connections().get("r")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-write"));
+    }
+
+    @Test
     void keepsSettingsTheUiDoesNotShow() throws Exception {
         Files.createDirectories(config.getParent());
         Files.writeString(config, """

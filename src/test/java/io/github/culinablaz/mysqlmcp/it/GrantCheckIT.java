@@ -16,7 +16,6 @@ import io.github.culinablaz.mysqlmcp.db.ConnectionRegistry;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime.GrantState;
-import io.github.culinablaz.mysqlmcp.db.ServerFlavor;
 import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
 
 /** The startup grant self-check against real accounts and roles. */
@@ -34,13 +33,13 @@ class GrantCheckIT {
             runtime.probe();
             assertThat(runtime.grantState()).isEqualTo(GrantState.VERIFIED);
             assertThat(runtime.serverVersion()).contains(server.tag() + ".");
-            assertThat(runtime.flavor()).isEqualTo(server.mariadb() ? ServerFlavor.MARIADB : ServerFlavor.MYSQL);
+            assertThat(runtime.dialect().identity().product()).isEqualTo(server.mariadb() ? "mariadb" : "mysql");
         }
     }
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
-    void writeCapableAccountOnlyWarnsByDefault(Server server) throws Exception {
+    void writeCapableAccountOnlyWarnsWhenTheCheckIsOff(Server server) throws Exception {
         try (ProfileRuntime runtime = runtime(server, "bad_ro", "bad_pw", false)) {
             runtime.probe();
             assertThat(runtime.grantState()).isEqualTo(GrantState.VERIFIED);
@@ -57,6 +56,16 @@ class GrantCheckIT {
             assertThatThrownBy(runtime::borrow)
                     .isInstanceOf(ConnectionUnavailableException.class)
                     .hasMessageContaining("is disabled");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void connectionsThatMayWriteAreCheckedButNeverRefused(Server server) throws Exception {
+        try (ProfileRuntime runtime = server.runtime(server.profile("rw", "bad_ro", "bad_pw", AccessLevel.READ_WRITE)
+                .build(), "bad_pw")) {
+            runtime.probe();
+            assertThat(runtime.grantState()).isEqualTo(GrantState.VERIFIED);
         }
     }
 

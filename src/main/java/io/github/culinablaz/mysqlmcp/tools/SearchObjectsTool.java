@@ -84,7 +84,7 @@ public final class SearchObjectsTool extends AbstractTool {
             case "schema" -> schemaQuery(like, policy, limit);
             case "table", "view" -> tableQuery(type, like, schema, policy, limit);
             case "column" -> columnQuery(like, schema, policy, limit);
-            case "index" -> indexQuery(like, schema, policy, limit, runtime.flavor().indexColumnExpression());
+            case "index" -> indexQuery(like, schema, policy, limit, runtime.dialect().indexColumnExpression());
             case "routine" -> routineQuery(like, schema, policy, limit);
             default -> throw new InvalidArgumentException("'type' must be schema, table, view, column, index or routine.");
         };

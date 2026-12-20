@@ -98,6 +98,9 @@ public final class ConfigGuard {
                 || !Objects.equals(before.tunnel(), after.tunnel())) {
             out.add(after.hasTunnel() || before.hasTunnel() ? "tunnel command changed" : "connects to another address");
         }
+        if (!before.type().equals(after.type())) {
+            out.add("database type " + before.type() + " -> " + after.type());
+        }
         if (!Objects.equals(before.user(), after.user())) {
             out.add("another user");
         }
@@ -118,7 +121,8 @@ public final class ConfigGuard {
                 && (before.confirmChanges() || !before.access().allowsWrites())) {
             out.add("changes no longer wait for approval");
         }
-        if (before.requireReadOnlyGrants() && !after.requireReadOnlyGrants()) {
+        // Raising access already says more than this: the check only applies to read-only connections.
+        if (before.requireReadOnlyGrants() && !after.requireReadOnlyGrants() && after.access() == AccessLevel.READ_ONLY) {
             out.add("read-only grant check off");
         }
         Set<String> schemas = lower(before.schemas());

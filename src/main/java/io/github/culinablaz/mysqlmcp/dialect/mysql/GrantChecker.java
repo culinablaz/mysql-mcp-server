@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.db;
+package io.github.culinablaz.mysqlmcp.dialect.mysql;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -12,11 +12,13 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import io.github.culinablaz.mysqlmcp.db.GrantReport;
+
 /**
  * Reads the effective grants of the connected account, including roles active in the session,
  * and sorts them into read-safe, extra and write-capable privileges.
  */
-public final class GrantChecker {
+final class GrantChecker {
 
     /** Privileges a read-only profile is expected to have. */
     private static final Set<String> READ_SAFE = Set.of("USAGE", "SELECT", "SHOW VIEW", "SHOW DATABASES",
@@ -25,15 +27,26 @@ public final class GrantChecker {
     private static final Set<String> EXTRA = Set.of("PROCESS", "LOCK TABLES", "REFERENCES", "CREATE TEMPORARY TABLES",
             "REPLICATION CLIENT", "REPLICATION SLAVE", "REPLICATION_SLAVE_ADMIN", "BACKUP_ADMIN",
             "BINLOG MONITOR", "SLAVE MONITOR", "REPLICA MONITOR");
+    /**
+     * Privileges worth a warning on any connection, whatever its access level: server files (FILE), other sessions
+     * and their statements (SUPER, PROCESS), stored code that runs with other rights (routines, EXECUTE), and handing
+     * rights to other accounts (GRANT OPTION, CREATE USER). ALL PRIVILEGES includes them.
+     */
+    private static final Set<String> RISKY = Set.of("FILE", "SUPER", "PROCESS", "CREATE ROUTINE", "ALTER ROUTINE",
+            "EXECUTE", "GRANT OPTION", "CREATE USER", "ALL", "ALL PRIVILEGES");
 
     private static final Pattern PRIVILEGE_GRANT = Pattern.compile("^GRANT (.+?) ON (.+?) TO (.+)$", Pattern.DOTALL);
 
     private GrantChecker() {
     }
 
-    public static GrantReport check(Connection connection, ServerFlavor flavor) throws SQLException {
+    /**
+     * @param rolesNeedUsing whether active roles' privileges show only with {@code USING} ({@link
+     *     MySqlQuirk#ROLES_NEED_USING})
+     */
+    static GrantReport check(Connection connection, boolean rolesNeedUsing) throws SQLException {
         String sql = "SHOW GRANTS";
-        if (flavor == ServerFlavor.MYSQL) {
+        if (rolesNeedUsing) {
             // On MySQL, active roles add privileges that plain SHOW GRANTS does not list. MariaDB
             // already includes the current role's grants and has no USING clause.
             String roles;
@@ -54,9 +67,10 @@ public final class GrantChecker {
     }
 
     /** Classifies the privileges in {@code SHOW GRANTS} output lines. */
-    public static GrantReport analyze(List<String> grantLines) {
+    static GrantReport analyze(List<String> grantLines) {
         Set<String> write = new TreeSet<>();
         Set<String> extra = new TreeSet<>();
+        Set<String> risky = new TreeSet<>();
         for (String line : grantLines) {
             Matcher m = PRIVILEGE_GRANT.matcher(line.trim());
             if (!m.matches()) {
@@ -67,6 +81,9 @@ public final class GrantChecker {
                 privileges.add("GRANT OPTION");
             }
             for (String privilege : privileges) {
+                if (RISKY.contains(privilege)) {
+                    risky.add(privilege.equals("ALL") ? "ALL PRIVILEGES" : privilege);
+                }
                 if (READ_SAFE.contains(privilege)) {
                     continue;
                 }
@@ -77,7 +94,7 @@ public final class GrantChecker {
                 }
             }
         }
-        return new GrantReport(write, extra);
+        return new GrantReport(write, extra, risky);
     }
 
     /** Splits {@code SELECT, INSERT (`a`, `b`), SHOW VIEW} into names, dropping column lists. */
