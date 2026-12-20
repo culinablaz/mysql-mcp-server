@@ -24,7 +24,7 @@ jobs:
     env:
       TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Version from the tag
         id: version
@@ -71,7 +71,7 @@ jobs:
 
       - name: Check out the Homebrew tap
         if: ${{ env.TAP_TOKEN != '' }}
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: culinablaz/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
