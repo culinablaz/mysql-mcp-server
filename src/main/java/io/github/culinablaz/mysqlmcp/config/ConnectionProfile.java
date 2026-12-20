@@ -22,7 +22,8 @@ import java.util.List;
  *     what it would change (default: on when the access level allows changes)
  * @param sslMode Connector/J sslMode
  * @param allowPublicKeyRetrieval Connector/J allowPublicKeyRetrieval, for caching_sha2_password without TLS
- * @param requireReadOnlyGrants refuse the profile if its account can write (needs {@code read-only})
+ * @param requireReadOnlyGrants refuse the profile if its account can write (needs {@code read-only}; on by default
+ *     for {@code read-only})
  * @param schemas schemas the agent may touch; empty means no restriction beyond the grants
  * @param denyTableData {@code schema.table} glob patterns whose structure the agent may see but whose rows it may not
  *     use (the config's older {@code denyTables} key means the same)

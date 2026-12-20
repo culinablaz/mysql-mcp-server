@@ -94,6 +94,17 @@ class ConfigGuardTest {
                 "app: changes no longer wait for approval");
     }
 
+    @Test
+    void switchingTheDefaultGrantCheckOffWaits() throws Exception {
+        ServerConfig readOnly = edited("access: read-write", "access: read-only");
+
+        ConfigGuard.Result result = ConfigGuard.check(edited("access: read-write",
+                "access: read-only\n    requireReadOnlyGrants: false"), readOnly, null);
+
+        assertThat(readOnly.connections().get("app").requireReadOnlyGrants()).isTrue();
+        assertThat(result.waiting()).containsExactly("app: read-only grant check off");
+    }
+
     static Stream<Arguments> narrowing() {
         return Stream.of(
                 Arguments.of("description: Shop", "description: The shop"),

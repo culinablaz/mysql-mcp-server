@@ -162,7 +162,8 @@ public final class ConfigLoader {
         boolean allowDrop = optBool(node, "allowDrop", path, false);
         boolean allowCall = optBool(node, "allowCall", path, false);
         boolean confirmChanges = optBool(node, "confirmChanges", path, access.allowsWrites());
-        boolean requireReadOnlyGrants = optBool(node, "requireReadOnlyGrants", path, false);
+        // On for read-only connections unless switched off: the grants, not the SQL checks, are the boundary.
+        boolean requireReadOnlyGrants = optBool(node, "requireReadOnlyGrants", path, access == AccessLevel.READ_ONLY);
         if (allowDrop && !access.allowsDdl()) {
             throw new ConfigException(path + ".allowDrop needs access: ddl");
         }

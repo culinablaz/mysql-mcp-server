@@ -340,6 +340,9 @@ function renderRows() {
   $('#no-match').hidden = rows.length > 0 || state.connections.length === 0;
 }
 
+// On by default for read-only connections; the config only says so when it is off.
+const grantCheckOn = c => accessOf(c) === 'read-only' && c.requireReadOnlyGrants !== false;
+
 function protections(c) {
   const tag = (iconName, text, variant) => el('wa-tag', { size: 's', appearance: 'outlined', variant: variant || null }, icon(iconName), text);
   const out = [];
@@ -347,7 +350,7 @@ function protections(c) {
   if ((c.denyTableData || []).length) out.push(tag('ban', c.denyTableData.length + ' blocked'));
   if (accessOf(c) !== 'read-only' && c.confirmChanges !== false) out.push(tag('shield-halved', 'asks first', 'brand'));
   if (accessOf(c) !== 'read-only' && c.confirmChanges === false) out.push(tag('triangle-exclamation', 'runs without asking', 'warning'));
-  if (c.requireReadOnlyGrants) out.push(tag('lock', 'read-only grants'));
+  if (grantCheckOn(c)) out.push(tag('lock', 'read-only grants'));
   return out;
 }
 
@@ -433,7 +436,7 @@ function renderDrawer(c) {
   const extras = [];
   if (c.allowDrop) extras.push('DROP/TRUNCATE');
   if (c.allowCall) extras.push('CALL');
-  if (c.requireReadOnlyGrants) extras.push('refuses accounts that can write');
+  if (grantCheckOn(c)) extras.push('refuses accounts that can write');
   if (accessOf(c) !== 'read-only') extras.push(c.confirmChanges !== false ? 'asks you before each change' : 'changes run without asking you');
   kv.push(['Access', accessLabel(accessOf(c)) + (extras.length ? ' · ' + extras.join(', ') : '')]);
   kv.push(['Encryption (TLS)', (c.sslMode || 'PREFERRED').toUpperCase()]);
@@ -462,7 +465,7 @@ async function testSaved(c) {
   try {
     const r = await api('POST', '/api/test', { connection: connectionFromSaved(c), secret: { mode: 'keep' }, original: c.name });
     result = r.ok
-      ? { kind: 'ok', title: r.product + ' ' + r.version, detail: r.advice }
+      ? { kind: grantKind(r, c), title: r.product + ' ' + r.version, detail: r.advice }
       : { kind: 'err', title: 'Could not connect', detail: r.error, tunnelOutput: r.tunnelOutput };
   } catch (e) {
     if (e instanceof SignedOut) return;
@@ -678,7 +681,7 @@ function openWizard(existing, proposal) {
   F('database').value = c.database || '';
   F('schemasExtra').value = (c.schemas || []).slice();
   F('access').value = c.access || 'read-only';
-  F('requireReadOnlyGrants').checked = !!c.requireReadOnlyGrants;
+  F('requireReadOnlyGrants').checked = c.requireReadOnlyGrants !== false;
   F('allowDrop').checked = !!c.allowDrop;
   F('allowCall').checked = !!c.allowCall;
   F('confirmChanges').checked = c.confirmChanges !== false;
@@ -770,7 +773,10 @@ function updateAccessRows() {
   $('#drop-row').hidden = access !== 'ddl';
   $('#call-row').hidden = access === 'read-only';
   $('#confirm-row').hidden = access === 'read-only';
+  // Back to read-only from another level: the grant check is on again, as for a new connection.
+  if (access === 'read-only' && wiz.lastAccess && wiz.lastAccess !== 'read-only') F('requireReadOnlyGrants').checked = true;
   if (access !== 'read-only') F('requireReadOnlyGrants').checked = false;
+  wiz.lastAccess = access;
   if (access !== 'ddl') F('allowDrop').checked = false;
   if (access === 'read-only') F('allowCall').checked = false;
 }
@@ -920,12 +926,13 @@ async function testConnection() {
     if (wiz.proposal) body.confirmEscalation = $('#proposal-confirm').checked;
     const r = await api('POST', '/api/test', body);
     if (r.ok) {
-      const risky = F('access').value === 'read-only' && r.writePrivileges.length > 0;
-      show(risky ? 'warning' : 'success', risky ? 'triangle-exclamation' : 'circle-check',
-        'Connected to ' + r.product + ' ' + r.version, r.advice);
+      const risky = (F('access').value === 'read-only' && r.writePrivileges.length > 0) || r.riskyPrivileges.length > 0;
+      const badge = grantBadge(r);
+      show(r.refused ? 'danger' : risky ? 'warning' : 'success', r.refused ? 'circle-xmark' : risky ? 'triangle-exclamation' : 'circle-check',
+        'Connected to ' + r.product + ' ' + r.version, el('div', {}, badge, el('p', { text: r.advice })));
       wiz.tested = r;
       fillSchemas(r.schemas);
-      if (wiz.original) tested.set(wiz.original, { kind: risky ? 'warn' : 'ok', title: r.product + ' ' + r.version, detail: r.advice });
+      if (wiz.original) tested.set(wiz.original, { kind: r.refused ? 'err' : risky ? 'warn' : 'ok', title: r.product + ' ' + r.version, detail: r.advice });
     } else {
       show('danger', 'circle-xmark', 'Could not connect', r.error, r.tunnelOutput);
     }
@@ -935,6 +942,24 @@ async function testConnection() {
   } finally {
     btn.loading = false;
   }
+}
+
+/** ok, warn (can write on a read-only connection, or risky privileges) or err (the server refuses it). */
+function grantKind(r, c) {
+  if (r.refused) return 'err';
+  const writes = accessOf(c) === 'read-only' && r.writePrivileges.length > 0;
+  return writes || r.riskyPrivileges.length > 0 ? 'warn' : 'ok';
+}
+
+/** What the account's grants allow, as tags: read-only, can write, and any risky privileges. */
+function grantBadge(r) {
+  const tag = (iconName, text, variant) => el('wa-tag', { size: 's', appearance: 'outlined', variant }, icon(iconName), text);
+  const tags = [];
+  if (r.refused) tags.push(tag('ban', 'refused: account can write', 'danger'));
+  else if (r.writePrivileges.length === 0) tags.push(tag('lock', 'grants: read only', 'success'));
+  else tags.push(tag('pen', 'grants: can write', F('access').value === 'read-only' ? 'warning' : 'neutral'));
+  if (r.riskyPrivileges.length) tags.push(tag('triangle-exclamation', 'risky: ' + r.riskyPrivileges.join(', '), 'warning'));
+  return el('div', { class: 'grant-badges' }, ...tags);
 }
 
 function fillSchemas(schemas) {
@@ -983,7 +1008,7 @@ function renderSummary() {
   const extras = [];
   if (c.allowDrop) extras.push('DROP/TRUNCATE');
   if (c.allowCall) extras.push('CALL');
-  if (c.requireReadOnlyGrants) extras.push('refuses accounts that can write');
+  if (grantCheckOn(c)) extras.push('refuses accounts that can write');
   if (c.access !== 'read-only') extras.push(c.confirmChanges ? 'asks you before each change' : 'changes run without asking you');
   add('Access', accessLabel(c.access) + (extras.length ? ' · ' + extras.join(', ') : ''));
   if (c.denyTableData.length) add('Rows blocked', c.denyTableData.join(', '), true);

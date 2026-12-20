@@ -393,6 +393,29 @@ class UiApiTest {
                 "host", "db.internal", "user", "reader", "access", "read-only"));
     }
 
+    /** The grant check is on by default for read-only connections, so only "off" is written. */
+    @Test
+    void writesTheGrantCheckOnlyWhenItIsTurnedOff() throws Exception {
+        Map<String, Object> c = connection("r");
+        c.put("requireReadOnlyGrants", true);
+        api().saveConnection("r", body(c, "none", "", null));
+        assertThat(ConfigDocument.load(config).connections().get("r")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-only"));
+        assertThat(loadConfig().connections().get("r").requireReadOnlyGrants()).isTrue();
+
+        c.put("requireReadOnlyGrants", false);
+        api().saveConnection("r", body(c, "none", "", "r"));
+        assertThat(ConfigDocument.load(config).connections().get("r")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-only", "requireReadOnlyGrants", false));
+        assertThat(loadConfig().connections().get("r").requireReadOnlyGrants()).isFalse();
+
+        // It only applies to read-only connections.
+        c.put("access", "read-write");
+        api().saveConnection("r", body(c, "none", "", "r"));
+        assertThat(ConfigDocument.load(config).connections().get("r")).isEqualTo(Map.of(
+                "host", "db.internal", "user", "reader", "access", "read-write"));
+    }
+
     @Test
     void keepsSettingsTheUiDoesNotShow() throws Exception {
         Files.createDirectories(config.getParent());

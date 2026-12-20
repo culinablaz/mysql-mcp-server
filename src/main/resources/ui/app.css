@@ -103,6 +103,8 @@ dl.kv dd.mono { font-size: .85em; }
 .result { margin-top: .75rem; }
 .result pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .78rem; margin: .4rem 0 0; max-height: 10rem; overflow: auto; }
 .result b { display: block; margin-bottom: .15rem; }
+.grant-badges { display: flex; flex-wrap: wrap; gap: .3rem; margin: .3rem 0; }
+.result p { margin: .3rem 0 0; }
 
 /* wizard */
 .wizard { --width: min(980px, 96vw); }

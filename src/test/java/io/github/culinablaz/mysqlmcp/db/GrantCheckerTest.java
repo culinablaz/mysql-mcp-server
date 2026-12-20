@@ -49,6 +49,22 @@ class GrantCheckerTest {
     }
 
     @Test
+    void namesRiskyPrivilegesWhateverTheAccessLevel() {
+        GrantReport report = GrantChecker.analyze(List.of(
+                "GRANT SELECT, INSERT, UPDATE, DELETE, EXECUTE, CREATE ROUTINE ON `app`.* TO `u`@`%`",
+                "GRANT FILE, PROCESS ON *.* TO `u`@`%`",
+                "GRANT SELECT ON `crm`.* TO `u`@`%` WITH GRANT OPTION"));
+        assertThat(report.riskyPrivileges()).containsExactly("CREATE ROUTINE", "EXECUTE", "FILE", "GRANT OPTION",
+                "PROCESS");
+        assertThat(GrantChecker.analyze(List.of("GRANT ALL ON `app`.* TO `u`@`%`")).riskyPrivileges())
+                .containsExactly("ALL PRIVILEGES");
+        GrantReport plain = GrantChecker.analyze(List.of(
+                "GRANT SELECT, INSERT, UPDATE, DELETE, SHOW VIEW ON `app`.* TO `u`@`%`"));
+        assertThat(plain.risky()).isFalse();
+        assertThat(plain.canWrite()).isTrue();
+    }
+
+    @Test
     void readsMariaDbOutputIncludingTheActiveRole() {
         GrantReport report = GrantChecker.analyze(List.of(
                 "GRANT `writer_role` TO `role_ro`@`%`",

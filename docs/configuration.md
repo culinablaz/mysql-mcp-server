@@ -74,7 +74,6 @@ connections:
     password: "cmd:security find-generic-password -s mysql-mcp-staging -w"
     access: read-only
     sslMode: VERIFY_IDENTITY
-    requireReadOnlyGrants: true
     schemas: [orders, catalog]
     denyTableData: ["*.integration_tokens", "*.user_secrets"]
     maskColumns: ["*password*", "api_key", "email"]
@@ -102,7 +101,7 @@ connection and check its grants.
 | `allowDrop` | false | Allow `DROP`, `TRUNCATE` and `ALTER ... DROP` (needs `ddl`) |
 | `allowCall` | false | Allow `CALL` in `execute_write` (needs `read-write` or `ddl`) |
 | `confirmChanges` | true when writable | Ask before each write or schema change, with a before/after preview ([security.md](security.md#approving-changes)) |
-| `requireReadOnlyGrants` | false | Refuse a `read-only` connection whose account can write |
+| `requireReadOnlyGrants` | true for `read-only` | Refuse a `read-only` connection whose account can write. Set `false` to only log a warning |
 | `sslMode` | `PREFERRED` | Connector/J `sslMode` |
 | `allowPublicKeyRetrieval` | false | Needed for `caching_sha2_password` without TLS (local docker) |
 | `schemas` | all | Databases the agent may touch (`information_schema` is always readable) |
@@ -199,8 +198,11 @@ hold the statements as the agent wrote them, including any names or values typed
 
 - stdout carries only the MCP protocol; all logs go to stderr. Raise the log level with
   `-Dorg.slf4j.simpleLogger.defaultLogLevel=debug`.
-- At startup every connection is probed in parallel for up to 3 seconds. A read-only connection with
-  `requireReadOnlyGrants` whose account can write stops the server from starting. A database that
+- At startup every connection is probed in parallel for up to 3 seconds. A read-only connection whose
+  account can write is refused (unless `requireReadOnlyGrants: false`): the agent is told it is disabled and
+  why. Any connection whose account holds `FILE`, `SUPER`, `PROCESS`, routine privileges, `EXECUTE`,
+  `GRANT OPTION`, `CREATE USER` or `ALL PRIVILEGES` gets a warning in the log, and **Test** on the setup page
+  shows it. A database that
   does not answer in time is checked again on first use, and the connection stays unusable until its
   check passes.
 - A config file that does not load at startup (a typo, an unknown key) does not stop the server: it starts

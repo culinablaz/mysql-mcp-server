@@ -118,7 +118,8 @@ public final class ConfigGuard {
                 && (before.confirmChanges() || !before.access().allowsWrites())) {
             out.add("changes no longer wait for approval");
         }
-        if (before.requireReadOnlyGrants() && !after.requireReadOnlyGrants()) {
+        // Raising access already says more than this: the check only applies to read-only connections.
+        if (before.requireReadOnlyGrants() && !after.requireReadOnlyGrants() && after.access() == AccessLevel.READ_ONLY) {
             out.add("read-only grant check off");
         }
         Set<String> schemas = lower(before.schemas());

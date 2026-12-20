@@ -78,6 +78,9 @@ final class ConnectionTester {
             out.put("product", flavor.product());
             out.put("writePrivileges", List.copyOf(grants.writePrivileges()));
             out.put("extraPrivileges", List.copyOf(grants.extraPrivileges()));
+            out.put("riskyPrivileges", List.copyOf(grants.riskyPrivileges()));
+            out.put("refused", profile.access() == AccessLevel.READ_ONLY && profile.requireReadOnlyGrants()
+                    && grants.canWrite());
             out.put("schemas", schemas);
             out.put("advice", advice(profile, grants));
         } catch (SQLException e) {
@@ -87,16 +90,22 @@ final class ConnectionTester {
         return out;
     }
 
-    /** One sentence about whether the account fits the access level chosen. */
-    private static String advice(ConnectionProfile profile, GrantReport grants) {
+    /** One or two sentences about whether the account fits the access level chosen. */
+    static String advice(ConnectionProfile profile, GrantReport grants) {
+        String risky = grants.risky() ? " It also has " + String.join(", ", grants.riskyPrivileges()) + ", which an "
+                + "agent's account should not need: they reach the server's files, other sessions, stored routines or "
+                + "other accounts." : "";
         if (profile.access() == AccessLevel.READ_ONLY && grants.canWrite()) {
-            return "This account can also write (" + String.join(", ", grants.writePrivileges()) + "). The server "
-                    + "still blocks writes, but an account with only SELECT is safer. Turn on \"Require read-only "
-                    + "grants\" to refuse it.";
+            String can = "This account can also write (" + String.join(", ", grants.writePrivileges()) + ").";
+            return profile.requireReadOnlyGrants()
+                    ? can + " The server will refuse this connection: use an account that can only read, or switch "
+                            + "off \"Refuse this connection if its account can write\"." + risky
+                    : can + " The server still blocks writes, but an account with only SELECT is safer." + risky;
         }
         if (profile.access() == AccessLevel.READ_ONLY) {
-            return "Good: this account can only read.";
+            return "Good: this account can only read." + risky;
         }
-        return "Connected. Keep execute_write and execute_ddl on \"ask\" in your editor.";
+        return grants.risky() ? "Connected." + risky
+                : "Connected. Keep execute_write and execute_ddl on \"ask\" in your editor.";
     }
 }

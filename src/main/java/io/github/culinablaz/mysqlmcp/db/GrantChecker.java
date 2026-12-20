@@ -25,6 +25,13 @@ public final class GrantChecker {
     private static final Set<String> EXTRA = Set.of("PROCESS", "LOCK TABLES", "REFERENCES", "CREATE TEMPORARY TABLES",
             "REPLICATION CLIENT", "REPLICATION SLAVE", "REPLICATION_SLAVE_ADMIN", "BACKUP_ADMIN",
             "BINLOG MONITOR", "SLAVE MONITOR", "REPLICA MONITOR");
+    /**
+     * Privileges worth a warning on any connection, whatever its access level: server files (FILE), other sessions
+     * and their statements (SUPER, PROCESS), stored code that runs with other rights (routines, EXECUTE), and handing
+     * rights to other accounts (GRANT OPTION, CREATE USER). ALL PRIVILEGES includes them.
+     */
+    private static final Set<String> RISKY = Set.of("FILE", "SUPER", "PROCESS", "CREATE ROUTINE", "ALTER ROUTINE",
+            "EXECUTE", "GRANT OPTION", "CREATE USER", "ALL", "ALL PRIVILEGES");
 
     private static final Pattern PRIVILEGE_GRANT = Pattern.compile("^GRANT (.+?) ON (.+?) TO (.+)$", Pattern.DOTALL);
 
@@ -57,6 +64,7 @@ public final class GrantChecker {
     public static GrantReport analyze(List<String> grantLines) {
         Set<String> write = new TreeSet<>();
         Set<String> extra = new TreeSet<>();
+        Set<String> risky = new TreeSet<>();
         for (String line : grantLines) {
             Matcher m = PRIVILEGE_GRANT.matcher(line.trim());
             if (!m.matches()) {
@@ -67,6 +75,9 @@ public final class GrantChecker {
                 privileges.add("GRANT OPTION");
             }
             for (String privilege : privileges) {
+                if (RISKY.contains(privilege)) {
+                    risky.add(privilege.equals("ALL") ? "ALL PRIVILEGES" : privilege);
+                }
                 if (READ_SAFE.contains(privilege)) {
                     continue;
                 }
@@ -77,7 +88,7 @@ public final class GrantChecker {
                 }
             }
         }
-        return new GrantReport(write, extra);
+        return new GrantReport(write, extra, risky);
     }
 
     /** Splits {@code SELECT, INSERT (`a`, `b`), SHOW VIEW} into names, dropping column lists. */

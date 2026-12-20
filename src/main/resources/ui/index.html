@@ -327,7 +327,7 @@
           <wa-radio appearance="button" value="ddl"><b>Change the schema</b><small>Also CREATE, ALTER, RENAME. Best for local databases only.</small></wa-radio>
         </wa-radio-group>
         <div class="toggles">
-          <div class="set-row" id="require-row"><div><strong>Refuse this connection if its account can write</strong><p>The grants are checked on every connect.</p></div><wa-switch id="f-requireReadOnlyGrants" aria-label="Refuse this connection if its account can write"></wa-switch></div>
+          <div class="set-row" id="require-row"><div><strong>Refuse this connection if its account can write</strong><p>On by default. The grants are checked on every connect; an account with only SELECT passes.</p></div><wa-switch id="f-requireReadOnlyGrants" aria-label="Refuse this connection if its account can write"></wa-switch></div>
           <div class="set-row" id="confirm-row" hidden><div><strong>Ask me before each change</strong><p>Shows the statement and what it would change, and runs it only when you approve.</p></div><wa-switch id="f-confirmChanges" aria-label="Ask me before each change"></wa-switch></div>
           <div class="set-row" id="drop-row" hidden><div><strong>Allow DROP and TRUNCATE</strong></div><wa-switch id="f-allowDrop" aria-label="Allow DROP and TRUNCATE"></wa-switch></div>
           <div class="set-row" id="call-row" hidden><div><strong>Allow CALL of stored procedures</strong></div><wa-switch id="f-allowCall" aria-label="Allow CALL of stored procedures"></wa-switch></div>

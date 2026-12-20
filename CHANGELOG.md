@@ -7,6 +7,14 @@ does, it says so here.
 
 ### Changed
 
+- **Read-only connections now refuse an account that can write.** `requireReadOnlyGrants` is on by default
+  for `read-only` connections, because the database account, not the SQL checks, is what really stops
+  writes. If such a connection now says it is disabled, give it an account with only `SELECT` (and
+  `SHOW VIEW`), or switch off *Refuse this connection if its account can write* on the setup page
+  (`requireReadOnlyGrants: false`), which keeps the old warning.
+- Every connection's grants are checked, not only read-only ones. An account with `FILE`, `SUPER`,
+  `PROCESS`, routine privileges, `EXECUTE`, `GRANT OPTION`, `CREATE USER` or `ALL PRIVILEGES` gets a warning
+  in the log, and **Test** on the setup page shows badges for what the account can do.
 - `mysql-mcp-server` run in a terminal opens the setup page; run by an editor, it is the MCP server as
   before. `setup` and `serve` name the one you want, and `--ui` still works. Editors added from the setup
   page now run `serve`; the Editors section marks ones added before as *update it*, though they keep
