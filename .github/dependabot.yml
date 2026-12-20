@@ -7,6 +7,12 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    ignore:
+      # Jackson follows the MCP SDK's line (3.1.x). 3.3 refuses to write the SDK's elicitation request, so
+      # the editor could no longer ask the user to approve a change. Move it together with an SDK that
+      # supports it, and change jackson.version in pom.xml by hand then.
+      - dependency-name: "tools.jackson:jackson-bom"
+        update-types: ["version-update:semver-minor"]
     groups:
       test-tools:
         patterns:

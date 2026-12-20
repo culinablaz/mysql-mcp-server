@@ -14,6 +14,7 @@ does, it says so here.
   has not moved.
 - The server is built for Java 25. This only matters if you run the plain jar with your own Java, which
   now has to be 25 or newer.
+- Updated the MCP SDK to 2.2.1.
 
 - A config file that does not load no longer stops the server at startup. It starts without connections,
   the agent is told and can open the setup page, and the file is applied once it loads. `--check` still
