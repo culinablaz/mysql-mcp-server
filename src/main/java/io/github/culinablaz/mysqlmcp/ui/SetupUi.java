@@ -8,7 +8,7 @@ import java.util.concurrent.CountDownLatch;
 
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 
-/** {@code --ui}: runs the local setup UI until its window is closed. */
+/** {@code mysql-mcp-server setup}: runs the local setup UI until its window is closed. */
 public final class SetupUi {
 
     private static final Duration IDLE_TIMEOUT = Duration.ofMinutes(30);
@@ -32,7 +32,8 @@ public final class SetupUi {
         console.println("Open this link (it works once; only this computer can reach it):");
         console.println("  " + server.url());
         console.println();
-        console.println("It stops when you close the window, or press Ctrl+C here.");
+        console.println("It stops when you close the window, or press Ctrl+C here. Editors start the MCP");
+        console.println("server themselves, with `mysql-mcp-server serve`.");
         if (openBrowser) {
             // The link is printed; opening the browser is only a convenience.
             Browser.system().open(server.url());

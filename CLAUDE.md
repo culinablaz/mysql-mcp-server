@@ -63,7 +63,7 @@ a deleted path.
 | `tools` | One class per MCP tool, with its schemas |
 | `audit` | JSON-lines audit writer |
 | `mcp` | SDK wiring for the 2025-11-25 stdio server |
-| `ui` | Setup page (`--ui`, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, editor setup (Claude Code, Cursor, VS Code, Copilot CLI, Codex, Claude Desktop), agent proposals. The page uses Web Awesome components and Font Awesome icons vendored under `src/main/resources/ui/wa` and `ui/icons`; regenerate them with `scripts/vendor-webawesome.mjs`, never load them from a CDN |
+| `ui` | Setup page (`setup`, or no command in a terminal, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, editor setup (Claude Code, Cursor, VS Code, Copilot CLI, Codex, Claude Desktop), agent proposals. The page uses Web Awesome components and Font Awesome icons vendored under `src/main/resources/ui/wa` and `ui/icons`; regenerate them with `scripts/vendor-webawesome.mjs`, never load them from a CDN |
 
 ## Rules every change must keep
 

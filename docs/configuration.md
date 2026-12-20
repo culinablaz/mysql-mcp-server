@@ -1,6 +1,6 @@
 # Configuration
 
-The setup page (`--ui`) writes this file for you; this page is the reference for editing it by hand.
+The setup page (`mysql-mcp-server setup`) writes this file for you; this page is the reference for editing it by hand.
 Both can be mixed: the page reads what you wrote, and every save is checked by the server's own
 loader first. The previous file is kept as `config.yaml.bak` (comments are not kept).
 
@@ -185,10 +185,11 @@ hold the statements as the agent wrote them, including any names or values typed
 
 ## Command line
 
-| Flag | Meaning |
+| Command or flag | Meaning |
 | --- | --- |
+| `setup` (or `--ui`) | Open the setup page instead of serving MCP. With no command, a terminal gets this |
+| `serve` | Serve MCP on stdin and stdout. With no command, anything but a terminal (an editor) gets this |
 | `--config <file>`, `-c` | Config file to use |
-| `--ui` | Open the setup page instead of serving MCP |
 | `--ui-port <n>` | Port for the setup page |
 | `--no-browser` | Print the setup page's link instead of opening it |
 | `--check` | Validate the config, resolve secrets, connect to every connection and check its grants |

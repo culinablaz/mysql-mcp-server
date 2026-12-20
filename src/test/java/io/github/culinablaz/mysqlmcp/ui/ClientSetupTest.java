@@ -137,15 +137,15 @@ class ClientSetupTest {
         launcher.add("cursor", false, true, null);
         Map<?, ?> entry = (Map<?, ?>) ((Map<?, ?>) json(file).get("mcpServers")).get("mysql");
         assertThat(entry.get("command")).isEqualTo(brew);
-        assertThat(strings(entry.get("args"))).containsExactly("--config", config.toString());
+        assertThat(strings(entry.get("args"))).containsExactly("serve", "--config", config.toString());
         assertThat(launcher.state("cursor")).isEqualTo("added");
         // An entry written by the launcher is still recognised as ours by a jar run.
         assertThat(setup().state("cursor")).isEqualTo("outdated");
 
         assertThat(launcher.fromJar()).isTrue();
-        assertThat(launcher.setupCommand()).isEqualTo(brew + " --ui --config " + config);
+        assertThat(launcher.setupCommand()).isEqualTo(brew + " setup --config " + config);
         assertThat(launcher.tomlEntry()).contains("command = \"" + brew + "\"")
-                .contains("args = [\"--config\", ");
+                .contains("args = [\"serve\", \"--config\", ");
     }
 
     @Test
@@ -315,7 +315,7 @@ class ClientSetupTest {
                 "copilot-cli", "codex", "claude-desktop");
         assertThat(rows.stream().filter(r -> Boolean.TRUE.equals(r.get("found"))).map(r -> String.valueOf(r.get("id"))))
                 .containsExactly("cursor", "codex");
-        assertThat(described.get("setupCommand")).isEqualTo(JAVA + " -jar " + JAR + " --ui --config " + config);
+        assertThat(described.get("setupCommand")).isEqualTo(JAVA + " -jar " + JAR + " setup --config " + config);
     }
 
     @Test

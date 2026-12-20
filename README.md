@@ -48,11 +48,14 @@ every statement before it runs, and asks you before anything changes.
 2. **Open the setup page:**
 
    ```bash
-   mysql-mcp-server --ui
+   mysql-mcp-server
    ```
 
    With an unpacked bundle, run it by its path, for example
-   `~/tools/mysql-mcp-server-<version>-macos-arm64/bin/mysql-mcp-server --ui`. A small window opens.
+   `~/tools/mysql-mcp-server-<version>-macos-arm64/bin/mysql-mcp-server`. A small window opens, and
+   the command ends when you close it.
+   (Run in a terminal, the command opens the setup page; editors run `mysql-mcp-server serve`, the MCP
+   server itself. `mysql-mcp-server setup` opens the page from a script too.)
    Click **Add connection**, fill in the host, user and password, click **Test**, then follow the steps
    and **Save**.
 
@@ -67,8 +70,8 @@ every statement before it runs, and asks you before anything changes.
 
 ## Coming back later
 
-- **Add or change a connection:** ask your agent to *open the MySQL setup*, or run the same
-  `--ui` command again (hover *this command* at the bottom of the sidebar to see
+- **Add or change a connection:** ask your agent to *open the MySQL setup*, or run
+  `mysql-mcp-server` again (hover *this command* at the bottom of the sidebar to see
   it). Saved changes reach your editors within seconds: no restart, and nothing to set up in the
   editor again.
 - **Use another editor:** open the setup page and click **Add** next to it. All your editors share

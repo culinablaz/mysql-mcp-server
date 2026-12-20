@@ -182,7 +182,7 @@ async function api(method, path, body) {
   try {
     res = await fetch(path, opts);
   } catch {
-    throw new Error('The setup page is not running any more. Ask your agent to open it again, or run --ui.');
+    throw new Error('The setup page is not running any more. Ask your agent to open it again, or run mysql-mcp-server.');
   }
   let data = {};
   try { data = await res.json(); } catch { /* empty body */ }

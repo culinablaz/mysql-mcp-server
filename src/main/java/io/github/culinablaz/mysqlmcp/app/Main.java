@@ -68,11 +68,22 @@ public final class Main {
         // send anything else that prints to System.out (libraries, stray debugging) to stderr.
         OutputStream protocolOut = new FileOutputStream(FileDescriptor.out);
         System.setOut(System.err);
-        int code = run(args, System.in, protocolOut);
+        int code = run(args, System.in, protocolOut, terminal());
         System.exit(code);
     }
 
+    /** Whether a person runs this in a terminal: stdin and stdout are a terminal, not an editor's pipes. */
+    static boolean terminal() {
+        java.io.Console console = System.console();
+        return console != null && console.isTerminal();
+    }
+
     static int run(String[] args, InputStream in, OutputStream protocolOut) {
+        return run(args, in, protocolOut, false);
+    }
+
+    /** @param terminal whether a person runs it in a terminal, so no command means the setup page */
+    static int run(String[] args, InputStream in, OutputStream protocolOut, boolean terminal) {
         Logger log = LoggerFactory.getLogger(Main.class);
         CliArgs cli;
         try {
@@ -91,7 +102,7 @@ public final class Main {
             console.println("mysql-mcp-server " + Version.get());
             return OK;
         }
-        if (cli.ui()) {
+        if (cli.setup(terminal)) {
             Path file = cli.config() != null ? Paths.expandHome(cli.config()) : Paths.defaultConfigFile();
             try {
                 return SetupUi.run(file, cli.uiPort(), cli.openBrowser(), console);
@@ -112,7 +123,7 @@ public final class Main {
         try {
             if (!cli.check() && Files.notExists(configFile)) {
                 // First run: start anyway, so the agent can open the setup page with open_setup.
-                log.info("No config file at {} yet; starting without connections. Add one with --ui, or ask the "
+                log.info("No config file at {} yet; starting without connections. Add one with `mysql-mcp-server setup`, or ask the "
                         + "agent to open the setup page.", configFile);
                 config = ServerConfig.empty(configFile);
             } else {
@@ -128,7 +139,7 @@ public final class Main {
             }
             // An editor shows a server that exits as failed, and hides this message. Start without connections
             // instead, so the agent can tell the user and open the setup page; the file is applied once it loads.
-            log.error("Starting without connections. Fix {} (the setup page, --ui, shows what is wrong); the "
+            log.error("Starting without connections. Fix {} (the setup page, `mysql-mcp-server setup`, shows what is wrong); the "
                     + "running server picks the fix up without a restart.", configFile);
             config = ServerConfig.empty(configFile);
             notices.configNotLoadedAtStart();
@@ -240,11 +251,11 @@ public final class Main {
         }
         if (state == ConfigApproval.State.DAMAGED) {
             log.warn("The record of the confirmed config next to {} does not check out, so no connection runs until "
-                    + "you confirm the config in the setup page (--ui).", configFile);
+                    + "you confirm the config in the setup page (`mysql-mcp-server setup`).", configFile);
         }
         ConfigGuard.Result guarded = ConfigGuard.guard(text, config, null, approval);
         if (!guarded.waiting().isEmpty()) {
-            log.warn("Changes in {} made outside the setup page wait for you to confirm them there (--ui): {}",
+            log.warn("Changes in {} made outside the setup page wait for you to confirm them there (`mysql-mcp-server setup`): {}",
                     configFile, guarded.waiting());
             notices.changesWaiting(true);
         }
@@ -253,7 +264,7 @@ public final class Main {
 
     private static int check(ServerConfig config, ConnectionRegistry registry, Logger log) {
         if (config.connections().isEmpty()) {
-            log.error("Config {} has no connections yet. Add one with --ui.", config.source());
+            log.error("Config {} has no connections yet. Add one with `mysql-mcp-server setup`.", config.source());
             registry.close();
             return CONFIG_ERROR;
         }

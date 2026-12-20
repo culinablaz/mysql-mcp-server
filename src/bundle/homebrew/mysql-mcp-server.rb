@@ -40,7 +40,7 @@ class MysqlMcpServer < Formula
   def caveats
     <<~EOS
       Open the setup page to add a connection and add the server to your editors:
-        mysql-mcp-server --ui
+        mysql-mcp-server
     EOS
   end
 

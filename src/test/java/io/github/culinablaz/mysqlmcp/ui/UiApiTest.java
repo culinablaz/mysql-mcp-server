@@ -484,7 +484,7 @@ class UiApiTest {
         ClientSetup setup = new ClientSetup("/Library/Java/My JDK/bin/java", "/tools/it's.jar", config,
                 ClientSetupTest.host(home));
         assertThat((String) setup.describe().get("setupCommand"))
-                .startsWith("'/Library/Java/My JDK/bin/java' -jar '/tools/it'\\''s.jar' --ui --config ");
+                .startsWith("'/Library/Java/My JDK/bin/java' -jar '/tools/it'\\''s.jar' setup --config ");
     }
 
     // ---------------------------------------------------------------- edits made outside the page

@@ -240,7 +240,7 @@ public final class UiServer implements AutoCloseable {
             }
             if (!authorized(ex)) {
                 sendJson(ex, 401, Map.of("error", "This page is not signed in. Open the setup page again: run "
-                        + "--ui, or ask your agent to open it."));
+                        + "mysql-mcp-server, or ask your agent to open it."));
                 return;
             }
             route(ex, method, path);
@@ -355,7 +355,7 @@ public final class UiServer implements AutoCloseable {
         }
         if (!valid) {
             sendJson(ex, 401, Map.of("error", "This link was already used or has expired. Open the setup page "
-                    + "again: run --ui, or ask your agent to open it."));
+                    + "again: run mysql-mcp-server, or ask your agent to open it."));
             return;
         }
         sendJson(ex, 200, Map.of("token", sessionToken));
