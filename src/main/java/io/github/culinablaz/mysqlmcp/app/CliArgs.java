@@ -19,7 +19,7 @@ public record CliArgs(String config, boolean version, boolean help, boolean chec
     }
 
     public static final String USAGE = """
-            Usage: java -jar mysql-mcp-server.jar [--config <file>] [--check | --ui] [--version] [--help]
+            Usage: mysql-mcp-server [--config <file>] [--check | --ui] [--version] [--help]
 
             Runs an MCP server on stdin/stdout that gives MCP clients guarded access to MySQL and MariaDB.
 

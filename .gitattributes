@@ -1,0 +1,2 @@
+src/bundle/bin/mysql-mcp-server text eol=lf
+src/bundle/bin/mysql-mcp-server.cmd text eol=crlf

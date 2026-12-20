@@ -30,7 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
  * Editor setup: adds this server to the AI tools on this computer (Claude Code, Cursor, VS Code,
  * GitHub Copilot CLI, Codex, Claude Desktop), or removes it again. Each gets an absolute command, so tools
  * started from the Dock or Start menu (which do not see the shell's PATH) still find it: the launcher an
- * installer names in {@value #LAUNCHER_ENV} (Homebrew's {@code mysql-mcp-server}), else the running
+ * launcher names in {@value #LAUNCHER_ENV} (a bundle's or Homebrew's {@code mysql-mcp-server}), else the running
  * {@code java} and jar. A Homebrew Java is named by its {@code opt} path, which survives upgrades. Another server that happens to be called {@value #SERVER_NAME} is never
  * replaced or removed without the user asking for it.
  */
@@ -38,7 +38,7 @@ final class ClientSetup {
 
     static final String SERVER_NAME = "mysql";
     static final String PLACEHOLDER_JAR = "/path/to/mysql-mcp-server.jar";
-    /** Set by a launcher script (the Homebrew formula's) to its own stable path, which editors then run. */
+    /** Set by a launcher script (a bundle's, or the Homebrew formula's) to its own path, which editors then run. */
     static final String LAUNCHER_ENV = "MYSQL_MCP_LAUNCHER";
     private static final List<String> JVM_FLAGS = List.of("-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1");
     /** Tools Claude Code may run without asking: they read, or open the setup page where the user decides. */

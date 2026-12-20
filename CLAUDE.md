@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-MCP server (Java 21, MCP Java SDK 2.1, no framework) that gives MCP clients guarded access to MySQL 8.0/8.4
+MCP server (Java 25, MCP Java SDK 2.1, no framework) that gives MCP clients guarded access to MySQL 8.0/8.4
 and MariaDB 10.11/11.4.
 README.md is the project's front page: what it is, quick start, links. The details live in `docs/`:
 `security.md` (the layers and design choices), `configuration.md`, `setup.md` (setup page and editors) and
@@ -26,17 +26,30 @@ mvn -q verify
 
 Unit tests (`*Test`) need nothing and take seconds. Integration tests (`*IT`) start MySQL 8.4 and MariaDB 11.4
 side by side with Testcontainers and skip themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so
-run ITs through `verify`, not `test`. CI runs them on every push against all four servers (MySQL 8.0 and 8.4,
+run ITs through `verify`, not `test`. CI runs them on every pull request, and on `main`, against all four servers (MySQL 8.0 and 8.4,
 MariaDB 10.11 and 11.4), so there is no need to run those locally: push the branch and read the CI result. Pick
 images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11`; skip integration tests with `-DskipITs`.
 
 ## Releasing
 
 Push a tag `vMAJOR.MINOR.PATCH` from `main`. `.github/workflows/release.yml` sets that version, runs the full
-suite on all four servers, publishes `mysql-mcp-server-<version>.jar` and its `.sha256` as a GitHub release,
-and moves the formula in `culinablaz/homebrew-tap` to it (needs the `HOMEBREW_TAP_TOKEN` secret). The formula's
-`mysql-mcp-server` launcher sets `MYSQL_MCP_LAUNCHER` to its own stable path; `ClientSetup` then writes that
-command into editors instead of `java -jar`, so `brew upgrade` never leaves an editor pointing at a deleted path.
+suite on all four servers, builds the bundles (`bundles.yml`), publishes them with the plain jar and `.sha256`
+files as a GitHub release, and writes the formula in `culinablaz/homebrew-tap` (needs the `HOMEBREW_TAP_TOKEN`
+secret).
+
+A bundle is what users install: the jar, a launcher (`src/bundle/bin`) and a Java runtime cut down with `jlink`,
+one per system (macOS and Linux on arm64 and x64, Windows x64), so nobody needs Java.
+`./mvnw -Pbundle package -DskipTests` builds all five on one machine (Linux or macOS, with a Temurin JDK): it
+downloads each system's Java modules from the matching Temurin release and links against those. Keep it that
+way; do not add a build job per system. The runtime holds only the modules in `bundle.modules` (`pom.xml`): code
+that needs another JDK module must add it there. `bundles.yml` runs the end-to-end tests on the Linux bundle's
+runtime, which catches a missing one; it runs on a release, on pull requests that touch the packaging, and by
+hand, so run it by hand after adding a driver or library. The Homebrew formula is `src/bundle/homebrew/mysql-mcp-server.rb`, filled in by
+`./mvnw -Pbundle antrun:run@formula`; edit it here, never in the tap. It has no dependencies; keep it that way.
+
+The launcher sets `MYSQL_MCP_LAUNCHER` to its own path (Homebrew's to the stable one in its `bin`); `ClientSetup`
+then writes that command into editors instead of `java -jar`, so `brew upgrade` never leaves an editor pointing at
+a deleted path.
 
 ## Layout
 

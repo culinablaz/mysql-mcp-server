@@ -27,17 +27,23 @@ every statement before it runs, and asks you before anything changes.
 
 ## Quick start
 
-1. **Install it.** With [Homebrew](https://brew.sh) (macOS and Linux), which also brings Java 21:
+1. **Install it.** It brings its own Java, so there is nothing else to install. With
+   [Homebrew](https://brew.sh) (macOS and Linux):
 
    ```bash
    brew install culinablaz/tap/mysql-mcp-server
    ```
 
-   Without Homebrew, you need Java 21 or newer. Download `mysql-mcp-server-<version>.jar` from the
-   [latest release](https://github.com/culinablaz/mysql-mcp-server/releases/latest) and put it somewhere
-   it can stay, such as `~/tools/mysql-mcp-server.jar`, since your editors will start it from there.
-   To build it yourself instead, run `./mvnw -q package -DskipITs`; the jar is
-   `target/mysql-mcp-server.jar`.
+   Without Homebrew, or on Windows, download the bundle for your system from the
+   [latest release](https://github.com/culinablaz/mysql-mcp-server/releases/latest)
+   (`mysql-mcp-server-<version>-macos-arm64.tar.gz`, `-macos-x64`, `-linux-x64`, `-linux-arm64`, or
+   `-windows-x64.zip`) and unpack it somewhere it can stay, such as `~/tools`, since your editors will
+   start it from there. The command is `bin/mysql-mcp-server` in the unpacked folder
+   (`bin\mysql-mcp-server.cmd` on Windows). If macOS refuses to run a bundle you downloaded with a
+   browser, clear the download mark with `xattr -dr com.apple.quarantine <unpacked folder>`.
+
+   If you would rather use your own Java (25 or newer), the release also has the plain
+   `mysql-mcp-server-<version>.jar`. To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 2. **Open the setup page:**
 
@@ -45,7 +51,8 @@ every statement before it runs, and asks you before anything changes.
    mysql-mcp-server --ui
    ```
 
-   Or, with the downloaded jar, `java -jar ~/tools/mysql-mcp-server.jar --ui`. A small window opens.
+   With an unpacked bundle, run it by its path, for example
+   `~/tools/mysql-mcp-server-<version>-macos-arm64/bin/mysql-mcp-server --ui`. A small window opens.
    Click **Add connection**, fill in the host, user and password, click **Test**, then follow the steps
    and **Save**.
 

@@ -1,0 +1,144 @@
+name: Bundles
+
+# Builds the bundles users download (server, launcher and a trimmed Java runtime) for every system in one
+# Linux job, runs the end-to-end tests on the Linux one, and checks the macOS and Windows ones start.
+# The release workflow calls this with the version to publish. On pull requests it only runs when the
+# packaging itself changes; run it by hand (Actions, Bundles, Run workflow) after a change that could need
+# another JDK module, such as a new driver.
+
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: Version to build (empty keeps the one in pom.xml)
+        type: string
+        required: false
+        default: ''
+  pull_request:
+    paths:
+      - src/bundle/**
+      - .github/workflows/bundles.yml
+      - .github/workflows/release.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the bundles
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: maven
+
+      - name: Set the version
+        if: ${{ inputs.version != '' }}
+        run: mvn -B -ntp -q org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion=${{ inputs.version }} -DgenerateBackupPoms=false
+
+      # The tests run in the workflow that calls this one.
+      - name: Build the bundles and the Homebrew formula
+        run: |
+          mvn -B -ntp -Pbundle package -DskipTests -DskipITs
+          mvn -B -ntp -q -Pbundle antrun:run@formula
+          mkdir dist
+          cp target/bundle/*.tar.gz target/bundle/*.zip target/homebrew/mysql-mcp-server.rb dist/
+          ls -l dist
+          [ "$(ls dist | wc -l)" = 6 ]
+
+      # The whole end-to-end suite, with the server on the bundle's runtime instead of the build's JDK:
+      # a module the runtime lacks shows up here.
+      - name: End-to-end tests on the Linux bundle's runtime
+        run: |
+          home="$(echo "$PWD"/target/bundle/mysql-mcp-server-*-linux-x64)"
+          "$home/bin/mysql-mcp-server" --version
+          mvn -B -ntp verify -Dtest=none -Dit.test=StdioEndToEndIT \
+            -Dserver.java="$home/runtime/bin/java" -Dserver.jar="$home/lib/mysql-mcp-server.jar"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundles
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  macos:
+    name: Homebrew installs it with no dependencies (macOS)
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 10
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundles
+          path: dist
+
+      - name: Install the formula from these bundles
+        run: |
+          brew tap-new --no-git local/test
+          brew trust local/test
+          sed "s|https://github.com/[^\"]*/releases/download/v[^/\"]*|file://$PWD/dist|" dist/mysql-mcp-server.rb \
+            > "$(brew --repository local/test)/Formula/mysql-mcp-server.rb"
+          deps="$(brew deps local/test/mysql-mcp-server)"
+          if [ -n "$deps" ]; then echo "::error::The formula has dependencies: $deps"; exit 1; fi
+          brew install local/test/mysql-mcp-server
+          brew test local/test/mysql-mcp-server
+          grep -q "MYSQL_MCP_LAUNCHER=\"$(brew --prefix)/bin/mysql-mcp-server\"" "$(brew --prefix)/bin/mysql-mcp-server"
+
+      - name: It answers an MCP client
+        run: |
+          # A client keeps the pipe open while it waits for answers, so this does too before closing it.
+          {
+            printf '%s\n' \
+              '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+              '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+              '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+            sleep 5
+          } | mysql-mcp-server --config "$RUNNER_TEMP/config.yaml" > stdio.out
+          grep -q '"name":"list_connections"' stdio.out
+
+  windows:
+    name: The Windows bundle starts
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundles
+          path: dist
+
+      - name: Unpack it
+        run: |
+          7z x -osmoke dist/mysql-mcp-server-*-windows-x64.zip > /dev/null
+          echo "LAUNCHER=$(cygpath -w "$PWD"/smoke/mysql-mcp-server-*/bin/mysql-mcp-server.cmd)" >> "$GITHUB_ENV"
+
+      - name: It reports its version
+        run: |
+          out="$(cmd //c "$LAUNCHER" --version | tr -d '\r')"
+          echo "$out"
+          [[ "$out" == "mysql-mcp-server "* ]]
+
+      - name: It answers an MCP client
+        run: |
+          {
+            printf '%s\n' \
+              '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+              '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+              '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+            sleep 5
+          } | cmd //c "$LAUNCHER" --config smoke\\config.yaml > smoke/stdio.out
+          grep -q '"name":"list_connections"' smoke/stdio.out
