@@ -303,8 +303,10 @@ class ReadPathIT {
         ChangeApprovalIT.FakeUser user = new ChangeApprovalIT.FakeUser();
         try (ToolHarness tools = new ToolHarness(user, readOnly(server, limits))) {
             long start = System.nanoTime();
+            // Four tables of 1,000 rows: hundreds of billions of rows, far more than any machine counts in the
+            // approved 2 seconds. Three tables finished inside them on a fast CI runner.
             CallToolResult result = tools.call("run_query", "connection", "ro", "sql",
-                    "SELECT COUNT(*) FROM numbers a, numbers b, numbers c WHERE a.label < b.label");
+                    "SELECT COUNT(*) FROM numbers a, numbers b, numbers c, numbers d WHERE a.label < b.label");
             assertThat(result.isError()).isTrue();
             assertThat(text(result)).contains("up to 2 seconds", "stopped again");
             assertThat((System.nanoTime() - start) / 1_000_000_000).isLessThan(15);

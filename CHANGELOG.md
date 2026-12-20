@@ -13,6 +13,9 @@ does, it says so here.
 - A password that cannot be read leaves out only its own connection, which `list_connections` names.
 - The audit log is rotated at 10 MB, with three older files kept.
 
+- `SECURITY.md` and the security design page say plainly that the database account's grants are the
+  access control and the server's checks are a safeguard on top.
+
 ### Added
 
 - `privacyReviewed` on a connection, and *Privacy review done* in the setup page: stops the agent from
