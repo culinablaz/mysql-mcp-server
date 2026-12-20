@@ -31,7 +31,7 @@
     <jsqlparser.version>5.4</jsqlparser.version>
     <!-- Jackson 3, same line as the MCP SDK's mcp-json-jackson3 (3.1.x). 3.3 cannot write the SDK's elicitation
          request (StdioEndToEndIT.withoutAWindowTheEditorAsksTheUser fails), so Dependabot skips its minor versions. -->
-    <jackson.version>3.1.8</jackson.version>
+    <jackson.version>3.1.10</jackson.version>
     <slf4j.version>2.0.20</slf4j.version>
 
     <junit.version>6.1.3</junit.version>
