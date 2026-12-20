@@ -118,6 +118,7 @@ final class MaskedColumns {
 
         void run() throws SqlRejectedException {
             checkShape();
+            checkRenames();
             if (DEFINING_DDL.contains(kind) && noDdlExpressions()) {
                 return; // ADD COLUMN api_key ..., CREATE INDEX ... (token): definitions, not reads
             }
@@ -244,6 +245,45 @@ final class MaskedColumns {
                     throw new SqlRejectedException("ORDER BY or GROUP BY a column number is not allowed with * on "
                             + "connection '" + connection + "', because it could sort by a masked column. Name the "
                             + "column instead.");
+                }
+            }
+        }
+
+        /**
+         * {@code ALTER TABLE ... RENAME COLUMN token TO t} and {@code CHANGE token t ...}: under its new name
+         * the column would no longer be masked, and the next SELECT would show it.
+         */
+        private void checkRenames() throws SqlRejectedException {
+            if (kind != StatementKind.ALTER_TABLE) {
+                return;
+            }
+            for (int i = 1; i < tokens.size(); i++) {
+                Token t = tokens.get(i);
+                if (depth[i] != 0 || tokens.get(i - 1).is(TokenType.DOT) || !(t.isWord("RENAME") || t.isWord("CHANGE"))) {
+                    continue;
+                }
+                int j = i + 1;
+                if (j < tokens.size() && tokens.get(j).isWord("COLUMN")) {
+                    j++;
+                } else if (t.isWord("RENAME")) {
+                    continue; // RENAME TO, RENAME INDEX, RENAME KEY
+                }
+                if (j + 1 < tokens.size() && tokens.get(j).isWord("IF") && tokens.get(j + 1).isWord("EXISTS")) {
+                    j += 2;
+                }
+                int to = t.isWord("RENAME") ? j + 2 : j + 1;
+                if (to >= tokens.size() || !isName(tokens.get(j)) || !isName(tokens.get(to))
+                        || (t.isWord("RENAME") && !tokens.get(j + 1).isWord("TO"))) {
+                    throw new SqlRejectedException("This " + t.upper() + " could not be read, and connection '"
+                            + connection + "' masks columns, so a column's new name must be clear. Write RENAME "
+                            + "COLUMN old TO new.");
+                }
+                String from = unquote(tokens.get(j));
+                String renamed = unquote(tokens.get(to));
+                if (masked(from) && !masked(renamed)) {
+                    throw new SqlRejectedException("Column `" + from + "` is masked on connection '" + connection
+                            + "', and as `" + renamed + "` it would not be: renaming it would show its values. "
+                            + SqlPolicy.ONLY_THE_USER);
                 }
             }
         }

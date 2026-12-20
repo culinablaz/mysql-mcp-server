@@ -116,6 +116,8 @@ public final class MySqlServers {
                 .withUsername("root")
                 .withPassword(ROOT_PASSWORD)
                 .withDatabaseName("bootstrap")
+                // Statement digests for ServerOracleIT: on by default on MySQL, off on MariaDB.
+                .withCommand("--performance-schema=ON")
                 // Data in memory: the server initializes and loads the fixture much faster.
                 .withTmpFs(Map.of("/var/lib/mysql", "rw"));
         container.start();

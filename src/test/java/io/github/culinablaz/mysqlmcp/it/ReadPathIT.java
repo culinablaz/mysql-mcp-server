@@ -459,6 +459,81 @@ class ReadPathIT {
     }
 
     /**
+     * A stored function reads a table the statement does not name: shown on an unrestricted connection, and
+     * refused wherever the connection blocks rows, limits schemas or masks columns. The account needs EXECUTE
+     * to call one, and then the server lists it, which is where the policy gets the bare names from.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void storedFunctionsAreRefusedWhereReachIsLimited(Server server) {
+        ProfileRuntime open = server.runtime(server.profile("open", "mcp_rw", "rw_pw", AccessLevel.READ_ONLY).build(),
+                "rw_pw");
+        ProfileRuntime hidden = server.runtime(server.profile("hidden", "mcp_rw", "rw_pw", AccessLevel.READ_ONLY)
+                .denyTableData("*.integration_tokens").build(), "rw_pw");
+        ProfileRuntime masked = server.runtime(server.profile("masked", "mcp_rw", "rw_pw", AccessLevel.READ_ONLY)
+                .maskColumns("token").build(), "rw_pw");
+        ProfileRuntime oneSchema = server.runtime(server.profile("one-schema", "mcp_rw", "rw_pw", AccessLevel.READ_ONLY)
+                .schemas("app").build(), "rw_pw");
+        List<String> calls = List.of(
+                "SELECT token_of(1) AS v",
+                "SELECT app.token_of(1) AS v",
+                "SELECT `token_of` (1) AS v",
+                "SELECT id FROM orders WHERE token_of(1) = 'secret-token' LIMIT 1",
+                "SELECT (SELECT app.token_of(id)) AS v FROM numbers WHERE n = 1");
+        try (ToolHarness tools = new ToolHarness(open, hidden, masked, oneSchema)) {
+            for (String sql : calls.subList(0, 3)) {
+                assertThat(text(tools.call("run_query", "connection", "open", "sql", sql))).as(sql)
+                        .contains("secret-token");
+            }
+            for (String connection : List.of("hidden", "masked", "one-schema")) {
+                for (String sql : calls) {
+                    CallToolResult refused = tools.call("run_query", "connection", connection, "sql", sql);
+                    assertThat(refused.isError()).as(connection + ": " + sql).isTrue();
+                    assertThat(text(refused)).as(connection + ": " + sql).contains("stored function")
+                            .doesNotContain("secret-token");
+                }
+                CallToolResult explained = tools.call("explain_query", "connection", connection, "sql",
+                        "SELECT token_of(1)");
+                assertThat(text(explained)).as(connection).contains("stored function");
+                // Built-in functions, and a column list after a table name, still work.
+                CallToolResult builtIn = tools.call("run_query", "connection", connection, "sql",
+                        "SELECT COUNT(*) AS c, MAX(UPPER(status)) AS s FROM orders WHERE id IN (1, 2, 3)");
+                assertThat(builtIn.isError()).as(connection + ": " + text(builtIn)).isFalse();
+            }
+            // Not qualified, the built-in CONCAT runs, not app.concat. The policy cannot tell which names are
+            // built in, so with limited reach it refuses the bare name too: stricter than needed, never looser.
+            CallToolResult shadowed = tools.call("run_query", "connection", "open", "sql",
+                    "SELECT concat(1) AS built_in, `concat`(1) AS quoted, app.concat(1) AS from_app");
+            assertThat(shadowed.isError()).as(text(shadowed)).isFalse();
+            assertThat(rows(shadowed)).as(text(shadowed)).containsExactly(List.<Object>of("1", "1", 42L));
+            assertThat(text(tools.call("run_query", "connection", "hidden", "sql", "SELECT concat(1)")))
+                    .contains("stored function concat()");
+        }
+    }
+
+    /**
+     * The policy's list of stored functions comes from the server: an account without EXECUTE sees none and can
+     * call none, whatever the statement says.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void anAccountWithoutExecuteCallsNoStoredFunction(Server server) {
+        ProfileRuntime open = server.runtime(server.profile("open", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY).build(),
+                "ro_pw");
+        ProfileRuntime hidden = server.runtime(server.profile("hidden", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
+                .denyTableData("*.integration_tokens").build(), "ro_pw");
+        try (ToolHarness tools = new ToolHarness(open, hidden)) {
+            for (String connection : List.of("open", "hidden")) {
+                CallToolResult refused = tools.call("run_query", "connection", connection, "sql", "SELECT token_of(1)");
+                assertThat(refused.isError()).as(connection).isTrue();
+                assertThat(text(refused)).as(connection).contains("1370").doesNotContain("secret-token");
+            }
+            assertThat(rows(tools.call("run_query", "connection", "hidden", "sql", "SELECT concat('a', 'b') AS c")))
+                    .containsExactly(List.<Object>of("ab"));
+        }
+    }
+
+    /**
      * Column statistics keep copies of values: a MySQL histogram, MariaDB's persistent statistics.
      * Shown leaking on an unrestricted connection; connections that block the table's rows, or mask
      * the column, refuse the statistics but still read structure from information_schema.
@@ -673,10 +748,35 @@ class ReadPathIT {
             try (ResultSet rs = s.executeQuery("SELECT `SLEEP`(0)")) {
                 assertThat(rs.next()).as("quoted built-in names still call the built-in").isTrue();
             }
+            // The lexer facts behind SqlLexerTest's edge cases, as the server reads them.
+            assertThat(intOf(s, "SELECT 0--/**/1")).as("-- before a comment is minus minus").isEqualTo(1);
+            assertThat(intOf(s, "SELECT 1 --\t+ 5\n+ 1")).as("-- and a tab start a comment").isEqualTo(2);
+            assertThat(intOf(s, "SELECT 1 # + 5\n+ 1")).as("# starts a comment").isEqualTo(2);
+            assertThat(intOf(s, "SELECT\u000B1\f+\r1")).as("vertical tab and form feed are whitespace").isEqualTo(2);
+            assertThat(intOf(s, "SELECT 1 /* ! + 1 */")).as("/* ! is a plain comment").isEqualTo(1);
+            assertThat(intOf(s, "SELECT 1 /*/ + 5 */ + 1")).as("/*/ does not close itself").isEqualTo(2);
+            assertThat(intOf(s, "SELECT 1 + LENGTH('/*!50000 */ -- #')")).as("comment openers in a string are text")
+                    .isEqualTo(17);
+            // The same text runs on one server and not on the other, which is why an executable comment is
+            // refused whatever version it names: MariaDB skips MySQL's versions from 5.7 on, and only MariaDB
+            // reads /*M!.
+            assertThat(intOf(s, "SELECT 1 /*!50700 + 1 */")).as("/*!50700").isEqualTo(server.mariadb() ? 1 : 2);
+            assertThat(intOf(s, "SELECT 1 /*M!100500 + 1 */")).as("/*M!").isEqualTo(server.mariadb() ? 2 : 1);
+            for (String notSql : List.of("SELECT 1 // comment", "SELECT 1 /* a /* b */ c */", "SELECT 0--/**/",
+                    "SEL/**/ECT 1", "SELECT\u00A01", "SELECT 1\u00A0+ 1")) {
+                assertThatThrownBy(() -> s.executeQuery(notSql)).as(notSql).isInstanceOf(SQLException.class);
+            }
             // DDL commits the read-only transaction and runs anyway; only the session flag stops it.
             s.execute("START TRANSACTION READ ONLY");
             s.execute("CREATE TABLE app.ddl_trap (id INT)");
             s.execute("DROP TABLE app.ddl_trap");
+        }
+    }
+
+    private static int intOf(Statement s, String sql) throws SQLException {
+        try (ResultSet rs = s.executeQuery(sql)) {
+            rs.next();
+            return rs.getInt(1);
         }
     }
 

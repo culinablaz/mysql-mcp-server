@@ -276,7 +276,7 @@ public final class QueryExecutor {
                 s.execute(c.sql());
                 List<String> warnings = new ArrayList<>();
                 for (SQLWarning w = s.getWarnings(); w != null && warnings.size() < 5; w = w.getNextWarning()) {
-                    warnings.add(ErrorMessages.scrub(w.getMessage(), profile));
+                    warnings.add(ErrorMessages.scrub(w.getMessage(), w.getErrorCode(), profile));
                 }
                 return warnings;
             }

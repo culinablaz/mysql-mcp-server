@@ -72,4 +72,35 @@ class ErrorMessagesTest {
         assertThat(scrubbed).isEqualTo("first line");
         assertThat(ErrorMessages.scrub("x".repeat(2000), profile)).hasSizeLessThan(700);
     }
+
+    /** With masked columns, the values a server message quotes are hidden; names of keys and columns stay. */
+    @Test
+    void masksHideTheValuesTheServerQuotes() {
+        ConnectionProfile masked = TestProfiles.builder("masked").maskColumns("token").build();
+        assertThat(ErrorMessages.describe(new SQLException("Duplicate entry '1-secret-token' for key 'm_pairs.uq'",
+                "23000", 1062), masked))
+                .isEqualTo("Error 1062, SQLSTATE 23000: Duplicate entry '***' for key 'm_pairs.uq'");
+        assertThat(ErrorMessages.describe(new SQLException(
+                "Incorrect integer value: 'secret-token' for column 'token' at row 1", "HY000", 1366), masked))
+                .isEqualTo("Error 1366, SQLSTATE HY000: Incorrect integer value: '***' for column 'token' at row 1");
+        assertThat(ErrorMessages.describe(new SQLException("Truncated incorrect INTEGER value: 'secret-token'",
+                "22007", 1292), masked))
+                .isEqualTo("Error 1292, SQLSTATE 22007: Truncated incorrect INTEGER value: '***'");
+        // A value with quotes, the following words or a line break in it does not end the match early.
+        for (String value : new String[] {"it's", "a' for key 'b", "line one\nsecret-token", "x' for column 'y"}) {
+            assertThat(ErrorMessages.describe(new SQLException("Duplicate entry '" + value + "' for key 'uq'",
+                    "23000", 1062), masked)).as(value).endsWith(": Duplicate entry '***' for key 'uq'");
+            assertThat(ErrorMessages.describe(new SQLException("Incorrect integer value: '" + value
+                    + "' for column 'token' at row 1", "HY000", 1366), masked)).as(value)
+                    .endsWith(": Incorrect integer value: '***' for column 'token' at row 1");
+        }
+        // The same errors worded another way (a server set to another language) show no message at all.
+        assertThat(ErrorMessages.describe(new SQLException("Doppelter Eintrag 'secret-token' f\u00fcr Schl\u00fcssel 'uq'",
+                "23000", 1062), masked)).contains("not shown").doesNotContain("secret-token");
+        // Other messages, and connections without masks, are as before.
+        assertThat(ErrorMessages.describe(new SQLException("Table 'app.nope' doesn't exist", "42S02", 1146), masked))
+                .contains("Table 'app.nope' doesn't exist");
+        assertThat(ErrorMessages.describe(new SQLException("Duplicate entry '7' for key 'PRIMARY'", "23000", 1062),
+                profile)).contains("Duplicate entry '7' for key 'PRIMARY'");
+    }
 }

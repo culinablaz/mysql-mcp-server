@@ -16,6 +16,7 @@ import java.util.Set;
  * @param inner for EXPLAIN, the explained statement
  * @param analyze for EXPLAIN, whether it is EXPLAIN ANALYZE (which runs the statement)
  * @param cteNames names the statement defines with {@code WITH name AS (...)}, lower-cased
+ * @param calls every name the statement may call as a function (see {@link FunctionCall})
  */
 public record Classification(
         StatementKind kind,
@@ -26,15 +27,17 @@ public record Classification(
         boolean dropsData,
         Classification inner,
         boolean analyze,
-        Set<String> cteNames) {
+        Set<String> cteNames,
+        Set<FunctionCall> calls) {
 
     public Classification {
         cteNames = cteNames == null ? Set.of() : Set.copyOf(cteNames);
+        calls = calls == null ? Set.of() : Set.copyOf(calls);
     }
 
     public Classification(StatementKind kind, String sql, Set<TableRef> tables, Set<TableRef> targets,
             Set<String> identifiers, boolean dropsData, Classification inner, boolean analyze) {
-        this(kind, sql, tables, targets, identifiers, dropsData, inner, analyze, Set.of());
+        this(kind, sql, tables, targets, identifiers, dropsData, inner, analyze, Set.of(), Set.of());
     }
 
     /** Label for messages and the audit log, such as {@code SELECT} or {@code EXPLAIN SELECT}. */

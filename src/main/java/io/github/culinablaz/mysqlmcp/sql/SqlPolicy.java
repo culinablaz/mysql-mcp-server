@@ -13,8 +13,9 @@ import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
  * allowlist, {@code denyTableData}, {@code maskColumns}, and the system schemas that writes and
  * DDL may never touch.
  *
- * <p>Data reach is best effort: a view or stored routine can reach tables the statement does
- * not name. The MySQL grants are what actually limit the account.
+ * <p>Data reach is best effort: a view, a trigger or a procedure run with CALL can reach tables the
+ * statement does not name. Stored functions are refused when the profile limits reach, since what
+ * they read cannot be seen from the statement. The MySQL grants are what actually limit the account.
  */
 public final class SqlPolicy {
 
@@ -60,6 +61,7 @@ public final class SqlPolicy {
     private final List<String> schemas;
     private final List<TablePattern> denyTableData;
     private final List<GlobPattern> masks;
+    private volatile StoredFunctions storedFunctions = StoredFunctions.NONE;
 
     public SqlPolicy(StatementClassifier classifier, ConnectionProfile profile) {
         this.classifier = classifier;
@@ -71,6 +73,11 @@ public final class SqlPolicy {
         this.schemas = profile.schemas();
         this.denyTableData = profile.denyTableData().stream().map(TablePattern::new).toList();
         this.masks = profile.maskColumns().stream().map(GlobPattern::new).toList();
+    }
+
+    /** Where the names of the server's stored functions come from; set once the profile has a connection pool. */
+    public void storedFunctions(StoredFunctions source) {
+        this.storedFunctions = source == null ? StoredFunctions.NONE : source;
     }
 
     /**
@@ -87,6 +94,7 @@ public final class SqlPolicy {
         checkTier(c, toolTier);
         checkAccess(c);
         checkReach(c);
+        checkFunctions(c);
         checkMasks(c);
         return c;
     }
@@ -115,8 +123,37 @@ public final class SqlPolicy {
                     + "DELETE statements; this is " + c.label() + ".");
         }
         checkReach(c);
+        checkFunctions(c);
         checkMasks(c);
         return c;
+    }
+
+    /**
+     * A stored function reads whatever its author wrote, with no table named in the statement, so a
+     * profile that limits reach refuses them: every schema-qualified call (only stored functions
+     * are called that way), and a bare name that is a stored function on the server. A built-in
+     * function wins over a stored one of the same name when called bare, so that case is only
+     * refused more than needed, never less.
+     */
+    private void checkFunctions(Classification c) throws SqlRejectedException {
+        if (!restrictsReach() || c.calls().isEmpty()) {
+            return;
+        }
+        Set<String> stored = null;
+        for (FunctionCall call : c.calls()) {
+            if (!call.qualified()) {
+                if (stored == null) {
+                    stored = storedFunctions.names();
+                }
+                if (!stored.contains(call.name())) {
+                    continue;
+                }
+            }
+            throw new SqlRejectedException("The stored function " + call + " is not available on connection '"
+                    + connection + "': the connection's settings limit which schemas, tables or column values can "
+                    + "be read, and what a stored function reads cannot be checked. Query the tables directly. "
+                    + ONLY_THE_USER);
+        }
     }
 
     /** Masked columns show *** and may not be used in any way that reveals their values. */

@@ -3,6 +3,7 @@ package io.github.culinablaz.mysqlmcp.dialect;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.List;
+import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.GrantReport;
@@ -30,6 +31,13 @@ public interface ServerDialect {
 
     /** The schemas the account can see, without the server's own (system) schemas. */
     List<String> userSchemas(Connection connection) throws SQLException;
+
+    /**
+     * The names, lower-cased, that a bare {@code name(...)} on this connection can call besides the built-in
+     * functions: the stored functions of its default schema that the account may run, and loadable functions
+     * where the account can list them. A profile that limits what can be read refuses calls to them.
+     */
+    Set<String> storedFunctions(Connection connection) throws SQLException;
 
     /**
      * The statement that explains {@code sql}.

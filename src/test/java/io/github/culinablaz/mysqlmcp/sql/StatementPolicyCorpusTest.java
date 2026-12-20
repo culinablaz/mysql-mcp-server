@@ -19,7 +19,7 @@ import io.github.culinablaz.mysqlmcp.config.AccessLevel;
  * case must be rejected by the policy without touching a database. Accepted cases guard against
  * the policy becoming so strict that ordinary queries fail.
  */
-class StatementPolicyCorpusTest {
+public class StatementPolicyCorpusTest {
 
     private final StatementClassifier classifier = new StatementClassifier();
     private final SqlPolicy readOnly = new SqlPolicy(classifier, TestProfiles.readOnly("ro"));
@@ -68,6 +68,36 @@ class StatementPolicyCorpusTest {
                 Arguments.of("SELECT 1;;", "one statement per call"),
                 Arguments.of("SELECT 1; SELECT 2", "one statement per call"),
                 Arguments.of("SELECT 1\u0000", "NUL"),
+                // executable comments, whatever version they name (Druid CSNC-2019-022, AutoSpear's mutations)
+                Arguments.of("SELECT 1 /*!123 INTO OUTFILE '/tmp/x'*/", "Versioned comments"),
+                Arguments.of("SELECT 1 /*!080400 INTO OUTFILE '/tmp/x'*/", "Versioned comments"),
+                Arguments.of("SELECT 1 /*!99999 DROP TABLE t*/", "Versioned comments"),
+                Arguments.of("SELECT 1 /*!or*/ 1", "Versioned comments"),
+                Arguments.of("/*!50000select*/ 1", "Versioned comments"),
+                Arguments.of("SELECT * FROM /*!50000 information_schema*/.tables", "Versioned comments"),
+                Arguments.of("SELECT /*!50000 @@version*/", "Versioned comments"),
+                Arguments.of("SELECT /*!50000 SLEEP(5)*/", "Versioned comments"),
+                Arguments.of("SELECT 1 /*M!100500 INTO OUTFILE '/tmp/x'*/", "Executable comments"),
+                Arguments.of("SELECT 1 /*m!100500 + 1*/", "Executable comments"),
+                Arguments.of("SELECT 1 /* plain */ /*!50000 + 1*/", "Versioned comments"),
+                // what MySQL does not read as a comment or as whitespace (Vitess's lexer notes)
+                Arguments.of("SELECT 1 // comment", "parser could not read"),
+                Arguments.of("SELECT 1 /* a /* b */ c */", "parser could not read"),
+                Arguments.of("SELECT 1 /*/", "unterminated"),
+                Arguments.of("select 0--/**/", "parser could not read"),
+                Arguments.of("SEL/**/ECT 1", "not supported"),
+                Arguments.of("SELECT\u00A01", "not supported"),
+                Arguments.of("SELECT 1 --x\n INTO OUTFILE '/tmp/x'", "INTO OUTFILE"),
+                Arguments.of("SELECT 1 /* ! */ INTO OUTFILE '/tmp/x'", "INTO OUTFILE"),
+                Arguments.of("SELECT 1 # x\n INTO OUTFILE '/tmp/x'", "INTO OUTFILE"),
+                Arguments.of("SELECT 1 --\t\n INTO OUTFILE '/tmp/x'", "INTO OUTFILE"),
+                Arguments.of("SELECT 1 INTO\u000BOUTFILE '/tmp/x'", "INTO OUTFILE"),
+                Arguments.of("SELECT 1 INTO\fOUTFILE '/tmp/x'", "INTO OUTFILE"),
+                Arguments.of("SELECT SLEEP\u000B(5)", "SLEEP()"),
+                Arguments.of("SELECT SLEEP\f(5)", "SLEEP()"),
+                Arguments.of("SELECT SLEEP--\n(5)", "SLEEP()"),
+                Arguments.of("SELECT SLEEP#\n(5)", "SLEEP()"),
+                Arguments.of("sElEcT sLeEp(5)", "SLEEP()"),
                 // functions, however written
                 Arguments.of("SELECT SLEEP/**/(5)", "SLEEP()"),
                 Arguments.of("SELECT sleep (5)", "SLEEP()"),
@@ -155,7 +185,8 @@ class StatementPolicyCorpusTest {
                 .hasMessageContaining(reason);
     }
 
-    static Stream<Arguments> acceptedByRunQuery() {
+    /** Also the statements {@code ServerOracleIT} checks against the real servers. */
+    public static Stream<Arguments> acceptedByRunQuery() {
         return Stream.of(
                 Arguments.of("SELECT 1", "SELECT"),
                 Arguments.of("select * from t where id = 1", "SELECT"),
@@ -164,6 +195,18 @@ class StatementPolicyCorpusTest {
                 Arguments.of("SELECT 1 -- comment", "SELECT"),
                 Arguments.of("SELECT 1 # comment", "SELECT"),
                 Arguments.of("SELECT * FROM t WHERE x = 'a' /* ; DROP TABLE t */", "SELECT"),
+                // comments and whitespace as MySQL reads them
+                Arguments.of("select 0--/**/1", "SELECT"),
+                Arguments.of("SELECT 1 --\tcomment after a tab", "SELECT"),
+                Arguments.of("SELECT 1 --", "SELECT"),
+                Arguments.of("SELECT 1 #", "SELECT"),
+                Arguments.of("SELECT\u000B1\f+\r2", "SELECT"),
+                Arguments.of("SELECT/**/1/**/FROM/**/t", "SELECT"),
+                Arguments.of("SELECT 1 /* ! not a versioned comment */", "SELECT"),
+                Arguments.of("SELECT 1 /* M! not an executable comment */", "SELECT"),
+                Arguments.of("SELECT 1 /*/ still inside */ + 1", "SELECT"),
+                Arguments.of("SELECT '/*!50000 text */', '-- text', '# text'", "SELECT"),
+                Arguments.of("sElEcT * fRoM t wHeRe id = 1", "SELECT"),
                 Arguments.of("SELECT \"double quoted\"", "SELECT"),
                 Arguments.of("SELECT 'it''s'", "SELECT"),
                 Arguments.of("SELECT 'C:\\\\path'", "SELECT"),
@@ -286,7 +329,7 @@ class StatementPolicyCorpusTest {
         assertThat(readOnly.check("  SELECT 1 ; -- done", Tier.READ).sql()).isEqualTo("  SELECT 1");
     }
 
-    static Stream<Arguments> acceptedByExecuteWrite() {
+    public static Stream<Arguments> acceptedByExecuteWrite() {
         return Stream.of(
                 Arguments.of("INSERT INTO t (a) VALUES (1)", "INSERT"),
                 Arguments.of("INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = 2", "INSERT"),
@@ -473,7 +516,13 @@ class StatementPolicyCorpusTest {
                 Arguments.of("DELETE FROM users WHERE id = 1"),
                 Arguments.of("ALTER TABLE users ADD COLUMN api_key VARCHAR(64) NULL"),
                 Arguments.of("ALTER TABLE users DROP COLUMN pin"),
-                Arguments.of("ALTER TABLE users RENAME COLUMN token TO token_old"),
+                // a rename that keeps the column under a mask, and renames of other things
+                Arguments.of("ALTER TABLE users RENAME COLUMN token TO old_token"),
+                Arguments.of("ALTER TABLE users CHANGE COLUMN token access_token VARCHAR(64)"),
+                Arguments.of("ALTER TABLE users CHANGE pin pin CHAR(6)"),
+                Arguments.of("ALTER TABLE users RENAME COLUMN nickname TO token"),
+                Arguments.of("ALTER TABLE users RENAME TO people, RENAME INDEX idx_token TO idx_t"),
+                Arguments.of("ALTER TABLE users MODIFY token VARCHAR(200) NOT NULL"),
                 Arguments.of("CREATE TABLE creds (id INT PRIMARY KEY, password VARCHAR(100) NOT NULL)"),
                 Arguments.of("CREATE INDEX idx_email ON users (email)"),
                 Arguments.of("CREATE TABLE creds_copy LIKE creds"),
@@ -490,6 +539,14 @@ class StatementPolicyCorpusTest {
     /** Anything that could reveal or test a masked value, or rename a masked column out of the mask. */
     static Stream<Arguments> rejectedWithMasks() {
         return Stream.of(
+                // a rename that takes the column out from under its mask
+                Arguments.of("ALTER TABLE users RENAME COLUMN token TO token_old", "renaming it would show its values"),
+                Arguments.of("ALTER TABLE users RENAME COLUMN `token` TO t", "renaming it would show its values"),
+                Arguments.of("ALTER TABLE users CHANGE token visible VARCHAR(64)", "renaming it would show its values"),
+                Arguments.of("ALTER TABLE users CHANGE COLUMN token visible VARCHAR(64)", "renaming it would show its values"),
+                Arguments.of("ALTER TABLE users CHANGE COLUMN IF EXISTS token visible VARCHAR(64)", "parser could not read"),
+                Arguments.of("ALTER TABLE users ADD COLUMN x INT, RENAME COLUMN email TO contact", "renaming it would show its values"),
+                Arguments.of("ALTER TABLE users RENAME COLUMN /* c */ pin /* c */ TO /* c */ code", "renaming it would show its values"),
                 Arguments.of("SELECT password FROM users", "`password` is masked"),
                 Arguments.of("SELECT u.api_key FROM users u", "`api_key` is masked"),
                 Arguments.of("SELECT `Token` FROM users", "`Token` is masked"),
