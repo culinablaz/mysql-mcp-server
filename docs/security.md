@@ -12,9 +12,13 @@ that rely on a single layer keep getting bypassed: stacked statements (`COMMIT; 
 This server takes a different stance:
 
 - **The MySQL account is the real boundary.** Give the agent an account with only the grants it
-  needs. Everything below is a second line, so a gap in one layer is caught by the next.
-- **Fail closed.** A statement the server cannot read with certainty is refused, even when it is
-  harmless. Some valid SQL is refused; that is the price.
+  needs. Everything below is a safeguard on top of it, in several layers so that a gap in one is
+  caught by the next. No application-level check can be guaranteed against every statement a model
+  writes: what the account can do, assume the agent can do.
+- **Fail closed, without getting in the way.** A statement the server cannot read with certainty is
+  refused, even when it is harmless. The ordinary statements an agent needs must still run: a safe
+  statement that is refused is a bug, just as one that slips through is, and both are worth
+  [reporting](../SECURITY.md).
 - **The agent never holds the keys.** It sees connection names, never the host, port, user, password
   or JDBC URL, and it cannot approve its own proposals or changes.
 - **You decide, the agent suggests.** The agent may propose a connection, blocked tables or masks;
