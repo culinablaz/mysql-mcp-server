@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-MCP server (Java 21, MCP Java SDK 2.1, no framework) that gives MCP clients guarded access to MySQL 8.0/8.4
+MCP server (Java 25, MCP Java SDK 2.1, no framework) that gives MCP clients guarded access to MySQL 8.0/8.4
 and MariaDB 10.11/11.4.
 README.md is the project's front page: what it is, quick start, links. The details live in `docs/`:
 `security.md` (the layers and design choices), `configuration.md`, `setup.md` (setup page and editors) and
@@ -33,10 +33,20 @@ images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11`; skip integration tests 
 ## Releasing
 
 Push a tag `vMAJOR.MINOR.PATCH` from `main`. `.github/workflows/release.yml` sets that version, runs the full
-suite on all four servers, publishes `mysql-mcp-server-<version>.jar` and its `.sha256` as a GitHub release,
-and moves the formula in `culinablaz/homebrew-tap` to it (needs the `HOMEBREW_TAP_TOKEN` secret). The formula's
-`mysql-mcp-server` launcher sets `MYSQL_MCP_LAUNCHER` to its own stable path; `ClientSetup` then writes that
-command into editors instead of `java -jar`, so `brew upgrade` never leaves an editor pointing at a deleted path.
+suite on all four servers, builds the bundles (`bundles.yml`, which CI also runs), publishes them with the plain
+jar and `.sha256` files as a GitHub release, and writes the formula in `culinablaz/homebrew-tap` (needs the
+`HOMEBREW_TAP_TOKEN` secret).
+
+A bundle is what users install: the jar, a launcher (`src/bundle/bin`) and a Java runtime cut down with `jlink`,
+one per platform (macOS and Linux on arm64 and x64, Windows x64), so nobody needs Java. Build one for this
+machine with `./mvnw -Pbundle package -DskipTests`. The runtime holds only the modules in `bundle.modules`
+(`pom.xml`): code that needs another JDK module must add it there, and the bundle job's end-to-end run catches a
+missing one. The Homebrew formula is `src/bundle/homebrew/mysql-mcp-server.rb`, filled in by
+`./mvnw -Pbundle antrun:run@formula`; edit it here, never in the tap. It has no dependencies; keep it that way.
+
+The launcher sets `MYSQL_MCP_LAUNCHER` to its own path (Homebrew's to the stable one in its `bin`); `ClientSetup`
+then writes that command into editors instead of `java -jar`, so `brew upgrade` never leaves an editor pointing at
+a deleted path.
 
 ## Layout
 

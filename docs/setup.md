@@ -9,7 +9,8 @@ editor, and what the agent can do for you.
 mysql-mcp-server --ui
 ```
 
-(With a downloaded jar instead of Homebrew: `java -jar mysql-mcp-server.jar --ui`.)
+(With a downloaded bundle instead of Homebrew, run `bin/mysql-mcp-server --ui` in the unpacked folder, or
+`bin\mysql-mcp-server.cmd --ui` on Windows. With the plain jar: `java -jar mysql-mcp-server.jar --ui`.)
 
 The page has a sidebar with three sections, plus a fourth while a change waits for you:
 
@@ -66,17 +67,18 @@ made them; **Undo them** puts back what you last saved here. Until you choose, t
 and the page cannot save. See [Configuration](configuration.md#edits-made-outside-the-setup-page).
 
 Installed with Homebrew, editors run the `mysql-mcp-server` command, so `brew upgrade` needs nothing
-else. After you upgrade or move a downloaded jar, open the page from the new jar. The Editors section
-marks editors that still point to the old one, or to the jar after you switched to Homebrew ("update
-it"); click **Update**.
+else. After you unpack a newer bundle, or move one, open the page from the new one. The Editors section
+marks editors that still point to the old one, or to a jar after you switched to a bundle or Homebrew
+("update it"); click **Update**.
 
 ## Editors
 
 **Add** under Editors writes the server into the tool's own settings with an absolute path, so tools
 started from the Dock or Start menu (which do not see your shell's PATH) still find it. Installed with
-Homebrew, that is the `mysql-mcp-server` command in Homebrew's `bin` folder. Otherwise it is the `java`
-that runs the page and the jar; a Homebrew-installed Java is written by its `opt` path, which stays the
-same when `brew upgrade` installs a newer Java. Then restart the tool, or reload its MCP servers.
+Homebrew, that is the `mysql-mcp-server` command in Homebrew's `bin` folder; from an unpacked bundle, the
+bundle's `bin/mysql-mcp-server` (on Windows, the bundle's own `java.exe` and jar). With the plain jar it
+is the `java` that runs the page and the jar; a Homebrew-installed Java is written by its `opt` path,
+which stays the same when `brew upgrade` installs a newer Java. Then restart the tool, or reload its MCP servers.
 
 | Tool | Where **Add** writes |
 | --- | --- |
@@ -124,7 +126,8 @@ Installed with Homebrew, the entry is just the command and the config file:
 ```
 
 (`brew --prefix` gives the folder: `/opt/homebrew` on Apple silicon, `/usr/local` on Intel Macs,
-`/home/linuxbrew/.linuxbrew` on Linux.) With a downloaded jar, the entry each tool needs, with your own
+`/home/linuxbrew/.linuxbrew` on Linux.) An unpacked bundle is the same with the path of its
+`bin/mysql-mcp-server` as the command. With the plain jar, the entry each tool needs, with your own
 paths:
 
 ```json

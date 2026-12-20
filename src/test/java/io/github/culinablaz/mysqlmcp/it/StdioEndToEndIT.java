@@ -666,8 +666,9 @@ class StdioEndToEndIT {
         return file;
     }
 
+    /** The Java that runs the jar: this build's, or a bundle's own runtime with {@code -Dserver.java}. */
     private static String java() {
-        return Path.of(System.getProperty("java.home"), "bin", "java").toString();
+        return System.getProperty("server.java", Path.of(System.getProperty("java.home"), "bin", "java").toString());
     }
 
     private static McpSyncClient client(Path config) {

@@ -1,0 +1,23 @@
+#!/bin/sh
+# Starts mysql-mcp-server with the Java runtime that ships in this bundle. Nothing else needs installing.
+set -e
+
+self="$0"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="$(dirname "$self")/$link" ;;
+  esac
+done
+home="$(cd "$(dirname "$self")/.." && pwd -P)"
+
+# The command the setup page writes into editors. An installer with a path that survives upgrades
+# (Homebrew's formula) sets this before calling us.
+if [ -z "${MYSQL_MCP_LAUNCHER:-}" ]; then
+  MYSQL_MCP_LAUNCHER="$home/bin/mysql-mcp-server"
+  export MYSQL_MCP_LAUNCHER
+fi
+
+exec "$home/runtime/bin/java" -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 \
+  -jar "$home/lib/mysql-mcp-server.jar" "$@"

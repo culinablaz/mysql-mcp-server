@@ -19,7 +19,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '21'
+          java-version: '25'
           cache: maven
 
       - name: Unit, integration and end-to-end tests
@@ -34,3 +34,7 @@ jobs:
             target/surefire-reports/
             target/failsafe-reports/
           retention-days: 7
+
+  bundles:
+    name: Bundles
+    uses: ./.github/workflows/bundles.yml

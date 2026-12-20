@@ -7,6 +7,14 @@ does, it says so here.
 
 ### Changed
 
+- **No Java to install.** Each release now has a bundle per system (macOS and Linux on arm64 and x64,
+  Windows x64) that carries its own trimmed Java runtime. The Homebrew formula installs that bundle and has
+  no dependencies, where it used to pull in `openjdk@21` and 27 libraries with it. After `brew upgrade`,
+  `brew autoremove` removes those if nothing else uses them. Editors keep working: the command they run
+  has not moved.
+- The server is built for Java 25. This only matters if you run the plain jar with your own Java, which
+  now has to be 25 or newer.
+
 - A config file that does not load no longer stops the server at startup. It starts without connections,
   the agent is told and can open the setup page, and the file is applied once it loads. `--check` still
   exits with 78.

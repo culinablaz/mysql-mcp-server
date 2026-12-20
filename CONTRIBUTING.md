@@ -11,12 +11,17 @@ Bug reports, statements the server refuses although they are safe, and pull requ
 
 ## Building
 
-You need Java 21 or newer. The Maven wrapper downloads the right Maven:
+You need Java 25 or newer. The Maven wrapper downloads the right Maven:
 
 ```bash
 ./mvnw -q package -DskipITs        # builds target/mysql-mcp-server.jar and runs the unit tests
 ./mvnw -q verify                   # also the integration tests; they need Docker and skip themselves without it
+./mvnw -q -Pbundle package -DskipTests   # also target/bundle/: the bundle users download, for this machine
 ```
+
+The bundle is the jar, a launcher (`src/bundle/bin`) and a Java runtime that `jlink` cuts down to the
+modules listed in `pom.xml` (`bundle.modules`). If the server starts to use another JDK module, add it
+there; CI runs the end-to-end tests on the bundle's runtime and fails when one is missing.
 
 While working, run only the tests for what you changed:
 

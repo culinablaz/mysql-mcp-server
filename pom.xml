@@ -6,7 +6,7 @@
 
   <groupId>io.github.culinablaz</groupId>
   <artifactId>mysql-mcp-server</artifactId>
-  <version>0.1.0-SNAPSHOT</version>
+  <version>0.2.0-SNAPSHOT</version>
   <packaging>jar</packaging>
 
   <name>mysql-mcp-server</name>
@@ -21,7 +21,7 @@
   </licenses>
 
   <properties>
-    <maven.compiler.release>21</maven.compiler.release>
+    <maven.compiler.release>25</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
@@ -233,7 +233,7 @@
             <configuration>
               <rules>
                 <requireJavaVersion>
-                  <version>[21,)</version>
+                  <version>[25,)</version>
                 </requireJavaVersion>
                 <requireMavenVersion>
                   <version>[3.9,)</version>
@@ -344,4 +344,132 @@
       </plugin>
     </plugins>
   </build>
+
+  <profiles>
+    <!--
+      ./mvnw -Pbundle package -DskipTests
+      Builds target/bundle/mysql-mcp-server-<version>-<os>-<arch>.tar.gz (.zip on Windows): the server, a
+      launcher and a Java runtime cut down with jlink to the modules the server uses, so users need no Java.
+      jlink builds a runtime for the machine it runs on, so each platform builds its own bundle.
+    -->
+    <profile>
+      <id>bundle</id>
+      <properties>
+        <!-- What jdeps reports for the shaded jar, without java.desktop (only an optional Jackson class names
+             it), plus the extra character sets and sun.misc.Unsafe that drivers and pools reach for. -->
+        <bundle.modules>java.base,java.management,java.naming,java.net.http,java.security.sasl,java.sql,jdk.charsets,jdk.httpserver,jdk.unsupported</bundle.modules>
+      </properties>
+      <build>
+        <plugins>
+          <plugin>
+            <groupId>org.apache.maven.plugins</groupId>
+            <artifactId>maven-antrun-plugin</artifactId>
+            <version>3.2.0</version>
+            <executions>
+              <execution>
+                <id>bundle</id>
+                <phase>package</phase>
+                <goals>
+                  <goal>run</goal>
+                </goals>
+                <configuration>
+                  <target>
+                    <condition property="bundle.os" value="macos">
+                      <os family="mac"/>
+                    </condition>
+                    <condition property="bundle.os" value="windows">
+                      <os family="windows"/>
+                    </condition>
+                    <property name="bundle.os" value="linux"/>
+                    <condition property="bundle.arch" value="arm64" else="x64">
+                      <or>
+                        <os arch="aarch64"/>
+                        <os arch="arm64"/>
+                      </or>
+                    </condition>
+                    <condition property="bundle.windows">
+                      <os family="windows"/>
+                    </condition>
+                    <property name="bundle.name" value="mysql-mcp-server-${project.version}-${bundle.os}-${bundle.arch}"/>
+                    <property name="bundle.dir" value="${project.build.directory}/bundle/${bundle.name}"/>
+
+                    <delete dir="${project.build.directory}/bundle"/>
+                    <mkdir dir="${bundle.dir}"/>
+                    <exec executable="${java.home}/bin/jlink" failonerror="true">
+                      <arg value="--add-modules"/>
+                      <arg value="${bundle.modules}"/>
+                      <arg value="--strip-debug"/>
+                      <arg value="--no-header-files"/>
+                      <arg value="--no-man-pages"/>
+                      <arg value="--compress"/>
+                      <arg value="zip-6"/>
+                      <arg value="--output"/>
+                      <arg value="${bundle.dir}/runtime"/>
+                    </exec>
+                    <copy file="${project.build.directory}/${project.build.finalName}.jar"
+                          todir="${bundle.dir}/lib"/>
+                    <copy file="${project.basedir}/LICENSE" todir="${bundle.dir}"/>
+                    <copy todir="${bundle.dir}/bin">
+                      <fileset dir="${project.basedir}/src/bundle/bin">
+                        <include name="mysql-mcp-server" unless="bundle.windows"/>
+                        <include name="mysql-mcp-server.cmd" if="bundle.windows"/>
+                      </fileset>
+                    </copy>
+                    <chmod file="${bundle.dir}/bin/mysql-mcp-server" perm="755"/>
+
+                    <!-- tar keeps the runtime's permissions and links; Ant's own tar task would not. -->
+                    <exec executable="tar" dir="${project.build.directory}/bundle" failonerror="true"
+                          unless:set="bundle.windows" xmlns:unless="ant:unless">
+                      <arg value="-czf"/>
+                      <arg value="${bundle.name}.tar.gz"/>
+                      <arg value="${bundle.name}"/>
+                    </exec>
+                    <zip destfile="${project.build.directory}/bundle/${bundle.name}.zip"
+                         basedir="${project.build.directory}/bundle" includes="${bundle.name}/**"
+                         if:set="bundle.windows" xmlns:if="ant:if"/>
+                  </target>
+                </configuration>
+              </execution>
+              <!--
+                ./mvnw -Pbundle antrun:run@formula -Dformula.bundles=<folder with the four macOS and Linux bundles>
+                Writes target/homebrew/mysql-mcp-server.rb, the Homebrew formula for this version.
+              -->
+              <execution>
+                <id>formula</id>
+                <goals>
+                  <goal>run</goal>
+                </goals>
+                <configuration>
+                  <target>
+                    <fail unless="formula.bundles" message="Pass -Dformula.bundles=&lt;folder with the bundles&gt;"/>
+                    <property name="formula.url"
+                              value="https://github.com/culinablaz/mysql-mcp-server/releases/download/v${project.version}"/>
+                    <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-macos-arm64.tar.gz"
+                              algorithm="SHA-256" property="sha256.macos-arm64"/>
+                    <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-macos-x64.tar.gz"
+                              algorithm="SHA-256" property="sha256.macos-x64"/>
+                    <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-linux-arm64.tar.gz"
+                              algorithm="SHA-256" property="sha256.linux-arm64"/>
+                    <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-linux-x64.tar.gz"
+                              algorithm="SHA-256" property="sha256.linux-x64"/>
+                    <copy file="${project.basedir}/src/bundle/homebrew/mysql-mcp-server.rb"
+                          tofile="${project.build.directory}/homebrew/mysql-mcp-server.rb" overwrite="true">
+                      <filterset>
+                        <filter token="version" value="${project.version}"/>
+                        <filter token="url" value="${formula.url}"/>
+                        <filter token="sha256.macos-arm64" value="${sha256.macos-arm64}"/>
+                        <filter token="sha256.macos-x64" value="${sha256.macos-x64}"/>
+                        <filter token="sha256.linux-arm64" value="${sha256.linux-arm64}"/>
+                        <filter token="sha256.linux-x64" value="${sha256.linux-x64}"/>
+                      </filterset>
+                    </copy>
+                  </target>
+                </configuration>
+              </execution>
+            </executions>
+          </plugin>
+        </plugins>
+      </build>
+    </profile>
+  </profiles>
 </project>
