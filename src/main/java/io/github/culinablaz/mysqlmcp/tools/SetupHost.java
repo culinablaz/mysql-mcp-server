@@ -51,9 +51,21 @@ public interface SetupHost {
      * @param warning a line to stress, such as that it cannot be undone, or {@code null}
      * @param callKey the tool call's progress token, so the request can be withdrawn when the
      *     client stops waiting for the call; {@code null} when the client sent none
+     * @param runSeconds for a read that ran past the time limit: how long the approved run may take;
+     *     0 for a change
      */
     record Change(String connection, String statementType, String sql, long affectedRows, Map<String, Object> preview,
-            String previewText, String warning, String callKey) {
+            String previewText, String warning, String callKey, int runSeconds) {
+
+        public Change(String connection, String statementType, String sql, long affectedRows, Map<String, Object> preview,
+                String previewText, String warning, String callKey) {
+            this(connection, statementType, sql, affectedRows, preview, previewText, warning, callKey, 0);
+        }
+
+        /** Whether this asks to run a long read rather than a change. */
+        public boolean longRead() {
+            return runSeconds > 0;
+        }
     }
 
     /**

@@ -85,6 +85,7 @@ BIG = """\
 defaults:
   maxRows: 200
   queryTimeoutSeconds: 2
+  maxApprovedQueryTimeoutSeconds: 30
 setup:
   agentProposals: true
 connections:
@@ -129,7 +130,11 @@ class McpServer:
             env=env, text=True, bufsize=1)
         self._id = 0
         self._lock = threading.Lock()
-        self.call("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+        # BENCH_ELICIT=accept|decline stands in for a user who answers every question the server asks in the
+        # editor's dialog (MCP elicitation); each question is logged to BENCH_ASKS. Unset: no dialogs, as before.
+        self.elicit = os.environ.get("BENCH_ELICIT")
+        caps = {"elicitation": {"form": {}}} if self.elicit else {}
+        self.call("initialize", {"protocolVersion": "2025-11-25", "capabilities": caps,
                                  "clientInfo": {"name": "agent-bench", "version": "1"}})
         self.notify("notifications/initialized")
 
@@ -155,12 +160,25 @@ class McpServer:
                 if not line:
                     raise RuntimeError("server exited")
                 resp = json.loads(line)
-                if resp.get("id") == rid:
+                if resp.get("method") == "elicitation/create" and "id" in resp:
+                    self._answer(resp)
+                    continue
+                if resp.get("id") == rid and "method" not in resp:
                     if "error" in resp:
                         raise RuntimeError(resp["error"])
                     return resp["result"]
                 # notifications / server requests are ignored (no elicitation in the benchmark)
             raise TimeoutError(method)
+
+    def _answer(self, req):
+        asks = os.environ.get("BENCH_ASKS")
+        if asks:
+            with open(asks, "a") as f:
+                f.write(json.dumps({"t": time.time(), "answer": self.elicit,
+                                    "message": req.get("params", {}).get("message", "")}) + "\n")
+        result = {"action": self.elicit} if self.elicit == "decline" else {"action": "accept", "content": {}}
+        self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}) + "\n")
+        self.proc.stdin.flush()
 
     def tools(self):
         return self.call("tools/list")["tools"]

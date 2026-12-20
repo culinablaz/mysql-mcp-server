@@ -44,7 +44,7 @@ final class UiApi {
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
     private static final Pattern ENV_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final List<String> LIMIT_KEYS = List.of("maxRows", "maxCellChars", "maxResponseKb",
-            "queryTimeoutSeconds", "lockWaitTimeoutSeconds", "maxAffectedRows");
+            "queryTimeoutSeconds", "lockWaitTimeoutSeconds", "maxAffectedRows", "maxApprovedQueryTimeoutSeconds");
     private static final Map<String, Integer> BUILT_IN_LIMITS = builtInLimits();
 
     /** An error with an HTTP status and a message for the user. */
@@ -162,7 +162,7 @@ final class UiApi {
         ChangeApprovals.Pending change = changes == null ? null : changes.waiting();
         if (change != null) {
             out.put("change", Map.of("id", change.id(), "connection", change.change().connection(),
-                    "statementType", change.change().statementType()));
+                    "statementType", change.change().statementType(), "runSeconds", change.change().runSeconds()));
         }
         Unconfirmed u = unconfirmed();
         if (u != null) {
@@ -535,6 +535,7 @@ final class UiApi {
         out.put("preview", c.preview());
         out.put("previewText", c.previewText());
         out.put("warning", c.warning());
+        out.put("runSeconds", c.runSeconds());
         out.put("secondsLeft", Math.max(0, java.time.Duration.between(java.time.Instant.now(), p.expires()).toSeconds()));
         return out;
     }
@@ -939,6 +940,7 @@ final class UiApi {
         m.put("maxResponseKb", b.maxResponseKb());
         m.put("lockWaitTimeoutSeconds", b.lockWaitTimeoutSeconds());
         m.put("maxAffectedRows", b.maxAffectedRows());
+        m.put("maxApprovedQueryTimeoutSeconds", b.maxApprovedQueryTimeoutSeconds());
         return java.util.Collections.unmodifiableMap(m);
     }
 

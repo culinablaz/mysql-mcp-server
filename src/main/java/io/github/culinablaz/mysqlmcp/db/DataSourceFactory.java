@@ -102,7 +102,7 @@ public final class DataSourceFactory {
         p.put("characterEncoding", "UTF-8");
         p.put("connectTimeout", String.valueOf(profile.connectTimeoutSeconds() * 1000));
         // The JDBC query timeout ends long queries; this only catches a dead network.
-        p.put("socketTimeout", String.valueOf((profile.limits().queryTimeoutSeconds() + 60) * 1000));
+        p.put("socketTimeout", String.valueOf((profile.limits().longestQuerySeconds() + 60) * 1000));
         p.put("tcpKeepAlive", "true");
         // Report TINYINT(1) and YEAR as the numbers they are.
         p.put("tinyInt1isBit", "false");

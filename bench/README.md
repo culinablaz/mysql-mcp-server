@@ -149,3 +149,19 @@ live database BLOCKED is the expected answer here too. The message now also says
 reads a different moment, so the total can be wrong. A first
 try on a cold cache (right after a container restart, every query several times slower) answered only `s01` and
 reported the rest BLOCKED; that run is kept as `sonnet-big-v2-coldcache.jsonl` and not counted.
+
+### Asking before a longer run, 2026-12-19
+
+A read that hits the limit now asks the user (setup window, else the editor's dialog) whether it may run once more
+for up to `maxApprovedQueryTimeoutSeconds` (30 s in the `big` profile). `mcp_client.py` can stand in for the user:
+`BENCH_ELICIT=accept` (or `decline`) answers every dialog and logs it to `BENCH_ASKS`. Sonnet, warm cache, user
+accepts:
+
+| | Before | Message only | Ask the user |
+| --- | --- | --- | --- |
+| Correct (5) | 5 | 3, plus `s03` BLOCKED | 5 |
+| Tool calls | 289 | 9 | 9 |
+| Questions to the user | 0 | 0 | 2 (`s03`, `s04`) |
+| Database time spent | 238 s | 8 s | 30 s |
+
+Each answer is one statement, so one consistent result, and the user decided both slow runs.

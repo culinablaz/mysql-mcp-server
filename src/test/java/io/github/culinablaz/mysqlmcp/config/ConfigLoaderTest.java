@@ -192,6 +192,25 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void theLongestApprovedRunIsALimit() throws Exception {
+        ServerConfig config = loader.parse("""
+                defaults: {maxApprovedQueryTimeoutSeconds: 600}
+                connections:
+                  a: {host: db, user: u}
+                  b: {host: db, user: u, maxApprovedQueryTimeoutSeconds: 0}
+                  c: {host: db, user: u, queryTimeoutSeconds: 900}
+                """, Path.of("c.yaml"));
+        Limits a = config.connections().get("a").limits();
+        assertThat(a.maxApprovedQueryTimeoutSeconds()).isEqualTo(600);
+        assertThat(a.asksBeforeLongerRuns()).isTrue();
+        assertThat(a.longestQuerySeconds()).isEqualTo(600);
+        assertThat(a.withQueryTimeout(600).queryTimeoutSeconds()).isEqualTo(600);
+        assertThat(config.connections().get("b").limits().asksBeforeLongerRuns()).isFalse();
+        assertThat(config.connections().get("c").limits().asksBeforeLongerRuns()).isFalse();
+        assertThat(Limits.BUILT_IN.maxApprovedQueryTimeoutSeconds()).isEqualTo(300);
+    }
+
+    @Test
     void plainTextPasswordIsAllowedWithAWarning() throws Exception {
         ServerConfig config = loader.parse("connections: {a: {host: db, user: u, password: hunter2}}", Path.of("c"));
         assertThat(config.connections().get("a").password()).isEqualTo(new SecretRef.Plain("hunter2"));

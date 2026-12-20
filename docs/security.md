@@ -32,7 +32,7 @@ This server takes a different stance:
 | 4 | Statement policy | Exactly one statement, whose type must match the tool. See below. |
 | 5 | Transactions | Reads: `SET SESSION TRANSACTION READ ONLY` (the layer that stops DDL, which commits implicitly), `START TRANSACTION READ ONLY`, always `ROLLBACK`. Writes: one transaction, rolled back when too many rows change or on `dry_run`. |
 | 6 | Session reset | Every time a connection leaves the pool: leftover transactions are rolled back, and time limits, `sql_safe_updates` and the read-only flag are set again. |
-| 7 | Resource limits | `max_execution_time` on MySQL or `max_statement_time` on MariaDB, JDBC query timeout, short lock waits, row limit, cell size limit, response size limit. |
+| 7 | Resource limits | `max_execution_time` on MySQL or `max_statement_time` on MariaDB, JDBC query timeout (a longer run only with your approval, see [Slow queries](#slow-queries)), short lock waits, row limit, cell size limit, response size limit. |
 | 8 | Data reach | Per-connection `schemas` allowlist, tables whose rows are blocked (`denyTableData`), and masked columns (`maskColumns`). |
 | 9 | Your approval | Writes and schema changes wait for your answer, with the rows before and after. So do edits to the config file made outside the setup page that give the agent more. |
 | 10 | Audit log | One JSON line per call. |
@@ -178,6 +178,22 @@ full time.
 For runs where nobody watches (scripts, CI, headless agents), set `confirmChanges: false` on that
 connection: changes then run at once, within the connection's limits. The setup page has a switch
 for it (*Ask me before each change*). Agent proposals cannot turn it off.
+
+## Slow queries
+
+Every statement runs under the connection's time limit (`queryTimeoutSeconds`, 15 s by default) and
+is stopped on the server when it runs past it. When a read is stopped, the server asks you, the same
+way it asks about changes (setup window, else the editor's dialog), whether it may run once more for
+up to `maxApprovedQueryTimeoutSeconds` (300 s by default). You see the statement, the limit it hit and
+what the plan expects to read (for each table: a full scan or which index, and about how many rows;
+these are the server's estimates). The server does not predict a run time: row estimates are often
+off by a wide margin.
+
+If you approve, that one statement runs again with the longer limit and the agent gets its rows. If you
+decline, or nobody can be asked, it stays stopped, and the agent is told not to split it into smaller
+queries: each piece would read a different moment of a changing table, so totals could be wrong, and
+the pieces put the same load on the server. Set `maxApprovedQueryTimeoutSeconds` to 0 (or to no more
+than `queryTimeoutSeconds`) to never ask.
 
 ## The setup page
 

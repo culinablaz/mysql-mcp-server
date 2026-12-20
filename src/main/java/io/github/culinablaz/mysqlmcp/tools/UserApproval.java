@@ -66,6 +66,16 @@ final class UserApproval {
     }
 
     private static String editorMessage(SetupHost.Change change) {
+        if (change.longRead()) {
+            StringBuilder sb = new StringBuilder("Your agent's query on connection '").append(change.connection())
+                    .append("' ran too long:\n\n").append(change.sql().strip()).append("\n\n")
+                    .append(change.warning()).append('\n');
+            if (change.previewText() != null) {
+                sb.append('\n').append(change.previewText()).append('\n');
+            }
+            return sb.append("\nAccept runs it once more, for up to ").append(change.runSeconds())
+                    .append(" seconds; decline leaves it stopped.").toString();
+        }
         StringBuilder sb = new StringBuilder("Your agent wants to run this on connection '").append(change.connection())
                 .append("':\n\n").append(change.sql().strip()).append("\n\n");
         if (change.affectedRows() >= 0) {
@@ -97,6 +107,20 @@ final class UserApproval {
                     + "way to ask them here: no browser could be opened, and the editor cannot show a question. "
                     + "Nothing was changed. " + SqlPolicy.ONLY_THE_USER.replace("them", "this setting");
         };
+    }
+
+    /** What to tell the agent when the user did not let a slow read run longer. */
+    static String longReadRefusal(Outcome o) {
+        String note = o.note() == null ? "" : " They wrote: \"" + o.note() + "\"";
+        String why = switch (o.status()) {
+            case "rejected" -> "the user chose not to let it run longer." + note;
+            case "expired" -> "the user did not answer within " + SetupHost.CHANGE_WAIT.toMinutes() + " minutes.";
+            case "busy" -> "another question is waiting for the user's answer.";
+            default -> "the question was closed without an answer.";
+        };
+        return "The statement ran past the connection's time limit and was stopped, and " + why + " Do not split it "
+                + "into smaller pieces to get around the limit: the pieces read different moments, so totals can be "
+                + "wrong. Ask the user how to go on.";
     }
 
     /** Fields for the result of a change that did not run. */
