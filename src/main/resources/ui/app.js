@@ -54,6 +54,7 @@ let state = null;
 let view = 'connections';
 let openedFor = null; // the proposal this tab was opened to review
 let openedForChange = null; // the change this window was opened to approve
+let closing = false; // the Close button was pressed, so the window lets the server go
 const tested = new Map(); // connection name -> last test result in this page
 const changeView = { id: null, timer: null, poll: null, deadline: 0, total: 0, data: null };
 const wiz = { step: 0, original: null, existing: null, tested: null, proposal: null, schemas: [] };
@@ -220,6 +221,29 @@ async function signIn() {
   }
   token = storageGet(TOKEN_KEY);
   return !!token;
+}
+
+/**
+ * Holds one request open for as long as this window is open: the server stops a few seconds after the
+ * last window lets go, so closing the window is all it takes to stop it. A reload lets go only briefly.
+ */
+async function holdWindow() {
+  let failures = 0;
+  while (!closing) {
+    try {
+      const res = await fetch('/api/window', { headers: { Authorization: 'Bearer ' + token }, cache: 'no-store' });
+      if (!res.ok || !res.body) return;
+      failures = 0;
+      const reader = res.body.getReader();
+      while (!(await reader.read()).done) { /* a line every few seconds */ }
+    } catch { /* the connection dropped, or the server stopped */ }
+    if (closing) return;
+    if (++failures >= 3) {
+      showView('stopped');
+      return;
+    }
+    await new Promise(resolve => setTimeout(resolve, 1000));
+  }
 }
 
 async function refresh() {
@@ -1036,6 +1060,7 @@ const ENDED = {
   rejected: ['warning', 'xmark', 'Rejected. The agent was told not to run it.'],
   expired: ['warning', 'triangle-exclamation', 'Nobody answered in time, so it did not run. The agent was told.'],
   withdrawn: ['warning', 'triangle-exclamation', 'The agent stopped waiting for this change, so it will not run.'],
+  dismissed: ['warning', 'triangle-exclamation', 'The window was closed before anyone answered, so it did not run. The agent was told.'],
 };
 
 async function showChange(id) {
@@ -1273,6 +1298,7 @@ function wire() {
   $('#access-filter').addEventListener('change', renderRows);
 
   $('#close-btn').addEventListener('click', async () => {
+    closing = true;
     try { await api('POST', '/api/shutdown', {}); } catch { /* already stopped */ }
     storageSet(TOKEN_KEY, null);
     showView('stopped');
@@ -1354,6 +1380,7 @@ async function start() {
     showView('signedout');
     return;
   }
+  holdWindow();
   try {
     await refresh();
     if (openedForChange) {

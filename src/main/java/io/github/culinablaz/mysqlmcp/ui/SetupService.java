@@ -21,9 +21,10 @@ import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 
 /**
  * The setup page inside a running MCP server. It starts when the agent first asks for it, on a
- * random loopback port, and stops after a while without use. Every time it is opened the browser
- * gets a fresh one-time link; the link never goes to the agent or the log, so the agent cannot
- * sign in to the page and approve its own proposals.
+ * random loopback port, and stops when its window is closed (or after a while if no window opens).
+ * What still waits for the user then ends unanswered, since nobody can see it any more. Every time
+ * it is opened the browser gets a fresh one-time link; the link never goes to the agent or the log,
+ * so the agent cannot sign in to the page and approve its own proposals.
  */
 public final class SetupService implements SetupHost, AutoCloseable {
 
@@ -271,13 +272,26 @@ public final class SetupService implements SetupHost, AutoCloseable {
             ClientSetup client = ClientSetup.detect(configFile);
             UiApi api = new UiApi(ConfigDocument.load(configFile), resolver, client, proposals, changes, () -> listener.get(), true);
             try {
-                server = UiServer.start(api, 0, IDLE_TIMEOUT, () -> { });
+                server = UiServer.start(api, 0, IDLE_TIMEOUT, this::pageStopped);
             } catch (IOException e) {
                 throw new UncheckedIOException("Cannot start the setup page", e);
             }
             LOG.info("Setup page started on 127.0.0.1:{}", server.port());
         }
         return server;
+    }
+
+    /** The page stopped: a change or proposal still waiting has nobody to answer it. */
+    private void pageStopped() {
+        ChangeApprovals.Pending waiting = changes.waiting();
+        if (waiting != null && changes.finish(waiting.id(), new ChangeApprovals.Decision("dismissed", null))) {
+            LOG.info("The setup window was closed before the {} on connection '{}' was answered; it will not run.",
+                    waiting.change().statementType(), waiting.change().connection());
+        }
+        Proposals.Pending open = proposals.current();
+        if (open != null) {
+            proposals.finish(open.id(), Proposals.Decision.of("expired"));
+        }
     }
 
     private synchronized UiApi api() {

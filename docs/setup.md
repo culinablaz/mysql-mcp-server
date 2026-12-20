@@ -34,7 +34,8 @@ It writes the same `config.yaml` you can edit by hand ([configuration.md](config
 **Its own window.** When Chrome, Edge, Chromium or Brave is installed (Edge comes with Windows), the
 page opens in that browser's app mode: a small window of its own without tabs or an address bar.
 Otherwise it opens in a tab of your default browser. Set `BROWSER` to choose the command yourself.
-**Close setup** (bottom of the sidebar) stops the page and closes the window. `--no-browser` only prints the link;
+Closing the window stops the page a few seconds later (a reload keeps it running), and so does **Close
+setup** at the bottom of the sidebar. `--no-browser` only prints the link;
 `--ui-port <n>` picks the port.
 
 **Passwords.** "Save it on this computer" puts each password in its own file,

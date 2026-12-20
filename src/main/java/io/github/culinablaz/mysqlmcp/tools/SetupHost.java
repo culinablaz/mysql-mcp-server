@@ -71,8 +71,9 @@ public interface SetupHost {
     /**
      * The user's answer to a {@link Change}.
      *
-     * @param status {@code approved}, {@code rejected}, {@code expired} (no answer in time) or
-     *     {@code busy} (another change is still waiting)
+     * @param status {@code approved}, {@code rejected}, {@code expired} (no answer in time),
+     *     {@code dismissed} (the window was closed without an answer) or {@code busy} (another change is
+     *     still waiting)
      * @param note what the user wrote to the agent, or {@code null}
      */
     record Approval(String status, String note) {

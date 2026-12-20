@@ -554,6 +554,7 @@ final class UiApi {
                     + (ended == null ? "" : switch (ended) {
                         case "expired" -> ": it waited too long, so the agent was told nobody answered";
                         case "withdrawn" -> ": the agent stopped waiting for it";
+                        case "dismissed" -> ": its window was closed, so the agent was told nobody answered";
                         default -> ": it was already " + ended;
                     }) + ". Nothing was run.");
         }

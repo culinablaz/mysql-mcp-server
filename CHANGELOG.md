@@ -7,6 +7,9 @@ does, it says so here.
 
 ### Changed
 
+- The setup page stops when you close its window, a few seconds later, for `--ui` and for the page the
+  agent opens. Before, it ran until you clicked Close or for 30 minutes. A change or proposal still waiting
+  for your answer when you close the window does not run, and the agent is told nobody answered.
 - **No Java to install.** Each release now has a bundle per system (macOS and Linux on arm64 and x64,
   Windows x64) that carries its own trimmed Java runtime. The Homebrew formula installs that bundle and has
   no dependencies, where it used to pull in `openjdk@21` and 27 libraries with it. After `brew upgrade`,
