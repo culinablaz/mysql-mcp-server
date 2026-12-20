@@ -30,7 +30,7 @@
     <hikaricp.version>7.1.0</hikaricp.version>
     <jsqlparser.version>5.4</jsqlparser.version>
     <!-- Jackson 3, same line as the MCP SDK's mcp-json-jackson3 (3.1.x). -->
-    <jackson.version>3.1.8</jackson.version>
+    <jackson.version>3.3.1</jackson.version>
     <slf4j.version>2.0.20</slf4j.version>
 
     <junit.version>5.14.4</junit.version>
