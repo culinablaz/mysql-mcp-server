@@ -181,7 +181,9 @@ empty form and tells the agent to give you the values to type.
 
 **When something does not take effect.** If the config file is changed by hand and no longer loads,
 the server keeps the connections it had and `list_connections` tells the agent so, without the
-details; the reason is in the server's log. After replacing the jar, restart the server in each
+details; the reason is in the server's log. A file that does not load when the server starts gives a
+server without connections that says the same, so your agent can still open the setup page; fix the
+file and the connections appear without a restart. After replacing the jar, restart the server in each
 editor (or reload its MCP servers) to run the new one.
 
 **Reviewing the schema for secrets.** Once a connection works, the agent offers to look for columns

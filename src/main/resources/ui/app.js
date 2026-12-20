@@ -71,6 +71,7 @@ const FIELD_LABELS = {
   description: 'Description', host: 'Host', port: 'Port', tunnel: 'Tunnel command', user: 'User', database: 'Default database',
   access: 'Access', schemas: 'Databases allowed', sslMode: 'Encryption (TLS)', allowPublicKeyRetrieval: 'Public key retrieval',
   denyTableData: 'Tables whose rows are blocked', maskColumns: 'Masked columns',
+  privacyReviewed: 'Privacy review done',
 };
 const ACCESS = {
   'read-only': ['Read only', 'success'],
@@ -585,7 +586,8 @@ function connectionFromSaved(c) {
     name: c.name, description: c.description, host: c.host, port: c.port, tunnel: c.tunnel, database: c.database, user: c.user,
     access: c.access, allowDrop: c.allowDrop, allowCall: c.allowCall, confirmChanges: c.confirmChanges, sslMode: c.sslMode,
     allowPublicKeyRetrieval: c.allowPublicKeyRetrieval, requireReadOnlyGrants: c.requireReadOnlyGrants,
-    schemas: c.schemas, denyTableData: c.denyTableData, maskColumns: c.maskColumns, limits: c.limits,
+    schemas: c.schemas, denyTableData: c.denyTableData, maskColumns: c.maskColumns,
+    privacyReviewed: c.privacyReviewed, limits: c.limits,
     poolSize: c.poolSize, connectTimeoutSeconds: c.connectTimeoutSeconds,
   };
 }
@@ -658,11 +660,12 @@ function openWizard(existing, proposal) {
   F('confirmChanges').checked = c.confirmChanges !== false;
   F('denyTableData').value = (c.denyTableData || []).slice();
   F('maskColumns').value = (c.maskColumns || []).slice();
+  F('privacyReviewed').checked = !!c.privacyReviewed;
   const limits = c.limits || {};
   for (const k of ['maxRows', 'queryTimeoutSeconds', 'maxAffectedRows']) {
     F('limit_' + k).value = limits[k] !== undefined ? String(limits[k]) : '';
   }
-  $('#privacy-more').open = (c.denyTableData || []).length > 0 || (c.maskColumns || []).length > 0 || Object.keys(limits).length > 0;
+  $('#privacy-more').open = (c.denyTableData || []).length > 0 || (c.maskColumns || []).length > 0 || !!c.privacyReviewed || Object.keys(limits).length > 0;
 
   setupStorage(existing);
   $('#connect-more').open = F('storage').value !== 'file' || F('sslMode').value !== 'PREFERRED' || F('allowPublicKeyRetrieval').checked;
@@ -820,6 +823,7 @@ function connectionFromForm() {
     confirmChanges: F('confirmChanges').checked,
     denyTableData: tags('denyTableData'),
     maskColumns: tags('maskColumns'),
+    privacyReviewed: F('privacyReviewed').checked,
     limits,
   });
 }
@@ -959,7 +963,7 @@ function renderSummary() {
   if (c.access !== 'read-only') extras.push(c.confirmChanges ? 'asks you before each change' : 'changes run without asking you');
   add('Access', accessLabel(c.access) + (extras.length ? ' · ' + extras.join(', ') : ''));
   if (c.denyTableData.length) add('Rows blocked', c.denyTableData.join(', '), true);
-  add('Masked columns', c.maskColumns.length ? c.maskColumns.join(', ') : 'none (ask your agent for a privacy review)');
+  add('Masked columns', c.maskColumns.length ? c.maskColumns.join(', ') : c.privacyReviewed ? 'none' : 'none (ask your agent for a privacy review)');
   $('#summary').replaceChildren(...rows);
   $('#summary-config').textContent = state.configPath;
 }

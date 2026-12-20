@@ -170,6 +170,23 @@ class ProposalTest {
         assertThat(change("maskColumns")).containsEntry("flag", "escalation");
     }
 
+    /** The agent records the user's answer to the privacy review offer; it gives the agent nothing more. */
+    @Test
+    void theAnswerToThePrivacyReviewOfferCanBeProposed() throws Exception {
+        saveStaging();
+        Proposals.Pending p = api.propose("staging", "You said no masks are needed.", Map.of("privacyReviewed", true));
+        assertThat(change("privacyReviewed")).containsEntry("from", false).containsEntry("to", true)
+                .containsEntry("flag", null);
+        assertThat(shownProposal()).containsEntry("needsConfirmation", false).containsEntry("addressChanged", false);
+
+        Map<String, Object> f = form("staging", "db.internal", "reader");
+        f.put("privacyReviewed", true);
+        Map<String, Object> save = body(f, "keep", "", "staging");
+        save.put("proposal", p.id());
+        api.saveConnection("staging", save);
+        assertThat(Files.readString(config)).contains("privacyReviewed: true");
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void proposalsCannotTurnOffChangeApproval() throws Exception {

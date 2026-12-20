@@ -1,0 +1,50 @@
+# Contributing
+
+Bug reports, statements the server refuses although they are safe, and pull requests are all welcome.
+
+## Reporting
+
+- **A bug or a wrongly refused statement:** open an issue with the version (`mysql-mcp-server --version`),
+  the database server and version, the statement, and the message you got. Leave out hosts, users and
+  passwords.
+- **A way around a safety check:** do not open an issue; see [SECURITY.md](SECURITY.md).
+
+## Building
+
+You need Java 21 or newer. The Maven wrapper downloads the right Maven:
+
+```bash
+./mvnw -q package -DskipITs        # builds target/mysql-mcp-server.jar and runs the unit tests
+./mvnw -q verify                   # also the integration tests; they need Docker and skip themselves without it
+```
+
+While working, run only the tests for what you changed:
+
+```bash
+./mvnw -q test -Dtest='UiApiTest,ConfigGuardTest'
+./mvnw -q verify -Dtest=none -Dit.test=StdioEndToEndIT
+```
+
+CI runs everything on MySQL 8.0 and 8.4 and MariaDB 10.11 and 11.4 for every push.
+
+## Rules a change must keep
+
+[CLAUDE.md](CLAUDE.md) has the code layout and the rules every change must keep. It is written for coding
+agents and applies to people just the same. The ones most often relevant:
+
+- A new statement type or SQL rule comes with accepted and rejected cases in `StatementPolicyCorpusTest`.
+- When the lexer and the parser disagree, or either cannot read a statement, the statement is refused.
+- Host, port, user, password and JDBC URL never appear in tool results or error messages.
+- A setting that can give the agent more goes into `ConfigGuard.widening`, with cases in `ConfigGuardTest`.
+- When a change alters behaviour a user can see, update the page under `docs/` that describes it, and add
+  a line to [CHANGELOG.md](CHANGELOG.md) under *Unreleased*.
+
+## Pull requests
+
+Keep a pull request to one change, say what it changes for a user and how you tested it, and make sure
+`./mvnw -q verify` passes. `main` only takes pull requests with a green *Build and test* check.
+
+## Releasing
+
+A maintainer pushes a tag `vMAJOR.MINOR.PATCH` from `main`; the release workflow tests, publishes the jar
+and moves the Homebrew formula.

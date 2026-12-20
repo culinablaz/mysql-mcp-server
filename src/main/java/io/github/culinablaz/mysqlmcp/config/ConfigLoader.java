@@ -42,7 +42,7 @@ public final class ConfigLoader {
     private static final Set<String> PROFILE_KEYS = union(LIMIT_KEYS, Set.of("description", "host", "port",
             "database", "user", "password", "access", "allowDrop", "allowCall", "confirmChanges", "sslMode",
             "allowPublicKeyRetrieval", "requireReadOnlyGrants", "schemas", "denyTables", "denyTableData", "maskColumns",
-            "maskSecrets", "tunnel", "poolSize", "connectTimeoutSeconds"));
+            "maskSecrets", "privacyReviewed", "tunnel", "poolSize", "connectTimeoutSeconds"));
 
     private static final YAMLMapper YAML = YAMLMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
@@ -222,13 +222,14 @@ public final class ConfigLoader {
             throw new ConfigException(path + ".database '" + database + "' must be one of its schemas " + schemas);
         }
 
+        boolean privacyReviewed = optBool(node, "privacyReviewed", path, false);
         Limits limits = limits(node, path, defaults);
         int poolSize = optInt(node, "poolSize", path, 2, 1, 20);
         int connectTimeoutSeconds = optInt(node, "connectTimeoutSeconds", path, 10, 1, 120);
 
         return new ConnectionProfile(name, description, host, port, tunnel, database, user, password, access,
                 allowDrop, allowCall, confirmChanges, sslMode, allowPublicKeyRetrieval, requireReadOnlyGrants, schemas,
-                denyTableData, maskColumns, limits, poolSize,
+                denyTableData, maskColumns, privacyReviewed, limits, poolSize,
                 connectTimeoutSeconds);
     }
 

@@ -1,0 +1,22 @@
+# The jar bundles a database driver, a SQL parser and a connection pool: their fixes reach users only
+# when a version here moves. Each update is a pull request that runs the full test suite.
+version: 2
+updates:
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 5
+    groups:
+      test-tools:
+        patterns:
+          - "org.junit*"
+          - "org.assertj*"
+          - "org.testcontainers*"
+      maven-plugins:
+        patterns:
+          - "org.apache.maven.plugins*"
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

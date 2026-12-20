@@ -38,6 +38,7 @@ public final class TestProfiles {
         private List<String> schemas = List.of();
         private List<String> denyTableData = List.of();
         private List<String> maskColumns = List.of();
+        private boolean privacyReviewed;
         private Limits limits = Limits.BUILT_IN;
 
         private Builder(String name) {
@@ -94,6 +95,11 @@ public final class TestProfiles {
             return this;
         }
 
+        public Builder privacyReviewed(boolean reviewed) {
+            this.privacyReviewed = reviewed;
+            return this;
+        }
+
         public Builder schemas(String... schemas) {
             this.schemas = List.of(schemas);
             return this;
@@ -118,7 +124,7 @@ public final class TestProfiles {
         public ConnectionProfile build() {
             return new ConnectionProfile(name, "test profile " + name, host, port, tunnel, database, user, password, access,
                     allowDrop, allowCall, confirmChanges, SslMode.PREFERRED, true, requireReadOnlyGrants, schemas,
-                    denyTableData, maskColumns, limits, 2, 5);
+                    denyTableData, maskColumns, privacyReviewed, limits, 2, 5);
         }
     }
 }

@@ -35,7 +35,7 @@ This server takes a different stance:
 | 7 | Resource limits | `max_execution_time` on MySQL or `max_statement_time` on MariaDB, JDBC query timeout (a longer run only with your approval, see [Slow queries](#slow-queries)), short lock waits, row limit, cell size limit, response size limit. |
 | 8 | Data reach | Per-connection `schemas` allowlist, tables whose rows are blocked (`denyTableData`), and masked columns (`maskColumns`). |
 | 9 | Your approval | Writes and schema changes wait for your answer, with the rows before and after. So do edits to the config file made outside the setup page that give the agent more. |
-| 10 | Audit log | One JSON line per call. |
+| 10 | Audit log | One JSON line per call, rotated at 10 MB with three older files kept. |
 
 ## Statement policy
 
@@ -131,7 +131,10 @@ key-value table (`cfg_key`, `cfg_val`) whose values are API keys, another system
 settings, a JSON `config` column, recovery codes.
 
 - When a connection has nothing masked or blocked, `list_connections` tells the agent to offer the
-  review before it reads tables that may hold secrets.
+  review before it reads tables that may hold secrets. The offer stops once you answer it: when you
+  decline, or the review finds nothing to protect, the agent proposes `privacyReviewed: true` for you
+  to approve, or you switch on *Privacy review done* for the connection yourself (under *Privacy and
+  limits*).
 - After you approve a new connection the agent proposed, it is told to offer the review.
 - At any time, run the `review_privacy` prompt from your editor (in Claude Code,
   `/mcp__mysql__review_privacy <connection>`).

@@ -52,6 +52,8 @@ public final class PrivacyReview {
                 + "maskColumns). Each list replaces the current one, so include the entries from step 1. The user "
                 + "approves it in the setup page. Without propose_connection, give the user the lists to paste into "
                 + "the setup page.\n"
+                + "7. If nothing needs protecting, or the user wants none of it, call propose_connection (name "
+                + connection + ", privacyReviewed=true) so the review is not offered again.\n"
                 + "Masks match column names in every table, never table.column. For credentials of other systems, "
                 + "also suggest a database account without SELECT on those tables.";
     }

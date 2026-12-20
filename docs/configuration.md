@@ -108,6 +108,7 @@ connection and check its grants.
 | `schemas` | all | Databases the agent may touch (`information_schema` is always readable) |
 | `denyTableData` | none | `schema.table` glob patterns, case-insensitive (`*.secrets` or bare `secrets` match any schema): the structure stays visible, statements that use the rows are refused. `denyTables` is read as the same list |
 | `maskColumns` | none | Column-name globs to mask in every table (`cfg_val`, not `app_config.cfg_val`): values come back as `***`, and statements may not use them except as columns a write sets |
+| `privacyReviewed` | false | You answered the offer of a privacy review: `list_connections` stops telling the agent to offer one while nothing is masked or blocked. It changes no access |
 | `poolSize` | 2 | Maximum pooled connections |
 | `connectTimeoutSeconds` | 10 | TCP connect timeout |
 | any key from `defaults` | `defaults` | Per-connection limit override |
@@ -178,6 +179,10 @@ One JSON line per tool call, in `audit.file` (created readable by its owner only
 `outcome` is `ok`, `rejected` (by the policy) or `error`. Set `logSql: false` to leave the SQL out, or
 `enabled: false` to turn the log off.
 
+The file does not grow without limit: at 10 MB it becomes `audit.jsonl.1`, and the three most recent
+older files are kept (`.1` to `.3`), so the log takes at most about 40 MB. With `logSql` on, the lines
+hold the statements as the agent wrote them, including any names or values typed into a `WHERE`.
+
 ## Command line
 
 | Flag | Meaning |
@@ -197,6 +202,11 @@ One JSON line per tool call, in `audit.file` (created readable by its owner only
   `requireReadOnlyGrants` whose account can write stops the server from starting. A database that
   does not answer in time is checked again on first use, and the connection stays unusable until its
   check passes.
+- A config file that does not load at startup (a typo, an unknown key) does not stop the server: it starts
+  without connections, `list_connections` tells the agent to send you to the setup page, and the file is
+  applied as soon as it loads, without a restart. The reason is in the server's log, and `--check` prints it
+  and exits with 78. A connection whose password cannot be read (a missing file or variable, a failing
+  `cmd:`) is left out by itself and named in `list_connections`; the others work.
 - The server exits when the client closes stdin.
 - The JVM flags the setup page writes (`-Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1`) keep
   memory use around 90 MB and startup short. They are optional.

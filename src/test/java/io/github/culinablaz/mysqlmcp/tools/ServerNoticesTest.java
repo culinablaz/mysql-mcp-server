@@ -28,4 +28,25 @@ class ServerNoticesTest {
         notices.changesWaiting(false);
         assertThat(notices.current()).isEmpty();
     }
+
+    @Test
+    void aConfigThatDidNotLoadAtStartSaysThereAreNoConnectionsUntilOneLoads() {
+        ServerNotices notices = new ServerNotices();
+        notices.configNotLoadedAtStart();
+        assertThat(notices.current()).containsExactly(ServerNotices.CONFIG_NOT_LOADED_AT_START);
+        // Still broken after an edit: the same message, not the one about connections from before.
+        notices.configLoaded(false);
+        assertThat(notices.current()).containsExactly(ServerNotices.CONFIG_NOT_LOADED_AT_START);
+        notices.configLoaded(true);
+        assertThat(notices.current()).isEmpty();
+    }
+
+    @Test
+    void connectionsWhosePasswordCouldNotBeReadAreNamedUntilTheyLoad() {
+        ServerNotices notices = new ServerNotices();
+        notices.notLoaded(java.util.List.of("staging", "prod"));
+        assertThat(notices.current()).containsExactly(ServerNotices.PASSWORD_NOT_READ + "prod, staging.");
+        notices.notLoaded(java.util.List.of());
+        assertThat(notices.current()).isEmpty();
+    }
 }

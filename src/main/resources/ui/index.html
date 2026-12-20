@@ -195,7 +195,7 @@
         <div class="set-group">
           <div class="set-label"><h3>Audit log</h3><p>One JSON line per tool call.</p></div>
           <wa-card>
-            <div class="set-row"><div><strong>Write the audit log</strong><p>One line per tool call.</p></div><wa-switch id="s-auditEnabled" aria-label="Write the audit log"></wa-switch></div>
+            <div class="set-row"><div><strong>Write the audit log</strong><p>One line per tool call. Older lines are dropped once the log passes about 40 MB.</p></div><wa-switch id="s-auditEnabled" aria-label="Write the audit log"></wa-switch></div>
             <wa-divider></wa-divider>
             <div class="set-row"><div><strong>Include the SQL text</strong><p>Values in the SQL are logged as written.</p></div><wa-switch id="s-logSql" aria-label="Include the SQL text"></wa-switch></div>
             <wa-divider></wa-divider>
@@ -338,6 +338,7 @@
           <wa-tag-input id="f-denyTableData" label="Block the rows of these tables" placeholder="*.payment_methods" spellcheck="false"
             hint="schema.table, * allowed. Their columns stay visible."></wa-tag-input>
           <p class="hint">Not sure what to put here? Ask your agent to review this connection for secrets: it looks at column names only and proposes both lists for you to approve.</p>
+          <div class="set-row"><div><strong>Privacy review done</strong><p>While nothing is masked or blocked, your agent offers a review in every new chat. Switch this on to stop the offer.</p></div><wa-switch id="f-privacyReviewed" aria-label="Privacy review done"></wa-switch></div>
           <div class="form-grid">
             <wa-input type="number" id="f-limit_maxRows" label="Max rows per query" min="1" max="10000" placeholder="default"></wa-input>
             <wa-input type="number" id="f-limit_queryTimeoutSeconds" label="Query timeout (s)" min="1" max="3600" placeholder="default"></wa-input>

@@ -98,6 +98,7 @@ class ConfigGuardTest {
         return Stream.of(
                 Arguments.of("description: Shop", "description: The shop"),
                 Arguments.of("maxRows: 200", "maxRows: 5000"),
+                Arguments.of("description: Shop", "privacyReviewed: true"),
                 Arguments.of("access: read-write", "access: read-only"),
                 Arguments.of("schemas: [shop, crm]", "schemas: [shop]"),
                 Arguments.of("denyTableData: [shop.users]", "denyTableData: [shop.users, crm.notes]"),

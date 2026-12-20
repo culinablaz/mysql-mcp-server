@@ -223,6 +223,48 @@ class StdioEndToEndIT {
         }
     }
 
+    /**
+     * A config that does not load when the server starts does not stop it: an editor would only show a
+     * failed server. The agent is told, can open the setup page, and gets the connections once the file loads.
+     */
+    @Test
+    void aConfigThatDoesNotLoadAtStartupIsReportedAndAppliedOnceFixed() throws Exception {
+        String good = "connections:\n  staging: {host: 127.0.0.1, port: 1, user: u, connectTimeoutSeconds: 1, "
+                + "maskColumns: [pin_code]}\n";
+        Path config = config(good + "  broken: {host: db.example.internal, user: u, colour: blue}\n");
+        String broken = Files.readString(config);
+        try (McpSyncClient client = client(config)) {
+            client.initialize();
+            assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name)
+                    .containsExactly("list_connections", "open_setup", "propose_connection");
+            String note = String.valueOf(structured(listConnections(client)).get("note"));
+            assertThat(note).contains("could not be loaded", "open_setup")
+                    .doesNotContain("db.example.internal", "colour", "broken");
+
+            Files.writeString(config, broken.replace("  broken: {host: db.example.internal, user: u, colour: blue}\n", ""));
+            waitForNote(client, n -> !n.contains("could not be loaded"));
+            // The first file that loads is the user's, as at a start with a good file: nothing waits.
+            assertThat(text(listConnections(client))).contains("staging").doesNotContain("wait for the user");
+            assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name).contains("run_query");
+        }
+    }
+
+    /** A password that cannot be read leaves out its own connection and says so; the others work. */
+    @Test
+    void aPasswordThatCannotBeReadLeavesOutOnlyItsConnection() throws Exception {
+        Path config = config("connections:\n"
+                + "  staging: {host: 127.0.0.1, port: 1, user: u, connectTimeoutSeconds: 1, maskColumns: [pin_code]}\n"
+                + "  prod: {host: 127.0.0.1, port: 1, user: u, connectTimeoutSeconds: 1, maskColumns: [pin_code],\n"
+                + "         password: \"file:" + dir.resolve("no-such-secret") + "\"}\n");
+        try (McpSyncClient client = client(config)) {
+            client.initialize();
+            Map<String, Object> listed = structured(listConnections(client));
+            assertThat(listed.get("connections").toString()).contains("staging").doesNotContain("prod");
+            assertThat(listed.get("note").toString()).contains("password", "prod", "open_setup")
+                    .doesNotContain("no-such-secret");
+        }
+    }
+
     private static McpSchema.CallToolResult listConnections(McpSyncClient client) {
         return client.callTool(McpSchema.CallToolRequest.builder("list_connections").arguments(Map.of()).build());
     }
@@ -599,7 +641,8 @@ class StdioEndToEndIT {
         assertThat(version.exitValue()).isZero();
 
         Path bad = config("connections: {a: {host: db, user: u, requireReadOnlyGrant: true}}");
-        Process failing = new ProcessBuilder(java(), "-jar", jar.toString(), "--config", bad.toString()).start();
+        Process failing = new ProcessBuilder(java(), "-jar", jar.toString(), "--config", bad.toString(), "--check")
+                .start();
         assertThat(failing.waitFor(20, TimeUnit.SECONDS)).isTrue();
         assertThat(failing.exitValue()).isEqualTo(78);
         assertThat(new String(failing.getInputStream().readAllBytes(), StandardCharsets.UTF_8)).isEmpty();
