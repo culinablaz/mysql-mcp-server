@@ -4,6 +4,7 @@ import java.sql.Connection;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -21,6 +22,7 @@ import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
 import io.github.culinablaz.mysqlmcp.dialect.Dialects;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 
 /**
  * A connection profile at runtime: its driver, pool and SQL policy, and the result of the startup
@@ -60,6 +62,13 @@ public final class ProfileRuntime implements AutoCloseable {
     private volatile ServerDialect dialect;
     private volatile GrantState grantState = GrantState.UNCHECKED;
     private volatile String blockedReason;
+    /** How long the list of stored functions is used before it is read again. */
+    private static final Duration FUNCTIONS_FRESH = Duration.ofSeconds(30);
+
+    private record FunctionNames(Set<String> names, long readAt) {
+    }
+
+    private volatile FunctionNames functions;
 
     public ProfileRuntime(ConnectionProfile profile, HikariDataSource dataSource, SqlPolicy policy) {
         this(profile, dataSource, policy, null, TUNNEL_IDLE);
@@ -73,6 +82,9 @@ public final class ProfileRuntime implements AutoCloseable {
         this.policy = policy;
         this.tunnel = tunnel;
         this.tunnelIdle = tunnelIdle;
+        if (policy != null) {
+            policy.storedFunctions(this::storedFunctions);
+        }
         long every = Math.max(1, Math.min(30, tunnelIdle.toSeconds() / 2));
         this.idleCheck = tunnel == null ? null
                 : IDLE_CHECKS.scheduleWithFixedDelay(this::stopIdleTunnel, every, every, TimeUnit.SECONDS);
@@ -279,6 +291,30 @@ public final class ProfileRuntime implements AutoCloseable {
             props.setProperty("password", dataSource.getPassword());
         }
         return driver.connect(dataSource.getJdbcUrl(), props);
+    }
+
+    /**
+     * The stored functions a bare call can reach, for the policy. Read from the server and kept for
+     * {@link #FUNCTIONS_FRESH}, so one created meanwhile is noticed soon; the policy only asks for a profile
+     * that limits what can be read.
+     */
+    private Set<String> storedFunctions() throws SqlRejectedException {
+        FunctionNames known = functions;
+        if (known != null && System.nanoTime() - known.readAt() < FUNCTIONS_FRESH.toNanos()) {
+            return known.names();
+        }
+        try (Connection c = borrow()) {
+            ServerDialect server = dialect();
+            server.resetSession(c, profile.limits(), true);
+            Set<String> names = server.storedFunctions(c);
+            functions = new FunctionNames(names, System.nanoTime());
+            return names;
+        } catch (ConnectionUnavailableException e) {
+            throw new SqlRejectedException(e.getMessage());
+        } catch (SQLException e) {
+            throw new SqlRejectedException("The statement calls functions, and the stored functions of connection '"
+                    + profile.name() + "' could not be read to check them: " + ErrorMessages.describe(e, profile));
+        }
     }
 
     /** Removes a connection whose state is uncertain (for example, a failed ROLLBACK) from the pool. */

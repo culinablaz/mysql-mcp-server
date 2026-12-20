@@ -40,6 +40,13 @@ does, it says so here.
 - `SECURITY.md` and the security design page say plainly that the database account's grants are the
   access control and the server's checks are a safeguard on top.
 
+### Security
+
+- A connection that blocks tables, masks columns or limits `schemas` now refuses calls to stored
+  functions, which could read a blocked table without the statement naming it
+  (`SELECT app.get_token(42)`). Built-in functions and connections without such settings are not
+  affected.
+
 ### Added
 
 - `privacyReviewed` on a connection, and *Privacy review done* in the setup page: stops the agent from

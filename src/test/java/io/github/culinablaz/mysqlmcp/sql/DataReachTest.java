@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -12,7 +13,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 import io.github.culinablaz.mysqlmcp.TestProfiles;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 
-/** {@code schemas} allowlist and {@code denyTableData}, checked against the tables a statement names. */
+/**
+ * {@code schemas} allowlist and {@code denyTableData}, checked against the tables a statement names, and the
+ * stored functions that could read tables it does not name.
+ */
 class DataReachTest {
 
     private final StatementClassifier classifier = new StatementClassifier();
@@ -292,6 +296,149 @@ class DataReachTest {
         SqlPolicy masked = new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*token*").build());
         assertThatThrownBy(() -> masked.check(sql, Tier.READ)).as(sql)
                 .isInstanceOf(SqlRejectedException.class).hasMessageContaining("connection 'masked'");
+    }
+
+    // ---------------------------------------------------------------- stored functions
+
+    /** Every profile that limits reach, with {@code secret_of} and {@code fmt_price} as the server's stored functions. */
+    private List<SqlPolicy> limitedWithFunctions() {
+        List<SqlPolicy> limited = List.of(
+                new SqlPolicy(classifier, TestProfiles.builder("allow").access(AccessLevel.DDL).schemas("app").build()),
+                new SqlPolicy(classifier, TestProfiles.builder("deny").access(AccessLevel.DDL)
+                        .denyTableData("secrets").build()),
+                new SqlPolicy(classifier, TestProfiles.builder("masked").access(AccessLevel.DDL)
+                        .maskColumns("*token*").build()));
+        limited.forEach(p -> p.storedFunctions(() -> Set.of("secret_of", "fmt_price")));
+        return limited;
+    }
+
+    /** A stored function reads tables the statement does not name, so limited reach refuses the call. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "SELECT app.secret_of(42)",
+        "SELECT other.anything(1)",
+        "SELECT `app`.`secret_of`(42)",
+        "SELECT app . secret_of (42)",
+        "SELECT app./* c */secret_of/* c */(42)",
+        "SELECT secret_of(42)",
+        "SELECT SECRET_OF (42)",
+        "SELECT `secret_of`(42)",
+        "SELECT id FROM orders WHERE total > fmt_price(1)",
+        "SELECT id FROM orders ORDER BY (SELECT secret_of(id))",
+        "SELECT id FROM orders o JOIN customers c ON app.secret_of(o.id) = c.name",
+        "WITH secret_of (n) AS (SELECT 1) SELECT secret_of(n) FROM secret_of",
+        "TABLE orders ORDER BY secret_of(id)",
+        "VALUES ROW(secret_of(1))",
+        "EXPLAIN SELECT secret_of(42)",
+        "EXPLAIN ANALYZE SELECT app.secret_of(42)",
+        "SHOW TABLES WHERE secret_of(1) = 'x'",
+        "SHOW COLUMNS FROM orders WHERE app.secret_of(1) = Field",
+    })
+    void limitedReachRefusesStoredFunctions(String sql) {
+        for (SqlPolicy limited : limitedWithFunctions()) {
+            assertThatThrownBy(() -> limited.check(sql, Tier.READ)).as(sql)
+                    .isInstanceOf(SqlRejectedException.class)
+                    .hasMessageContaining("stored function")
+                    .hasMessageContaining(limited.connection());
+        }
+    }
+
+    /** Forms the parser cannot read today are refused as well, and stay refused if it learns them. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "SELECT \"secret_of\"(42)",
+        "SELECT HIGH_PRIORITY app.secret_of(1)",
+        "INSERT INTO orders (total) SELECT HIGH_PRIORITY app.secret_of(1)",
+    })
+    void storedFunctionsBehindParserGapsAreRefused(String sql) throws Exception {
+        for (SqlPolicy limited : limitedWithFunctions()) {
+            assertThatThrownBy(() -> limited.check(sql, sql.startsWith("INSERT") ? Tier.WRITE : Tier.READ)).as(sql)
+                    .isInstanceOf(SqlRejectedException.class);
+        }
+        StatementKind kind = sql.startsWith("INSERT") ? StatementKind.INSERT : StatementKind.SELECT;
+        assertThat(FunctionCall.scan(SqlLexer.tokenize(sql, true), kind)).as(sql)
+                .anyMatch(call -> call.name().equals("secret_of"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "INSERT INTO orders (total) VALUES (secret_of(1))",
+        "INSERT INTO app.orders (total) VALUES (1) ON DUPLICATE KEY UPDATE total = app.fmt_price(total)",
+        "REPLACE INTO orders (id, total) VALUES (1, fmt_price(2))",
+        "UPDATE orders SET total = secret_of(id) WHERE id = 1",
+        "DELETE FROM orders WHERE id = app.secret_of(1)",
+    })
+    void limitedReachRefusesStoredFunctionsInWrites(String sql) {
+        for (SqlPolicy limited : limitedWithFunctions()) {
+            assertThatThrownBy(() -> limited.check(sql, Tier.WRITE)).as(sql)
+                    .isInstanceOf(SqlRejectedException.class).hasMessageContaining("stored function");
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "CREATE TABLE copy AS SELECT app.secret_of(1) AS t",
+        "CREATE VIEW v AS SELECT secret_of(id) AS t FROM orders",
+        "CREATE INDEX i ON orders ((secret_of(id)))",
+        "ALTER TABLE orders ADD COLUMN x INT DEFAULT (app.fmt_price(1))",
+    })
+    void limitedReachRefusesStoredFunctionsInDdl(String sql) {
+        for (SqlPolicy limited : limitedWithFunctions()) {
+            assertThatThrownBy(() -> limited.check(sql, Tier.DDL)).as(sql)
+                    .isInstanceOf(SqlRejectedException.class).hasMessageContaining("stored function");
+        }
+    }
+
+    /** Built-in functions, and a table or CTE with its column list, are not stored function calls. */
+    @Test
+    void limitedReachKeepsBuiltInFunctionsAndColumnLists() throws Exception {
+        for (SqlPolicy limited : limitedWithFunctions()) {
+            for (String sql : List.of(
+                    "SELECT COUNT(*), MAX(total), COALESCE(SUM(total), 0) FROM orders WHERE id IN (1, 2)",
+                    "SELECT ROW_NUMBER() OVER (PARTITION BY customer_id ORDER BY id) FROM orders",
+                    "SELECT * FROM orders USE INDEX (idx_orders_customer) WHERE (id = 1)",
+                    "WITH RECURSIVE c (n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 5) SELECT n FROM c",
+                    "SELECT secret_of FROM orders",
+                    "SELECT 'app.secret_of(1)' /* secret_of(1) */")) {
+                assertThat(limited.check(sql, Tier.READ)).as(sql).isNotNull();
+            }
+            for (String sql : List.of(
+                    "INSERT INTO app.orders (customer_id, total) VALUES (1, 2)",
+                    "INSERT IGNORE app.orders (customer_id) VALUES (1)",
+                    "INSERT LOW_PRIORITY INTO `app`.`orders` (customer_id) SELECT id FROM customers",
+                    "REPLACE INTO app.orders (id, total) VALUES (1, ROUND(2.5))")) {
+                assertThat(limited.check(sql, Tier.WRITE)).as(sql).isNotNull();
+            }
+            for (String sql : List.of(
+                    "CREATE TABLE app.things (id INT PRIMARY KEY, price DECIMAL(10,2), KEY idx_price (price))",
+                    "CREATE TABLE IF NOT EXISTS app.things (id INT, FOREIGN KEY (id) REFERENCES app.orders (id))",
+                    "CREATE INDEX idx_total ON app.orders (total)",
+                    "CREATE VIEW app.v (a, b) AS SELECT id, total FROM orders")) {
+                assertThat(limited.check(sql, Tier.DDL)).as(sql).isNotNull();
+            }
+        }
+    }
+
+    /** Without schemas, denyTableData or masks nothing is limited, so stored functions stay callable. */
+    @Test
+    void unlimitedProfilesCallStoredFunctions() throws Exception {
+        SqlPolicy open = new SqlPolicy(classifier, TestProfiles.readOnly("open"));
+        open.storedFunctions(() -> {
+            throw new AssertionError("an unlimited profile does not need the function list");
+        });
+        assertThat(open.check("SELECT app.secret_of(42), secret_of(1)", Tier.READ)).isNotNull();
+    }
+
+    /** The list is only read for a statement with a call that could be a stored function. */
+    @Test
+    void anUnreadableFunctionListRefusesCallsOnly() throws Exception {
+        SqlPolicy masked = new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*token*").build());
+        masked.storedFunctions(() -> {
+            throw new SqlRejectedException("could not be read");
+        });
+        assertThat(masked.check("SELECT id FROM orders", Tier.READ)).isNotNull();
+        assertThatThrownBy(() -> masked.check("SELECT COUNT(*) FROM orders", Tier.READ))
+                .isInstanceOf(SqlRejectedException.class).hasMessageContaining("could not be read");
     }
 
     @Test

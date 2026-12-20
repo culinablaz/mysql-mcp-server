@@ -127,6 +127,18 @@ ones that only describe structure (`TABLES`, `COLUMNS`, `STATISTICS`, constraint
 similar). Without that, a histogram in `information_schema.COLUMN_STATISTICS` or MariaDB's
 `mysql.column_stats` would show values from a blocked table or a masked column.
 
+**Stored functions.** A stored function reads whatever its author wrote, and the statement that calls
+it names none of those tables: `SELECT app.get_token(42)` could return a row from a blocked table. So
+a connection with any of these settings refuses calls to stored functions: every call written with its
+schema (`app.fn(...)`), and a bare `fn(...)` when the server lists `fn` as a stored function of the
+connection's database that the account may run (the list is read from the server and refreshed every
+30 seconds). Built-in functions are not affected. A stored function that shares its name with a
+built-in one is refused as well, although MySQL and MariaDB run the built-in one for a bare call:
+there is no list of built-in names to check against, so the rule errs on the side of refusing. Loadable
+functions (UDFs) are covered only when the account can read `mysql.func`. Views, triggers and
+procedures run with `CALL` (off unless `allowCall` is set) can still reach tables a statement does not
+name; the account's grants are what limits them.
+
 ## Privacy review
 
 The agent can look for secrets from names, types and comments only, without reading a row, and

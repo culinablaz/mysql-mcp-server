@@ -106,15 +106,16 @@ public final class StatementClassifier {
         }
         checkTokens(tokens, kind);
         Set<String> identifiers = identifiers(tokens);
+        Set<FunctionCall> calls = FunctionCall.scan(tokens, kind);
         if (kind == StatementKind.SHOW) {
             return new Classification(kind, executable, ShowAnalyzer.tables(tokens), Set.of(), identifiers,
-                    false, null, false);
+                    false, null, false, Set.of(), calls);
         }
         if (kind == StatementKind.DESCRIBE) {
             return new Classification(kind, executable, describedTable(tokens), Set.of(), identifiers,
-                    false, null, false);
+                    false, null, false, Set.of(), calls);
         }
-        return classifyWithParser(executable, tokens, kind, identifiers);
+        return classifyWithParser(executable, tokens, kind, identifiers, calls);
     }
 
     // ---------------------------------------------------------------- lexing
@@ -585,13 +586,13 @@ public final class StatementClassifier {
                     + "of " + inner.label() + ", use explain_query.");
         }
         return new Classification(StatementKind.EXPLAIN, executable, inner.tables(), Set.of(), inner.identifiers(),
-                false, inner, analyze, inner.cteNames());
+                false, inner, analyze, inner.cteNames(), inner.calls());
     }
 
     // ---------------------------------------------------------------- JSqlParser
 
     private Classification classifyWithParser(String executable, List<Token> tokens, StatementKind kind,
-            Set<String> identifiers) throws SqlRejectedException {
+            Set<String> identifiers, Set<FunctionCall> calls) throws SqlRejectedException {
         Statement statement = parseQuotingNames(tokens);
         StatementKind parsedKind = astKind(statement);
         if (parsedKind == null) {
@@ -610,7 +611,7 @@ public final class StatementClassifier {
                 || (kind == StatementKind.ALTER_TABLE && alterDropsSomething(tokens))
                 || ((kind == StatementKind.CREATE_TABLE || kind == StatementKind.CREATE_INDEX) && isOrReplace(tokens));
         return new Classification(kind, executable, tables, targets, identifiers, dropsData, null, false,
-                scan.cteNames());
+                scan.cteNames(), calls);
     }
 
     /**
