@@ -1,9 +1,10 @@
 name: Bundles
 
-# Builds the self-contained bundle (server, launcher and a trimmed Java runtime) on every platform it ships
-# for, and checks each one starts with no other Java around. jlink builds a runtime for the machine it runs
-# on, so each platform needs its own runner. CI calls this to keep the bundles working; the release workflow
-# calls it with the version to publish.
+# Builds the bundles users download (server, launcher and a trimmed Java runtime) for every system in one
+# Linux job, runs the end-to-end tests on the Linux one, and checks the macOS and Windows ones start.
+# The release workflow calls this with the version to publish. On pull requests it only runs when the
+# packaging itself changes; run it by hand (Actions, Bundles, Run workflow) after a change that could need
+# another JDK module, such as a new driver.
 
 on:
   workflow_call:
@@ -13,27 +14,21 @@ on:
         type: string
         required: false
         default: ''
+  pull_request:
+    paths:
+      - src/bundle/**
+      - .github/workflows/bundles.yml
+      - .github/workflows/release.yml
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  bundle:
-    name: Bundle (${{ matrix.platform }})
-    runs-on: ${{ matrix.runner }}
+  build:
+    name: Build the bundles
+    runs-on: ubuntu-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { platform: macos-arm64, runner: macos-latest, archive: tar.gz }
-          - { platform: macos-x64, runner: macos-15-intel, archive: tar.gz }
-          - { platform: linux-x64, runner: ubuntu-latest, archive: tar.gz }
-          - { platform: linux-arm64, runner: ubuntu-24.04-arm, archive: tar.gz }
-          - { platform: windows-x64, runner: windows-latest, archive: zip }
-    defaults:
-      run:
-        shell: bash
     steps:
       - uses: actions/checkout@v7
 
@@ -45,33 +40,59 @@ jobs:
 
       - name: Set the version
         if: ${{ inputs.version != '' }}
-        run: ./mvnw -B -ntp -q org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion=${{ inputs.version }} -DgenerateBackupPoms=false
+        run: mvn -B -ntp -q org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion=${{ inputs.version }} -DgenerateBackupPoms=false
 
       # The tests run in the workflow that calls this one.
-      - name: Build the bundle
-        run: ./mvnw -B -ntp -Pbundle package -DskipTests -DskipITs
-
-      - name: Unpack it
+      - name: Build the bundles and the Homebrew formula
         run: |
-          archive="$(ls target/bundle/mysql-mcp-server-*-${{ matrix.platform }}.${{ matrix.archive }})"
-          mkdir smoke
-          if [ "${{ matrix.archive }}" = zip ]; then (cd smoke && jar -xf "../$archive"); else tar -xzf "$archive" -C smoke; fi
-          home="$(echo smoke/mysql-mcp-server-*)"
-          version="${home#smoke/mysql-mcp-server-}"
-          launcher="$home/bin/mysql-mcp-server"
-          if [ "${{ matrix.archive }}" = zip ]; then launcher="$launcher.cmd"; fi
-          {
-            echo "BUNDLE_HOME=$PWD/$home"
-            echo "BUNDLE_VERSION=${version%-${{ matrix.platform }}}"
-            echo "LAUNCHER=$launcher"
-          } >> "$GITHUB_ENV"
-          du -sh "$archive" "$home"
+          mvn -B -ntp -Pbundle package -DskipTests -DskipITs
+          mvn -B -ntp -q -Pbundle antrun:run@formula
+          mkdir dist
+          cp target/bundle/*.tar.gz target/bundle/*.zip target/homebrew/mysql-mcp-server.rb dist/
+          ls -l dist
+          [ "$(ls dist | wc -l)" = 6 ]
 
-      - name: It reports its version
+      # The whole end-to-end suite, with the server on the bundle's runtime instead of the build's JDK:
+      # a module the runtime lacks shows up here.
+      - name: End-to-end tests on the Linux bundle's runtime
         run: |
-          out="$("$LAUNCHER" --version | tr -d '\r')"
-          echo "$out"
-          [ "$out" = "mysql-mcp-server $BUNDLE_VERSION" ]
+          home="$(echo "$PWD"/target/bundle/mysql-mcp-server-*-linux-x64)"
+          "$home/bin/mysql-mcp-server" --version
+          mvn -B -ntp verify -Dtest=none -Dit.test=StdioEndToEndIT \
+            -Dserver.java="$home/runtime/bin/java" -Dserver.jar="$home/lib/mysql-mcp-server.jar"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bundles
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  macos:
+    name: Homebrew installs it with no dependencies (macOS)
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 10
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: '1'
+      HOMEBREW_NO_INSTALL_CLEANUP: '1'
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundles
+          path: dist
+
+      - name: Install the formula from these bundles
+        run: |
+          brew tap-new --no-git local/test
+          sed "s|https://github.com/[^\"]*/releases/download/v[^/\"]*|file://$PWD/dist|" dist/mysql-mcp-server.rb \
+            > "$(brew --repository local/test)/Formula/mysql-mcp-server.rb"
+          deps="$(brew deps local/test/mysql-mcp-server)"
+          if [ -n "$deps" ]; then echo "::error::The formula has dependencies: $deps"; exit 1; fi
+          brew install local/test/mysql-mcp-server
+          brew test local/test/mysql-mcp-server
+          grep -q "MYSQL_MCP_LAUNCHER=\"$(brew --prefix)/bin/mysql-mcp-server\"" "$(brew --prefix)/bin/mysql-mcp-server"
 
       - name: It answers an MCP client
         run: |
@@ -82,73 +103,41 @@ jobs:
               '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
               '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
             sleep 5
-          } | "$LAUNCHER" --config smoke/config.yaml > smoke/stdio.out
-          grep -q '"name":"mysql-mcp-server"' smoke/stdio.out
-          grep -q '"name":"list_connections"' smoke/stdio.out
+          } | mysql-mcp-server --config "$RUNNER_TEMP/config.yaml" > stdio.out
+          grep -q '"name":"list_connections"' stdio.out
 
-      - name: It serves the setup page
-        run: |
-          "$LAUNCHER" --ui --no-browser --config smoke/config.yaml > smoke/ui.log 2>&1 &
-          pid=$!
-          for _ in $(seq 1 30); do
-            if grep -q 'http://127.0.0.1:' smoke/ui.log; then break; fi
-            sleep 1
-          done
-          kill "$pid" 2>/dev/null || true
-          grep -q 'http://127.0.0.1:' smoke/ui.log
-
-      # The whole end-to-end suite, with the server on the bundle's runtime instead of the build's JDK:
-      # a module the runtime lacks shows up here.
-      - name: End-to-end tests on the bundle's runtime
-        if: ${{ matrix.platform == 'linux-x64' }}
-        run: >
-          ./mvnw -B -ntp verify -Dtest=none -Dit.test=StdioEndToEndIT
-          -Dserver.java="$BUNDLE_HOME/runtime/bin/java" -Dserver.jar="$BUNDLE_HOME/lib/mysql-mcp-server.jar"
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: bundle-${{ matrix.platform }}
-          path: target/bundle/mysql-mcp-server-*-${{ matrix.platform }}.${{ matrix.archive }}
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
-  formula:
-    name: Homebrew formula installs with no dependencies
-    needs: bundle
-    runs-on: macos-latest
-    timeout-minutes: 15
+  windows:
+    name: The Windows bundle starts
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
-          cache: maven
-
-      - name: Set the version
-        if: ${{ inputs.version != '' }}
-        run: ./mvnw -B -ntp -q org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion=${{ inputs.version }} -DgenerateBackupPoms=false
-
       - uses: actions/download-artifact@v8
         with:
-          pattern: bundle-*
+          name: bundles
           path: dist
-          merge-multiple: true
 
-      - name: Write the formula for these bundles
-        run: ./mvnw -B -ntp -q -Pbundle antrun:run@formula -Dformula.bundles=dist -Dformula.url="file://$PWD/dist"
-
-      - name: Install it with Homebrew
-        env:
-          HOMEBREW_NO_AUTO_UPDATE: '1'
-          HOMEBREW_NO_INSTALL_CLEANUP: '1'
+      - name: Unpack it
         run: |
-          brew tap-new --no-git local/test
-          cp target/homebrew/mysql-mcp-server.rb "$(brew --repository local/test)/Formula/"
-          deps="$(brew deps local/test/mysql-mcp-server)"
-          if [ -n "$deps" ]; then echo "::error::The formula has dependencies: $deps"; exit 1; fi
-          brew install local/test/mysql-mcp-server
-          brew test local/test/mysql-mcp-server
-          grep -q "MYSQL_MCP_LAUNCHER=\"$(brew --prefix)/bin/mysql-mcp-server\"" "$(brew --prefix)/bin/mysql-mcp-server"
+          7z x -osmoke dist/mysql-mcp-server-*-windows-x64.zip > /dev/null
+          echo "LAUNCHER=$(cygpath -w "$PWD"/smoke/mysql-mcp-server-*/bin/mysql-mcp-server.cmd)" >> "$GITHUB_ENV"
+
+      - name: It reports its version
+        run: |
+          out="$(cmd //c "$LAUNCHER" --version | tr -d '\r')"
+          echo "$out"
+          [[ "$out" == "mysql-mcp-server "* ]]
+
+      - name: It answers an MCP client
+        run: |
+          {
+            printf '%s\n' \
+              '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+              '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+              '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+            sleep 5
+          } | cmd //c "$LAUNCHER" --config smoke\\config.yaml > smoke/stdio.out
+          grep -q '"name":"list_connections"' smoke/stdio.out

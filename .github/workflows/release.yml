@@ -1,8 +1,8 @@
 name: Release
 
 # Push a tag like v0.2.0 to publish a release: the full test suite runs against all four servers and the
-# bundles are built and checked on macOS, Linux and Windows. Then the bundles, the plain jar and their
-# SHA-256 sums go on a GitHub release, and the Homebrew formula in culinablaz/homebrew-tap moves to it.
+# bundles for every system are built in one job and checked (bundles.yml). Then the bundles, the plain jar
+# and their SHA-256 sums go on a GitHub release, and the Homebrew formula in culinablaz/homebrew-tap moves to it.
 # Updating the formula needs a HOMEBREW_TAP_TOKEN secret (a fine-grained token with Contents: read and write
 # on culinablaz/homebrew-tap); without it the release is still published and the formula step is skipped.
 
@@ -83,38 +83,25 @@ jobs:
       TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
       VERSION: ${{ needs.test.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '25'
-          cache: maven
-
       - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
 
       - name: Checksums
-        working-directory: dist
         run: |
-          ls -l
+          mv dist/mysql-mcp-server.rb .
+          grep -q "releases/download/v$VERSION/mysql-mcp-server-$VERSION-macos-arm64.tar.gz" mysql-mcp-server.rb
+          cd dist
           for file in *; do sha256sum "$file" > "$file.sha256"; done
+          ls -l
           [ "$(ls mysql-mcp-server-"$VERSION"-* | grep -vc sha256)" = 5 ]
           [ -f "mysql-mcp-server-$VERSION.jar" ]
 
       - name: Publish the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
-
-      - name: Write the Homebrew formula for this release
-        if: ${{ env.TAP_TOKEN != '' }}
-        run: |
-          mvn -B -ntp -q org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion="$VERSION" -DgenerateBackupPoms=false
-          mvn -B -ntp -q -Pbundle antrun:run@formula -Dformula.bundles=dist
-          grep -q "releases/download/v$VERSION/mysql-mcp-server-$VERSION-macos-arm64.tar.gz" target/homebrew/mysql-mcp-server.rb
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes --verify-tag
 
       - name: Check out the Homebrew tap
         if: ${{ env.TAP_TOKEN != '' }}
@@ -128,7 +115,7 @@ jobs:
         if: ${{ env.TAP_TOKEN != '' }}
         working-directory: tap
         run: |
-          cp ../target/homebrew/mysql-mcp-server.rb Formula/mysql-mcp-server.rb
+          cp ../mysql-mcp-server.rb Formula/mysql-mcp-server.rb
           git config user.name "Blaž Čulina"
           git config user.email "114929262+culinablaz@users.noreply.github.com"
           git commit -am "mysql-mcp-server $VERSION"

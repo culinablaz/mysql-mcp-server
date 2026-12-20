@@ -348,9 +348,12 @@
   <profiles>
     <!--
       ./mvnw -Pbundle package -DskipTests
-      Builds target/bundle/mysql-mcp-server-<version>-<os>-<arch>.tar.gz (.zip on Windows): the server, a
-      launcher and a Java runtime cut down with jlink to the modules the server uses, so users need no Java.
-      jlink builds a runtime for the machine it runs on, so each platform builds its own bundle.
+      Builds the bundles users download, for every system at once, into target/bundle/:
+      mysql-mcp-server-<version>-<os>-<arch>.tar.gz (.zip for Windows). A bundle is the server, a launcher and
+      a Java runtime cut down with jlink to the modules the server uses, so users need no Java.
+      jlink can build a runtime for another system from that system's Java modules (jmods), so one machine
+      builds them all. The jmods are downloaded from the Temurin release that matches the JDK running Maven,
+      which therefore has to be a Temurin JDK, on Linux or macOS.
     -->
     <profile>
       <id>bundle</id>
@@ -373,66 +376,111 @@
                   <goal>run</goal>
                 </goals>
                 <configuration>
-                  <target>
-                    <condition property="bundle.os" value="macos">
-                      <os family="mac"/>
-                    </condition>
-                    <condition property="bundle.os" value="windows">
-                      <os family="windows"/>
-                    </condition>
-                    <property name="bundle.os" value="linux"/>
-                    <condition property="bundle.arch" value="arm64" else="x64">
-                      <or>
-                        <os arch="aarch64"/>
-                        <os arch="arm64"/>
-                      </or>
-                    </condition>
-                    <condition property="bundle.windows">
-                      <os family="windows"/>
-                    </condition>
-                    <property name="bundle.name" value="mysql-mcp-server-${project.version}-${bundle.os}-${bundle.arch}"/>
-                    <property name="bundle.dir" value="${project.build.directory}/bundle/${bundle.name}"/>
+                  <target xmlns:if="ant:if" xmlns:unless="ant:unless">
+                    <fail message="The bundle profile needs a Temurin JDK: it downloads the matching Java modules for the other systems from Temurin's releases. This one is ${java.vendor}.">
+                      <condition>
+                        <not>
+                          <equals arg1="${java.vendor}" arg2="Eclipse Adoptium"/>
+                        </not>
+                      </condition>
+                    </fail>
+                    <!-- java.runtime.version is like 25.0.5.1+2-LTS; the release is jdk-25.0.5.1+2 and its
+                         files end in 25.0.5.1_2. -->
+                    <loadresource property="jdk.tag">
+                      <propertyresource name="java.runtime.version"/>
+                      <filterchain>
+                        <tokenfilter>
+                          <replaceregex pattern="-LTS$" replace=""/>
+                          <replaceregex pattern="\+" replace="%2B"/>
+                        </tokenfilter>
+                      </filterchain>
+                    </loadresource>
+                    <loadresource property="jdk.file">
+                      <propertyresource name="java.runtime.version"/>
+                      <filterchain>
+                        <tokenfilter>
+                          <replaceregex pattern="-LTS$" replace=""/>
+                          <replaceregex pattern="\+" replace="_"/>
+                        </tokenfilter>
+                      </filterchain>
+                    </loadresource>
+                    <property name="jmods.url"
+                              value="https://github.com/adoptium/temurin${java.specification.version}-binaries/releases/download/jdk-${jdk.tag}/OpenJDK${java.specification.version}U-jmods"/>
+                    <property name="jmods.dir" value="${project.build.directory}/jmods/${jdk.file}"/>
+                    <property name="bundles.dir" value="${project.build.directory}/bundle"/>
 
-                    <delete dir="${project.build.directory}/bundle"/>
-                    <mkdir dir="${bundle.dir}"/>
-                    <exec executable="${java.home}/bin/jlink" failonerror="true">
-                      <arg value="--add-modules"/>
-                      <arg value="${bundle.modules}"/>
-                      <arg value="--strip-debug"/>
-                      <arg value="--no-header-files"/>
-                      <arg value="--no-man-pages"/>
-                      <arg value="--compress"/>
-                      <arg value="zip-6"/>
-                      <arg value="--output"/>
-                      <arg value="${bundle.dir}/runtime"/>
-                    </exec>
-                    <copy file="${project.build.directory}/${project.build.finalName}.jar"
-                          todir="${bundle.dir}/lib"/>
-                    <copy file="${project.basedir}/LICENSE" todir="${bundle.dir}"/>
-                    <copy todir="${bundle.dir}/bin">
-                      <fileset dir="${project.basedir}/src/bundle/bin">
-                        <include name="mysql-mcp-server" unless="bundle.windows"/>
-                        <include name="mysql-mcp-server.cmd" if="bundle.windows"/>
-                      </fileset>
-                    </copy>
-                    <chmod file="${bundle.dir}/bin/mysql-mcp-server" perm="755"/>
+                    <macrodef name="bundle">
+                      <attribute name="os"/>
+                      <attribute name="arch"/>
+                      <attribute name="jdkos"/>
+                      <attribute name="jdkarch"/>
+                      <sequential>
+                        <local name="b.windows"/>
+                        <condition property="b.windows">
+                          <equals arg1="@{os}" arg2="windows"/>
+                        </condition>
+                        <local name="b.name"/>
+                        <property name="b.name" value="mysql-mcp-server-${project.version}-@{os}-@{arch}"/>
+                        <local name="b.jmods"/>
+                        <property name="b.jmods" value="${jmods.dir}/@{os}-@{arch}"/>
 
-                    <!-- tar keeps the runtime's permissions and links; Ant's own tar task would not. -->
-                    <exec executable="tar" dir="${project.build.directory}/bundle" failonerror="true"
-                          unless:set="bundle.windows" xmlns:unless="ant:unless">
-                      <arg value="-czf"/>
-                      <arg value="${bundle.name}.tar.gz"/>
-                      <arg value="${bundle.name}"/>
-                    </exec>
-                    <zip destfile="${project.build.directory}/bundle/${bundle.name}.zip"
-                         basedir="${project.build.directory}/bundle" includes="${bundle.name}/**"
-                         if:set="bundle.windows" xmlns:if="ant:if"/>
+                        <mkdir dir="${jmods.dir}"/>
+                        <get src="${jmods.url}_@{jdkarch}_@{jdkos}_hotspot_${jdk.file}.tar.gz"
+                             dest="${b.jmods}.tar.gz" skipexisting="true" unless:set="b.windows"/>
+                        <untar src="${b.jmods}.tar.gz" dest="${b.jmods}" compression="gzip" unless:set="b.windows">
+                          <cutdirsmapper dirs="1"/>
+                        </untar>
+                        <get src="${jmods.url}_@{jdkarch}_@{jdkos}_hotspot_${jdk.file}.zip"
+                             dest="${b.jmods}.zip" skipexisting="true" if:set="b.windows"/>
+                        <unzip src="${b.jmods}.zip" dest="${b.jmods}" if:set="b.windows">
+                          <cutdirsmapper dirs="1"/>
+                        </unzip>
+
+                        <exec executable="${java.home}/bin/jlink" failonerror="true">
+                          <arg value="--module-path"/>
+                          <arg value="${b.jmods}"/>
+                          <arg value="--add-modules"/>
+                          <arg value="${bundle.modules}"/>
+                          <arg value="--strip-java-debug-attributes"/>
+                          <arg value="--no-header-files"/>
+                          <arg value="--no-man-pages"/>
+                          <arg value="--compress"/>
+                          <arg value="zip-6"/>
+                          <arg value="--output"/>
+                          <arg value="${bundles.dir}/${b.name}/runtime"/>
+                        </exec>
+                        <copy file="${project.build.directory}/${project.build.finalName}.jar"
+                              todir="${bundles.dir}/${b.name}/lib"/>
+                        <copy file="${project.basedir}/LICENSE" todir="${bundles.dir}/${b.name}"/>
+                        <copy file="${project.basedir}/src/bundle/bin/mysql-mcp-server"
+                              todir="${bundles.dir}/${b.name}/bin" unless:set="b.windows"/>
+                        <chmod file="${bundles.dir}/${b.name}/bin/mysql-mcp-server" perm="755" unless:set="b.windows"/>
+                        <copy file="${project.basedir}/src/bundle/bin/mysql-mcp-server.cmd"
+                              todir="${bundles.dir}/${b.name}/bin" if:set="b.windows"/>
+
+                        <!-- tar keeps the runtime's permissions and links; Ant's own tar task would not. -->
+                        <exec executable="tar" dir="${bundles.dir}" failonerror="true" unless:set="b.windows">
+                          <arg value="-czf"/>
+                          <arg value="${b.name}.tar.gz"/>
+                          <arg value="${b.name}"/>
+                        </exec>
+                        <zip destfile="${bundles.dir}/${b.name}.zip" basedir="${bundles.dir}"
+                             includes="${b.name}/**" if:set="b.windows"/>
+                      </sequential>
+                    </macrodef>
+
+                    <delete dir="${bundles.dir}"/>
+                    <bundle os="macos" arch="arm64" jdkos="mac" jdkarch="aarch64"/>
+                    <bundle os="macos" arch="x64" jdkos="mac" jdkarch="x64"/>
+                    <bundle os="linux" arch="x64" jdkos="linux" jdkarch="x64"/>
+                    <bundle os="linux" arch="arm64" jdkos="linux" jdkarch="aarch64"/>
+                    <bundle os="windows" arch="x64" jdkos="windows" jdkarch="x64"/>
                   </target>
                 </configuration>
               </execution>
               <!--
-                ./mvnw -Pbundle antrun:run@formula -Dformula.bundles=<folder with the four macOS and Linux bundles>
-                Writes target/homebrew/mysql-mcp-server.rb, the Homebrew formula for this version.
+                ./mvnw -Pbundle antrun:run@formula
+                Writes target/homebrew/mysql-mcp-server.rb, the Homebrew formula for the bundles in target/bundle.
               -->
               <execution>
                 <id>formula</id>
@@ -441,17 +489,17 @@
                 </goals>
                 <configuration>
                   <target>
-                    <fail unless="formula.bundles" message="Pass -Dformula.bundles=&lt;folder with the bundles&gt;"/>
+                    <property name="formula.bundles" value="${project.build.directory}/bundle"/>
                     <property name="formula.url"
                               value="https://github.com/culinablaz/mysql-mcp-server/releases/download/v${project.version}"/>
                     <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-macos-arm64.tar.gz"
                               algorithm="SHA-256" property="sha256.macos-arm64"/>
                     <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-macos-x64.tar.gz"
                               algorithm="SHA-256" property="sha256.macos-x64"/>
-                    <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-linux-arm64.tar.gz"
-                              algorithm="SHA-256" property="sha256.linux-arm64"/>
                     <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-linux-x64.tar.gz"
                               algorithm="SHA-256" property="sha256.linux-x64"/>
+                    <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-linux-arm64.tar.gz"
+                              algorithm="SHA-256" property="sha256.linux-arm64"/>
                     <copy file="${project.basedir}/src/bundle/homebrew/mysql-mcp-server.rb"
                           tofile="${project.build.directory}/homebrew/mysql-mcp-server.rb" overwrite="true">
                       <filterset>
@@ -459,8 +507,8 @@
                         <filter token="url" value="${formula.url}"/>
                         <filter token="sha256.macos-arm64" value="${sha256.macos-arm64}"/>
                         <filter token="sha256.macos-x64" value="${sha256.macos-x64}"/>
-                        <filter token="sha256.linux-arm64" value="${sha256.linux-arm64}"/>
                         <filter token="sha256.linux-x64" value="${sha256.linux-x64}"/>
+                        <filter token="sha256.linux-arm64" value="${sha256.linux-arm64}"/>
                       </filterset>
                     </copy>
                   </target>
