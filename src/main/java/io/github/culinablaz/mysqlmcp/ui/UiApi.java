@@ -476,6 +476,10 @@ final class UiApi {
         }
 
         Map<String, Object> profile = profileMap(form, ref);
+        // The form does not show the database type: an edit keeps the one saved.
+        if (!profile.containsKey("type") && previous.get("type") != null && !form.containsKey("type")) {
+            profile.put("type", previous.get("type"));
+        }
         if (original != null && !original.equals(name)) {
             connections.remove(original);
         }
@@ -845,6 +849,11 @@ final class UiApi {
     static Map<String, Object> profileMap(Map<String, Object> form, String passwordRef) throws ApiException {
         Map<String, Object> p = new LinkedHashMap<>();
         putText(p, "description", form.get("description"));
+        // Only another driver's type is written: mysql is the default, and covers MariaDB.
+        String type = str(form.get("type"));
+        if (type != null && !type.isBlank() && !type.strip().equalsIgnoreCase("mysql")) {
+            p.put("type", type.strip());
+        }
         String tunnel = str(form.get("tunnel"));
         if (tunnel != null && !tunnel.isBlank()) {
             // The server connects to the tunnel's local port; host and port are not used.

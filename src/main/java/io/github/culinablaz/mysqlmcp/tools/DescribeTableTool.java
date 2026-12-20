@@ -67,7 +67,7 @@ public final class DescribeTableTool extends AbstractTool {
         call.recordSql(schema + "." + table);
         String s = schema;
         String t = table;
-        String indexColumn = runtime.flavor().indexColumnExpression();
+        String indexColumn = runtime.dialect().indexColumnExpression();
         Map<String, Object> description = context.executor().inReadTransaction(runtime, connection -> {
             int timeout = runtime.profile().limits().queryTimeoutSeconds();
             List<Map<String, Object>> info = query(connection.prepareStatement(

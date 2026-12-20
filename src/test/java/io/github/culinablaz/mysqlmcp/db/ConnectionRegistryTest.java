@@ -16,7 +16,6 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.culinablaz.mysqlmcp.config.ConfigLoader;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.config.ServerConfig;
-import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 
 /** Swapping in a changed config while the server runs. Nothing here connects to a database. */
 class ConnectionRegistryTest {
@@ -25,7 +24,6 @@ class ConnectionRegistryTest {
     Path dir;
 
     private final SecretResolver secrets = new SecretResolver(Map.of(), Duration.ofSeconds(5), w -> { });
-    private final StatementClassifier classifier = new StatementClassifier();
     private ConnectionRegistry registry;
 
     private ServerConfig config(String yaml) throws Exception {
@@ -44,7 +42,7 @@ class ConnectionRegistryTest {
         registry = ConnectionRegistry.open(config("""
                 connections:
                   k8s: {tunnel: "%s", user: u}
-                """.formatted(FakeTunnel.command("127.0.0.1", 1, "fail").replace("\"", "\\\""))), secrets, classifier);
+                """.formatted(FakeTunnel.command("127.0.0.1", 1, "fail").replace("\"", "\\\""))), secrets);
 
         assertThat(registry.probeAll(Duration.ofSeconds(5), false)).isEmpty();
         assertThat(registry.get("k8s").tunnel().running()).isFalse();
@@ -56,7 +54,7 @@ class ConnectionRegistryTest {
         registry = ConnectionRegistry.open(config("""
                 connections:
                   k8s: {tunnel: "%s", user: u}
-                """.formatted(FakeTunnel.command("127.0.0.1", 1, "fail").replace("\"", "\\\""))), secrets, classifier);
+                """.formatted(FakeTunnel.command("127.0.0.1", 1, "fail").replace("\"", "\\\""))), secrets);
         ProfileRuntime runtime = registry.get("k8s");
 
         assertThatThrownBy(runtime::borrow).isInstanceOfSatisfying(java.sql.SQLException.class, e ->
@@ -74,7 +72,7 @@ class ConnectionRegistryTest {
                 connections:
                   a: {host: h, user: u, password: p1}
                   b: {host: h, user: u}
-                """), secrets, classifier);
+                """), secrets);
         ProfileRuntime a = registry.get("a");
         ProfileRuntime b = registry.get("b");
 
@@ -83,7 +81,7 @@ class ConnectionRegistryTest {
                   a: {host: h, user: u, password: p1}
                   b: {host: h2, user: u}
                   c: {host: h, user: u, access: read-write}
-                """), secrets, classifier);
+                """), secrets);
 
         assertThat(registry.get("a")).isSameAs(a);
         assertThat(registry.get("b")).isNotSameAs(b);
@@ -91,7 +89,7 @@ class ConnectionRegistryTest {
         assertThat(update.removed()).isEmpty();
         assertThat(registry.all()).extracting(ProfileRuntime::name).containsExactly("a", "b", "c");
 
-        update = registry.update(config("connections: {c: {host: h, user: u, access: read-write}}"), secrets, classifier);
+        update = registry.update(config("connections: {c: {host: h, user: u, access: read-write}}"), secrets);
         assertThat(update.removed()).containsExactly("a", "b");
         assertThat(update.added()).isEmpty();
         assertThatThrownBy(() -> registry.get("a")).hasMessageContaining("Unknown connection 'a'");
@@ -102,26 +100,26 @@ class ConnectionRegistryTest {
         Path secret = dir.resolve("pw");
         Files.writeString(secret, "one");
         String yaml = "connections: {a: {host: h, user: u, password: 'file:" + secret + "'}}";
-        registry = ConnectionRegistry.open(config(yaml), secrets, classifier);
+        registry = ConnectionRegistry.open(config(yaml), secrets);
         ProfileRuntime first = registry.get("a");
 
-        assertThat(registry.update(config(yaml), secrets, classifier).changed()).isFalse();
+        assertThat(registry.update(config(yaml), secrets).changed()).isFalse();
         assertThat(registry.get("a")).isSameAs(first);
 
         Files.writeString(secret, "two");
-        assertThat(registry.update(config(yaml), secrets, classifier).added()).extracting(ProfileRuntime::name)
+        assertThat(registry.update(config(yaml), secrets).added()).extracting(ProfileRuntime::name)
                 .containsExactly("a");
         assertThat(registry.get("a")).isNotSameAs(first);
     }
 
     @Test
     void aPasswordThatCannotBeReadLeavesTheConnectionOut() throws Exception {
-        registry = ConnectionRegistry.open(config("connections: {a: {host: h, user: u}}"), secrets, classifier);
+        registry = ConnectionRegistry.open(config("connections: {a: {host: h, user: u}}"), secrets);
 
         ConnectionRegistry.Update update = registry.update(config("""
                 connections:
                   a: {host: h, user: u, password: '${env:NOT_SET_ANYWHERE}'}
-                """), secrets, classifier);
+                """), secrets);
 
         assertThat(update.failed()).containsOnlyKeys("a");
         assertThat(update.failed().get("a")).contains("NOT_SET_ANYWHERE").contains("not set");

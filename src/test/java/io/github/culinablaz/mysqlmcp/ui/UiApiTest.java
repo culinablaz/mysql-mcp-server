@@ -393,6 +393,24 @@ class UiApiTest {
                 "host", "db.internal", "user", "reader", "access", "read-only"));
     }
 
+    @Test
+    void anEditKeepsTheDatabaseType() throws Exception {
+        Files.createDirectories(config.getParent());
+        Files.writeString(config, """
+                connections:
+                  maria:
+                    type: mariadb
+                    host: db.internal
+                    user: reader
+                """);
+        Map<String, Object> c = connection("maria");
+        c.put("description", "MariaDB replica");
+        api().saveConnection("maria", body(c, "none", "", "maria"));
+        assertThat(ConfigDocument.load(config).connections().get("maria")).isEqualTo(Map.of(
+                "description", "MariaDB replica", "type", "mariadb", "host", "db.internal", "user", "reader",
+                "access", "read-only"));
+    }
+
     /** The grant check is on by default for read-only connections, so only "off" is written. */
     @Test
     void writesTheGrantCheckOnlyWhenItIsTurnedOff() throws Exception {

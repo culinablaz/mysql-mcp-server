@@ -98,6 +98,9 @@ public final class ConfigGuard {
                 || !Objects.equals(before.tunnel(), after.tunnel())) {
             out.add(after.hasTunnel() || before.hasTunnel() ? "tunnel command changed" : "connects to another address");
         }
+        if (!before.type().equals(after.type())) {
+            out.add("database type " + before.type() + " -> " + after.type());
+        }
         if (!Objects.equals(before.user(), after.user())) {
             out.add("another user");
         }

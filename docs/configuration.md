@@ -93,6 +93,7 @@ connection and check its grants.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `description` | empty | Shown by `list_connections` |
+| `type` | `mysql` | Which database: `mysql` (also MariaDB; `mariadb` means the same). The server finds out the product and version itself when it connects |
 | `host`, `port` | –, 3306 | Server address |
 | `tunnel` | none | Instead of `host`/`port`: a command that forwards a local port to the server, with `{port}` where the local port goes (see Tunnels) |
 | `database` | none | Default schema for unqualified table names |

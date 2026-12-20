@@ -242,6 +242,21 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void theDatabaseTypeIsMysqlUnlessTheConfigNamesAnother() throws Exception {
+        ServerConfig config = loader.parse("""
+                connections:
+                  plain: {host: db, user: u}
+                  named: {host: db, user: u, type: MySQL}
+                  maria: {host: db, user: u, type: mariadb}
+                """, Path.of("c"));
+        assertThat(config.connections().values()).extracting(ConnectionProfile::type)
+                .containsOnly("mysql");
+        assertThat(config.connections().get("maria").port()).isEqualTo(3306);
+        assertError("connections: {a: {host: db, user: u, type: oracle}}",
+                "connections.a.type 'oracle' is not a database this server supports; use one of mariadb, mysql");
+    }
+
+    @Test
     void validatesValuesAndCombinations() {
         assertError("connections: {a: {host: db}}", "connections.a.user is required");
         assertError("connections: {a: {user: u}}", "connections.a.host is required");

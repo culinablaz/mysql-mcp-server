@@ -16,7 +16,6 @@ import io.github.culinablaz.mysqlmcp.db.ConnectionRegistry;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime.GrantState;
-import io.github.culinablaz.mysqlmcp.db.ServerFlavor;
 import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
 
 /** The startup grant self-check against real accounts and roles. */
@@ -34,7 +33,7 @@ class GrantCheckIT {
             runtime.probe();
             assertThat(runtime.grantState()).isEqualTo(GrantState.VERIFIED);
             assertThat(runtime.serverVersion()).contains(server.tag() + ".");
-            assertThat(runtime.flavor()).isEqualTo(server.mariadb() ? ServerFlavor.MARIADB : ServerFlavor.MYSQL);
+            assertThat(runtime.dialect().identity().product()).isEqualTo(server.mariadb() ? "mariadb" : "mysql");
         }
     }
 

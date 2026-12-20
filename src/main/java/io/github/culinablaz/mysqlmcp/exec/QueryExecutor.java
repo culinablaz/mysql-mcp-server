@@ -19,7 +19,6 @@ import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.db.SessionGuard;
 import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
@@ -120,7 +119,7 @@ public final class QueryExecutor {
             throws SQLException, ConnectionUnavailableException {
         try (Connection connection = runtime.borrow()) {
             // Every borrow sets the session limits again, so a longer approved limit ends with this call.
-            SessionGuard.apply(connection, limits, readOnly, runtime.flavor());
+            runtime.dialect().resetSession(connection, limits, readOnly);
             try (Statement s = connection.createStatement()) {
                 s.execute(readOnly ? "START TRANSACTION READ ONLY" : "START TRANSACTION");
             }
@@ -180,7 +179,7 @@ public final class QueryExecutor {
             long expectedAffected) throws SQLException, ConnectionUnavailableException, SqlRejectedException {
         ConnectionProfile profile = runtime.profile();
         try (Connection connection = runtime.borrow()) {
-            SessionGuard.apply(connection, profile.limits(), false, runtime.flavor());
+            runtime.dialect().resetSession(connection, profile.limits(), false);
             requireTransactionalTargets(connection, profile, c);
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
@@ -271,7 +270,7 @@ public final class QueryExecutor {
     public List<String> ddl(ProfileRuntime runtime, Classification c) throws SQLException, ConnectionUnavailableException {
         ConnectionProfile profile = runtime.profile();
         try (Connection connection = runtime.borrow()) {
-            SessionGuard.apply(connection, profile.limits(), false, runtime.flavor());
+            runtime.dialect().resetSession(connection, profile.limits(), false);
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
                 s.execute(c.sql());

@@ -13,6 +13,7 @@ import java.util.regex.Pattern;
 import javax.net.ssl.SSLException;
 
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
+import io.github.culinablaz.mysqlmcp.dialect.Dialects;
 
 /**
  * Turns driver exceptions into short messages the model can act on. Host, port, user and JDBC
@@ -29,9 +30,8 @@ public final class ErrorMessages {
     }
 
     /** Whether {@code e} says the statement ran past the time limit. */
-    public static boolean isTimeout(SQLException e) {
-        int code = e.getErrorCode();
-        return e instanceof SQLTimeoutException || code == 3024 || code == 1969; // 1969: MariaDB max_statement_time
+    public static boolean isTimeout(SQLException e, ConnectionProfile profile) {
+        return e instanceof SQLTimeoutException || Dialects.of(profile).isTimeout(e);
     }
 
     /** A message for a failed tool call on {@code profile}. */
@@ -41,26 +41,23 @@ public final class ErrorMessages {
         }
         if (isConnectionFailure(e)) {
             return "Could not connect to the database for connection '" + profile.name() + "' ("
-                    + connectionProblem(e) + "). " + (profile.hasTunnel()
+                    + connectionProblem(e, profile) + "). " + (profile.hasTunnel()
                             ? "It goes through a tunnel command; the user can see the tunnel's output with Test on "
                                     + "the setup page (open_setup)."
                             : "Check that the server is running and reachable.");
         }
         int code = e.getErrorCode();
+        String known = Dialects.of(profile).knownError(e, profile);
         String message;
-        if (isTimeout(e)) {
+        if (isTimeout(e, profile)) {
             int limit = profile.limits().queryTimeoutSeconds();
             message = "The statement ran longer than " + limit + " seconds and was stopped. Narrow it with an "
                     + "indexed WHERE or LIMIT, or check the plan with explain_query. If the answer needs a full scan, "
                     + "do not split it into smaller ranges to get around the limit: that puts the same load on the "
                     + "server, and each piece reads a different moment, so the total can be wrong. Tell the user it does not fit this connection's " + limit + "-second limit "
                     + "(they can add an index or raise queryTimeoutSeconds).";
-        } else if (code == 1175) {
-            message = "sql_safe_updates refused an UPDATE or DELETE whose WHERE clause does not use a key column. "
-                    + "Add a WHERE condition on a key column, or a LIMIT.";
-        } else if (code == 1045) {
-            message = "Access denied: MySQL rejected the account configured for connection '" + profile.name()
-                    + "'. Check its user and password in the server config.";
+        } else if (known != null) {
+            message = known;
         } else {
             message = scrub(e.getMessage(), profile);
         }
@@ -78,7 +75,7 @@ public final class ErrorMessages {
     }
 
     /** A short description of why connecting failed, without host names. */
-    public static String connectionProblem(Throwable t) {
+    public static String connectionProblem(Throwable t, ConnectionProfile profile) {
         for (Throwable c = t; c != null; c = c.getCause()) {
             if (c instanceof UnknownHostException) {
                 return "unknown host";
@@ -92,11 +89,8 @@ public final class ErrorMessages {
             if (c instanceof SSLException) {
                 return "TLS handshake failed";
             }
-            if (c instanceof SQLException sql && sql.getErrorCode() == 1045) {
-                return "access denied";
-            }
-            if (c instanceof SQLException sql && sql.getErrorCode() == 1049) {
-                return "unknown database";
+            if (c instanceof SQLException sql && Dialects.of(profile).loginProblem(sql) != null) {
+                return Dialects.of(profile).loginProblem(sql);
             }
         }
         if (t instanceof SQLTransientConnectionException) {

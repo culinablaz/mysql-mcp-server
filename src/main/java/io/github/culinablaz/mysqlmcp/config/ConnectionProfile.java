@@ -8,12 +8,13 @@ import java.util.List;
  *
  * @param name profile name, used as the {@code connection} tool argument
  * @param description short text shown by {@code list_connections}
- * @param host MySQL host ({@code 127.0.0.1} when {@code tunnel} is set)
- * @param port MySQL port ({@code 0} when {@code tunnel} is set: the server picks the local port)
+ * @param type which database driver connects ({@code mysql}, the default, also covers MariaDB)
+ * @param host database host ({@code 127.0.0.1} when {@code tunnel} is set)
+ * @param port database port ({@code 0} when {@code tunnel} is set: the server picks the local port)
  * @param tunnel command that opens a tunnel to the database, with {@code {port}} for the local port, or
  *     {@code null}; see {@code TunnelCommand}
  * @param database default schema, or {@code null}
- * @param user MySQL account
+ * @param user database account
  * @param password reference to the password
  * @param access which tool tiers this profile allows
  * @param allowDrop whether {@code execute_ddl} may DROP or TRUNCATE (needs {@code access: ddl})
@@ -38,6 +39,7 @@ import java.util.List;
 public record ConnectionProfile(
         String name,
         String description,
+        String type,
         String host,
         int port,
         String tunnel,

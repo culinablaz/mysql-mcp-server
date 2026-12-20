@@ -24,6 +24,7 @@ public final class TestProfiles {
 
     public static final class Builder {
         private final String name;
+        private String type = "mysql";
         private String host = "127.0.0.1";
         private int port = 3306;
         private String tunnel;
@@ -56,6 +57,11 @@ public final class TestProfiles {
             this.tunnel = command;
             this.host = "127.0.0.1";
             this.port = 0;
+            return this;
+        }
+
+        public Builder type(String type) {
+            this.type = type;
             return this;
         }
 
@@ -122,7 +128,7 @@ public final class TestProfiles {
         }
 
         public ConnectionProfile build() {
-            return new ConnectionProfile(name, "test profile " + name, host, port, tunnel, database, user, password, access,
+            return new ConnectionProfile(name, "test profile " + name, type, host, port, tunnel, database, user, password, access,
                     allowDrop, allowCall, confirmChanges, SslMode.PREFERRED, true, requireReadOnlyGrants, schemas,
                     denyTableData, maskColumns, privacyReviewed, limits, 2, 5);
         }

@@ -11,6 +11,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
+import io.github.culinablaz.mysqlmcp.TestProfiles;
+
 class ConfigGuardTest {
 
     private static final String BASE = """
@@ -103,6 +105,15 @@ class ConfigGuardTest {
 
         assertThat(readOnly.connections().get("app").requireReadOnlyGrants()).isTrue();
         assertThat(result.waiting()).containsExactly("app: read-only grant check off");
+    }
+
+    @Test
+    void anotherDatabaseTypeWaits() {
+        ConnectionProfile mysql = TestProfiles.builder("app").build();
+        ConnectionProfile other = TestProfiles.builder("app").type("postgres").build();
+
+        assertThat(ConfigGuard.widening(mysql, other)).containsExactly("database type mysql -> postgres");
+        assertThat(ConfigGuard.widening(mysql, mysql)).isEmpty();
     }
 
     static Stream<Arguments> narrowing() {

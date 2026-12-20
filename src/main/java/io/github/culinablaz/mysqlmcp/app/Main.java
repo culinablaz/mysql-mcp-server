@@ -33,7 +33,6 @@ import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.exec.QueryExecutor;
 import io.github.culinablaz.mysqlmcp.mcp.CancelWatch;
 import io.github.culinablaz.mysqlmcp.mcp.McpServerFactory;
-import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
 import io.github.culinablaz.mysqlmcp.tools.ExecuteDdlTool;
 import io.github.culinablaz.mysqlmcp.tools.ExecuteWriteTool;
@@ -117,7 +116,6 @@ public final class Main {
         ConnectionRegistry opened;
         ServerNotices notices = new ServerNotices();
         SecretResolver secrets = new SecretResolver();
-        StatementClassifier classifier = new StatementClassifier();
         // Whether the first config that loads is recorded as the user's, as a start with a good file does.
         boolean recordFirstLoad = false;
         try {
@@ -146,7 +144,7 @@ public final class Main {
             recordFirstLoad = new ConfigApproval(configFile).read().state() == ConfigApproval.State.NONE;
         }
         try {
-            opened = ConnectionRegistry.open(config, secrets, classifier);
+            opened = ConnectionRegistry.open(config, secrets);
         } catch (ConfigException e) {
             log.error("Config error: {}", e.getMessage());
             if (cli.check()) {
@@ -154,7 +152,7 @@ public final class Main {
             }
             // A password that cannot be read takes out its own connection, not the others.
             opened = new ConnectionRegistry(List.of());
-            notices.notLoaded(opened.update(config, secrets, classifier).failed().keySet());
+            notices.notLoaded(opened.update(config, secrets).failed().keySet());
         }
         ConnectionRegistry registry = opened;
 
@@ -191,7 +189,7 @@ public final class Main {
         InputStream watched = new CancelWatch(new EofSignal(in, inputClosed),
                 Set.of(ExecuteWriteTool.NAME, ExecuteDdlTool.NAME), setup::withdrawChange);
         McpSyncServer server = McpServerFactory.stdio(watched, protocolOut, tools, Version.get());
-        LiveConfig live = new LiveConfig(configFile, config, registry, secrets, classifier, context, setup, server, tools,
+        LiveConfig live = new LiveConfig(configFile, config, registry, secrets, context, setup, server, tools,
                 recordFirstLoad);
         setup.onSaved(live::reload);
         live.watch(CONFIG_POLL);

@@ -12,6 +12,10 @@ does, it says so here.
   writes. If such a connection now says it is disabled, give it an account with only `SELECT` (and
   `SHOW VIEW`), or switch off *Refuse this connection if its account can write* on the setup page
   (`requireReadOnlyGrants: false`), which keeps the old warning.
+- Connections take an optional `type` (default `mysql`; `mariadb` means the same). Nothing changes for
+  existing configs. Inside, everything that differs between databases and versions now goes through one
+  driver per database family and a table of version quirks, the groundwork for other databases. On MySQL
+  before 8.0.16 `explain_query` now returns the classic plan instead of failing on `FORMAT=TREE`.
 - Every connection's grants are checked, not only read-only ones. An account with `FILE`, `SUPER`,
   `PROCESS`, routine privileges, `EXECUTE`, `GRANT OPTION`, `CREATE USER` or `ALL PRIVILEGES` gets a warning
   in the log, and **Test** on the setup page shows badges for what the account can do.

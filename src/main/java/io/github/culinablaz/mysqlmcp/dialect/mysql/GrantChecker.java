@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.db;
+package io.github.culinablaz.mysqlmcp.dialect.mysql;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
@@ -12,11 +12,13 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import io.github.culinablaz.mysqlmcp.db.GrantReport;
+
 /**
  * Reads the effective grants of the connected account, including roles active in the session,
  * and sorts them into read-safe, extra and write-capable privileges.
  */
-public final class GrantChecker {
+final class GrantChecker {
 
     /** Privileges a read-only profile is expected to have. */
     private static final Set<String> READ_SAFE = Set.of("USAGE", "SELECT", "SHOW VIEW", "SHOW DATABASES",
@@ -38,9 +40,13 @@ public final class GrantChecker {
     private GrantChecker() {
     }
 
-    public static GrantReport check(Connection connection, ServerFlavor flavor) throws SQLException {
+    /**
+     * @param rolesNeedUsing whether active roles' privileges show only with {@code USING} ({@link
+     *     MySqlQuirk#ROLES_NEED_USING})
+     */
+    static GrantReport check(Connection connection, boolean rolesNeedUsing) throws SQLException {
         String sql = "SHOW GRANTS";
-        if (flavor == ServerFlavor.MYSQL) {
+        if (rolesNeedUsing) {
             // On MySQL, active roles add privileges that plain SHOW GRANTS does not list. MariaDB
             // already includes the current role's grants and has no USING clause.
             String roles;
@@ -61,7 +67,7 @@ public final class GrantChecker {
     }
 
     /** Classifies the privileges in {@code SHOW GRANTS} output lines. */
-    public static GrantReport analyze(List<String> grantLines) {
+    static GrantReport analyze(List<String> grantLines) {
         Set<String> write = new TreeSet<>();
         Set<String> extra = new TreeSet<>();
         Set<String> risky = new TreeSet<>();

@@ -1,30 +1,25 @@
 package io.github.culinablaz.mysqlmcp.ui;
 
 import java.sql.Connection;
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.TunnelCommand;
 import io.github.culinablaz.mysqlmcp.db.DataSourceFactory;
 import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
-import io.github.culinablaz.mysqlmcp.db.GrantChecker;
 import io.github.culinablaz.mysqlmcp.db.GrantReport;
-import io.github.culinablaz.mysqlmcp.db.ServerFlavor;
 import io.github.culinablaz.mysqlmcp.db.Tunnel;
+import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
+import io.github.culinablaz.mysqlmcp.dialect.Dialects;
+import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 
 /** "Test connection" in the UI: connects once and reports version, grants and databases. */
 final class ConnectionTester {
 
-    private static final Set<String> SYSTEM_SCHEMAS = Set.of("mysql", "sys", "information_schema",
-            "performance_schema");
     private static final java.time.Duration TUNNEL_START = java.time.Duration.ofSeconds(30);
 
     private ConnectionTester() {
@@ -58,24 +53,13 @@ final class ConnectionTester {
     private static Map<String, Object> test(ConnectionProfile profile, String password, int port) {
         Map<String, Object> out = new LinkedHashMap<>();
         try (Connection c = DataSourceFactory.connectDirectly(profile, password, port)) {
-            String version;
-            try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SELECT VERSION()")) {
-                version = rs.next() ? rs.getString(1) : "";
-            }
-            ServerFlavor flavor = ServerFlavor.fromVersion(version);
-            GrantReport grants = GrantChecker.check(c, flavor);
-            List<String> schemas = new ArrayList<>();
-            try (Statement s = c.createStatement(); ResultSet rs = s.executeQuery("SHOW DATABASES")) {
-                while (rs.next()) {
-                    String name = rs.getString(1);
-                    if (!SYSTEM_SCHEMAS.contains(name.toLowerCase(java.util.Locale.ROOT))) {
-                        schemas.add(name);
-                    }
-                }
-            }
+            DialectDriver driver = Dialects.of(profile);
+            ServerDialect dialect = driver.attach(driver.identify(c));
+            GrantReport grants = dialect.grants(c);
+            List<String> schemas = dialect.userSchemas(c);
             out.put("ok", true);
-            out.put("version", version);
-            out.put("product", flavor.product());
+            out.put("version", dialect.identity().versionText());
+            out.put("product", dialect.productName());
             out.put("writePrivileges", List.copyOf(grants.writePrivileges()));
             out.put("extraPrivileges", List.copyOf(grants.extraPrivileges()));
             out.put("riskyPrivileges", List.copyOf(grants.riskyPrivileges()));

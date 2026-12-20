@@ -24,7 +24,6 @@ import io.github.culinablaz.mysqlmcp.config.ConfigLoader;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.config.ServerConfig;
 import io.github.culinablaz.mysqlmcp.db.ConnectionRegistry;
-import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
 import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
 import io.github.culinablaz.mysqlmcp.tools.ToolContext;
 import io.github.culinablaz.mysqlmcp.tools.Tools;
@@ -54,7 +53,6 @@ final class LiveConfig implements AutoCloseable {
     private final Path file;
     private final ConnectionRegistry registry;
     private final SecretResolver secrets;
-    private final StatementClassifier classifier;
     private final ToolContext context;
     private final SetupService setup;
     private final McpSyncServer server;
@@ -81,12 +79,11 @@ final class LiveConfig implements AutoCloseable {
     private boolean recordFirstLoad;
 
     LiveConfig(Path file, ServerConfig running, ConnectionRegistry registry, SecretResolver secrets,
-            StatementClassifier classifier, ToolContext context, SetupService setup, McpSyncServer server,
+            ToolContext context, SetupService setup, McpSyncServer server,
             List<AbstractTool> tools, boolean recordFirstLoad) {
         this.file = file;
         this.registry = registry;
         this.secrets = secrets;
-        this.classifier = classifier;
         this.context = context;
         this.setup = setup;
         this.server = server;
@@ -154,7 +151,7 @@ final class LiveConfig implements AutoCloseable {
         ServerConfig config = guarded.config();
         running = config;
         seen = observe(text);
-        ConnectionRegistry.Update update = registry.update(config, secrets, classifier);
+        ConnectionRegistry.Update update = registry.update(config, secrets);
         context.notices().notLoaded(update.failed().keySet());
         setup.proposalsEnabled(config.setup().agentProposals());
         int toolChanges = applyTools(Tools.create(context));
