@@ -25,7 +25,7 @@
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
-    <mcp-sdk.version>2.1.0</mcp-sdk.version>
+    <mcp-sdk.version>2.2.1</mcp-sdk.version>
     <mysql-connector.version>26.10.0</mysql-connector.version>
     <hikaricp.version>7.1.0</hikaricp.version>
     <jsqlparser.version>5.4</jsqlparser.version>
