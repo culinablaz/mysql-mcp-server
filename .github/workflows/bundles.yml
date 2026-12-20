@@ -86,6 +86,7 @@ jobs:
       - name: Install the formula from these bundles
         run: |
           brew tap-new --no-git local/test
+          brew trust local/test
           sed "s|https://github.com/[^\"]*/releases/download/v[^/\"]*|file://$PWD/dist|" dist/mysql-mcp-server.rb \
             > "$(brew --repository local/test)/Formula/mysql-mcp-server.rb"
           deps="$(brew deps local/test/mysql-mcp-server)"
