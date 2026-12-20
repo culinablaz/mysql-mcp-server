@@ -55,7 +55,7 @@ jobs:
         run: |
           archive="$(ls target/bundle/mysql-mcp-server-*-${{ matrix.platform }}.${{ matrix.archive }})"
           mkdir smoke
-          if [ "${{ matrix.archive }}" = zip ]; then unzip -q "$archive" -d smoke; else tar -xzf "$archive" -C smoke; fi
+          if [ "${{ matrix.archive }}" = zip ]; then (cd smoke && jar -xf "../$archive"); else tar -xzf "$archive" -C smoke; fi
           home="$(echo smoke/mysql-mcp-server-*)"
           version="${home#smoke/mysql-mcp-server-}"
           launcher="$home/bin/mysql-mcp-server"
@@ -75,11 +75,14 @@ jobs:
 
       - name: It answers an MCP client
         run: |
-          printf '%s\n' \
-            '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
-            '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-            '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' \
-            | "$LAUNCHER" --config smoke/config.yaml > smoke/stdio.out
+          # A client keeps the pipe open while it waits for answers, so this does too before closing it.
+          {
+            printf '%s\n' \
+              '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+              '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+              '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+            sleep 5
+          } | "$LAUNCHER" --config smoke/config.yaml > smoke/stdio.out
           grep -q '"name":"mysql-mcp-server"' smoke/stdio.out
           grep -q '"name":"list_connections"' smoke/stdio.out
 
