@@ -7,6 +7,13 @@ does, it says so here.
 
 ### Changed
 
+- `mysql-mcp-server` run in a terminal opens the setup page; run by an editor, it is the MCP server as
+  before. `setup` and `serve` name the one you want, and `--ui` still works. Editors added from the setup
+  page now run `serve`; the Editors section marks ones added before as *update it*, though they keep
+  working as they are.
+- The setup page stops when you close its window, a few seconds later, for `--ui` and for the page the
+  agent opens. Before, it ran until you clicked Close or for 30 minutes. A change or proposal still waiting
+  for your answer when you close the window does not run, and the agent is told nobody answered.
 - **No Java to install.** Each release now has a bundle per system (macOS and Linux on arm64 and x64,
   Windows x64) that carries its own trimmed Java runtime. The Homebrew formula installs that bundle and has
   no dependencies, where it used to pull in `openjdk@21` and 27 libraries with it. After `brew upgrade`,

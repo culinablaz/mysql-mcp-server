@@ -47,10 +47,13 @@ class UiServerTest {
 
     @BeforeEach
     void start() throws IOException {
+        server = UiServer.start(newApi(), 0, Duration.ofMinutes(5), closed::countDown);
+    }
+
+    private UiApi newApi() {
         Path config = dir.resolve("config.yaml");
-        UiApi api = new UiApi(ConfigDocument.load(config), new SecretResolver(Map.of(), Duration.ofSeconds(5), w -> { }),
+        return new UiApi(ConfigDocument.load(config), new SecretResolver(Map.of(), Duration.ofSeconds(5), w -> { }),
                 new ClientSetup("java", "/x.jar", config, ClientSetupTest.host(dir.resolve("home"))));
-        server = UiServer.start(api, 0, Duration.ofMinutes(5), closed::countDown);
     }
 
     @AfterEach
@@ -301,5 +304,73 @@ class UiServerTest {
         assertThat(postJson("/api/shutdown", bearer(token), "{}").status()).isEqualTo(200);
         assertThat(closed.await(5, TimeUnit.SECONDS)).isTrue();
         assertThatThrownBy(() -> get("/", Map.of())).isInstanceOf(IOException.class);
+    }
+
+    // ---------------------------------------------------------------- lifetime
+
+    /** Replaces the server with one that stops {@code grace} after its last window closes. */
+    private void restart(Duration grace, CountDownLatch stopped) throws IOException {
+        server.close();
+        server = UiServer.start(newApi(), 0, Duration.ofMinutes(5), grace, Duration.ofMillis(100), stopped::countDown);
+    }
+
+    /** What the page does while its window is open: holds {@code /api/window} and reads its lines. */
+    private Socket openWindow(String token) throws IOException {
+        Socket socket = new Socket(InetAddress.getLoopbackAddress(), server.port());
+        socket.setSoTimeout(10_000);
+        String req = "GET /api/window HTTP/1.1\r\nHost: 127.0.0.1:" + server.port() + "\r\nAuthorization: Bearer "
+                + token + "\r\n\r\n";
+        socket.getOutputStream().write(req.getBytes(StandardCharsets.UTF_8));
+        socket.getOutputStream().flush();
+        assertThat(readUntil(socket.getInputStream(), "\r\n\r\n")).startsWith("HTTP/1.1 200");
+        readUntil(socket.getInputStream(), "\n");
+        return socket;
+    }
+
+    private static String readUntil(InputStream in, String end) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        while (!buffer.toString(StandardCharsets.UTF_8).endsWith(end)) {
+            int b = in.read();
+            if (b < 0) {
+                throw new IOException("The server closed the connection.");
+            }
+            buffer.write(b);
+        }
+        return buffer.toString(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void closingTheWindowStopsTheServer() throws Exception {
+        CountDownLatch stopped = new CountDownLatch(1);
+        restart(Duration.ofMillis(200), stopped);
+        Socket window = openWindow(signIn());
+        assertThat(stopped.await(1, TimeUnit.SECONDS)).as("running while the window is open").isFalse();
+        window.close();
+        assertThat(stopped.await(10, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void aReloadWithinTheGraceKeepsItRunning() throws Exception {
+        CountDownLatch stopped = new CountDownLatch(1);
+        restart(Duration.ofSeconds(2), stopped);
+        String token = signIn();
+        openWindow(token).close();
+        Socket reloaded = openWindow(token);
+        assertThat(stopped.await(3, TimeUnit.SECONDS)).isFalse();
+        reloaded.close();
+        assertThat(stopped.await(10, TimeUnit.SECONDS)).isTrue();
+    }
+
+    @Test
+    void aLinkNotOpenedYetWaitsForTheIdleTimeout() throws Exception {
+        CountDownLatch stopped = new CountDownLatch(1);
+        restart(Duration.ofMillis(100), stopped);
+        signIn();
+        assertThat(stopped.await(1, TimeUnit.SECONDS)).isFalse();
+    }
+
+    @Test
+    void theWindowRequestNeedsTheToken() throws IOException {
+        assertThat(get("/api/window", Map.of()).status()).isEqualTo(401);
     }
 }

@@ -6,11 +6,15 @@ editor, and what the agent can do for you.
 ## The setup page
 
 ```bash
-mysql-mcp-server --ui
+mysql-mcp-server
 ```
 
-(With a downloaded bundle instead of Homebrew, run `bin/mysql-mcp-server --ui` in the unpacked folder, or
-`bin\mysql-mcp-server.cmd --ui` on Windows. With the plain jar: `java -jar mysql-mcp-server.jar --ui`.)
+(With a downloaded bundle instead of Homebrew, run `bin/mysql-mcp-server` in the unpacked folder, or
+`bin\mysql-mcp-server.cmd` on Windows. With the plain jar: `java -jar mysql-mcp-server.jar setup`.)
+
+Run in a terminal with no command, it opens this page; run by an editor, whose stdin and stdout are
+pipes, it is the MCP server. `setup` and `serve` say which one you want, whoever runs it: editors added
+from the page run `serve`, and `--ui` still works as another name for `setup`.
 
 The page has a sidebar with three sections, plus a fourth while a change waits for you:
 
@@ -34,7 +38,8 @@ It writes the same `config.yaml` you can edit by hand ([configuration.md](config
 **Its own window.** When Chrome, Edge, Chromium or Brave is installed (Edge comes with Windows), the
 page opens in that browser's app mode: a small window of its own without tabs or an address bar.
 Otherwise it opens in a tab of your default browser. Set `BROWSER` to choose the command yourself.
-**Close setup** (bottom of the sidebar) stops the page and closes the window. `--no-browser` only prints the link;
+Closing the window stops the page a few seconds later (a reload keeps it running), and so does **Close
+setup** at the bottom of the sidebar. `--no-browser` only prints the link;
 `--ui-port <n>` picks the port.
 
 **Passwords.** "Save it on this computer" puts each password in its own file,
@@ -119,7 +124,7 @@ Installed with Homebrew, the entry is just the command and the config file:
   "mcpServers": {
     "mysql": {
       "command": "/opt/homebrew/bin/mysql-mcp-server",
-      "args": ["--config", "/path/to/.config/mysql-mcp-server/config.yaml"]
+      "args": ["serve", "--config", "/path/to/.config/mysql-mcp-server/config.yaml"]
     }
   }
 }
@@ -136,7 +141,7 @@ paths:
     "mysql": {
       "command": "/path/to/java",
       "args": ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
-               "-jar", "/path/to/mysql-mcp-server.jar",
+               "-jar", "/path/to/mysql-mcp-server.jar", "serve",
                "--config", "/path/to/.config/mysql-mcp-server/config.yaml"]
     }
   }
@@ -151,13 +156,13 @@ paths:
   ```toml
   [mcp_servers.mysql]
   command = "/path/to/java"
-  args = ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-jar", "/path/to/mysql-mcp-server.jar", "--config", "/path/to/config.yaml"]
+  args = ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-jar", "/path/to/mysql-mcp-server.jar", "serve", "--config", "/path/to/config.yaml"]
   ```
 
 - **Claude Code:**
 
   ```bash
-  claude mcp add -s user mysql -- java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -jar /path/to/mysql-mcp-server.jar --config /path/to/config.yaml
+  claude mcp add -s user mysql -- java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -jar /path/to/mysql-mcp-server.jar serve --config /path/to/config.yaml
   ```
 
 ## Let the agent help
@@ -165,7 +170,7 @@ paths:
 **Opening the page.** `open_setup` is always available, also before there is a config file: the
 server then starts without connections, offers only `list_connections`, `open_setup` and
 `propose_connection`, and gains the other tools as soon as you save a connection. On a machine without a browser (Linux without a
-graphical session), the tool says so and the agent asks you to run `--ui`.
+graphical session), the tool says so and the agent asks you to run `mysql-mcp-server` in a terminal.
 
 **Proposing a connection.** Unless you untick *Let the agent propose connections* under Settings
 (`setup.agentProposals: false`), `propose_connection` lets the agent fill in a connection for you:

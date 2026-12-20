@@ -21,12 +21,32 @@ class CliArgsTest {
     @Test
     void parsesSetupUiFlags() {
         CliArgs ui = CliArgs.parse(new String[] {"--ui", "--ui-port", "8765", "--no-browser", "--config", "/c.yaml"});
-        assertThat(ui).isEqualTo(new CliArgs("/c.yaml", false, false, false, true, 8765, false));
-        assertThat(CliArgs.parse(new String[] {"--ui"})).isEqualTo(new CliArgs(null, false, false, false, true, 0, true));
+        assertThat(ui).isEqualTo(new CliArgs("/c.yaml", false, false, false, true, false, 8765, false));
+        assertThat(CliArgs.parse(new String[] {"--ui"}))
+                .isEqualTo(new CliArgs(null, false, false, false, true, false, 0, true));
+        assertThat(CliArgs.parse(new String[] {"setup"})).isEqualTo(CliArgs.parse(new String[] {"--ui"}));
         assertThatThrownBy(() -> CliArgs.parse(new String[] {"--ui", "--check"})).hasMessageContaining("either");
         assertThatThrownBy(() -> CliArgs.parse(new String[] {"--ui-port"})).hasMessageContaining("port number");
         assertThatThrownBy(() -> CliArgs.parse(new String[] {"--ui-port", "x"})).hasMessageContaining("port number");
         assertThatThrownBy(() -> CliArgs.parse(new String[] {"--ui-port", "70000"})).hasMessageContaining("65535");
+    }
+
+    @Test
+    void aPersonInATerminalGetsTheSetupPageAndAnEditorGetsTheServer() {
+        CliArgs bare = CliArgs.parse(new String[] {"--config", "/c.yaml"});
+        assertThat(bare.setup(true)).isTrue();
+        assertThat(bare.setup(false)).isFalse();
+
+        CliArgs serve = CliArgs.parse(new String[] {"serve", "--config", "/c.yaml"});
+        assertThat(serve).isEqualTo(new CliArgs("/c.yaml", false, false, false, false, true, 0, true));
+        assertThat(serve.setup(true)).isFalse();
+
+        assertThat(CliArgs.parse(new String[] {"setup"}).setup(false)).isTrue();
+        for (String flag : new String[] {"--check", "--version", "--help"}) {
+            assertThat(CliArgs.parse(new String[] {flag}).setup(true)).as(flag).isFalse();
+        }
+        assertThatThrownBy(() -> CliArgs.parse(new String[] {"setup", "serve"})).hasMessageContaining("either");
+        assertThatThrownBy(() -> CliArgs.parse(new String[] {"serve", "--check"})).hasMessageContaining("either");
     }
 
     @Test

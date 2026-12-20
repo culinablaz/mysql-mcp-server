@@ -421,7 +421,7 @@ class ProposalTest {
 
         settings.put("agentProposals", true);
         api.saveSettings(settings);
-        assertThat(Files.readString(config)).as("the default is not written down").doesNotContain("setup");
+        assertThat(Files.readString(config)).as("the default is not written down").doesNotContainPattern("(?m)^setup:");
         assertThat(api.state()).containsEntry("agentProposals", true);
     }
 

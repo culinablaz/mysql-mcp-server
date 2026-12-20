@@ -174,9 +174,9 @@ class SetupServiceTest {
     void withoutABrowserTheAgentIsToldWhatToAsk() {
         SetupService s = setup(url -> false, Duration.ofSeconds(1));
         s.proposalsEnabled(true);
-        assertThatThrownBy(s::open).isInstanceOf(SetupHost.UnavailableException.class).hasMessageContaining("--ui");
+        assertThatThrownBy(s::open).isInstanceOf(SetupHost.UnavailableException.class).hasMessageContaining("mysql-mcp-server setup");
         assertThatThrownBy(() -> s.propose(new SetupHost.Proposal("a", "why", Map.of("host", "h", "user", "u")),
-                line -> { })).isInstanceOf(SetupHost.UnavailableException.class).hasMessageContaining("--ui");
+                line -> { })).isInstanceOf(SetupHost.UnavailableException.class).hasMessageContaining("mysql-mcp-server setup");
     }
 
     @Test

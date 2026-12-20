@@ -170,17 +170,17 @@ final class ClientSetup {
 
     List<String> args() {
         if (launcher) {
-            return List.of("--config", config.toString());
+            return List.of("serve", "--config", config.toString());
         }
         List<String> args = new ArrayList<>(JVM_FLAGS);
-        args.addAll(List.of("-jar", jar, "--config", config.toString()));
+        args.addAll(List.of("-jar", jar, "serve", "--config", config.toString()));
         return args;
     }
 
     /** The terminal command that opens the setup page for this config. */
     String setupCommand() {
         String run = launcher ? shell(command) : shell(command) + " -jar " + shell(jar);
-        return run + " --ui --config " + shell(config.toString());
+        return run + " setup --config " + shell(config.toString());
     }
 
     private List<Client> clients() {

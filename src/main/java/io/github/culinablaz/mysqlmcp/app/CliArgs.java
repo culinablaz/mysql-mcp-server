@@ -1,39 +1,51 @@
 package io.github.culinablaz.mysqlmcp.app;
 
 /**
- * Command-line flags.
+ * Command-line arguments.
  *
  * @param config path given with {@code --config}, or {@code null} for the default location
  * @param version print the version and exit
  * @param help print usage and exit
  * @param check validate the config, connect to every profile, report, and exit
- * @param ui start the local setup UI instead of the MCP server
+ * @param ui {@code setup} (or {@code --ui}): start the local setup UI instead of the MCP server
+ * @param serve {@code serve}: run the MCP server even in a terminal
  * @param uiPort port for the setup UI (0 picks a free one)
- * @param openBrowser whether {@code --ui} opens the browser
+ * @param openBrowser whether the setup UI opens the browser
  */
-public record CliArgs(String config, boolean version, boolean help, boolean check, boolean ui, int uiPort,
-        boolean openBrowser) {
+public record CliArgs(String config, boolean version, boolean help, boolean check, boolean ui, boolean serve,
+        int uiPort, boolean openBrowser) {
 
     public CliArgs(String config, boolean version, boolean help, boolean check) {
-        this(config, version, help, check, false, 0, true);
+        this(config, version, help, check, false, false, 0, true);
     }
 
     public static final String USAGE = """
-            Usage: mysql-mcp-server [--config <file>] [--check | --ui] [--version] [--help]
+            Usage: mysql-mcp-server [setup | serve] [--config <file>] [--check] [--version] [--help]
 
-            Runs an MCP server on stdin/stdout that gives MCP clients guarded access to MySQL and MariaDB.
+            Gives AI agents (MCP clients) guarded access to MySQL and MariaDB.
 
+              setup            Open the setup page in your browser to manage connections, passwords
+                               and editors (127.0.0.1 only; stops when you close its window). With no
+                               command, running it in a terminal does this. --ui does the same.
+              serve            Run the MCP server on stdin/stdout. Editors run this. With no command,
+                               it is what happens when stdin and stdout are not a terminal.
               --config <file>  Connection profiles (default: ~/.config/mysql-mcp-server/config.yaml,
                                or $XDG_CONFIG_HOME/mysql-mcp-server/config.yaml)
               --check          Load the config, resolve secrets, connect to every profile, check its
                                grants, print a report to stderr and exit (0 = all good)
-              --ui             Open the local setup UI in your browser to manage connections and
-                               passwords (127.0.0.1 only; stops when you close it)
-              --ui-port <n>    Port for --ui (default: a free one)
-              --no-browser     With --ui, only print the link
+              --ui-port <n>    Port for the setup page (default: a free one)
+              --no-browser     With setup, only print the link
               --version        Print the version and exit
               --help           Print this help and exit
             """;
+
+    /**
+     * Whether to open the setup page: asked for, or no command was given and a person runs it in a
+     * terminal (an editor runs it with pipes).
+     */
+    public boolean setup(boolean terminal) {
+        return ui || (terminal && !serve && !check && !version && !help);
+    }
 
     public static CliArgs parse(String[] args) {
         String config = null;
@@ -41,6 +53,7 @@ public record CliArgs(String config, boolean version, boolean help, boolean chec
         boolean help = false;
         boolean check = false;
         boolean ui = false;
+        boolean serve = false;
         int uiPort = 0;
         boolean openBrowser = true;
         for (int i = 0; i < args.length; i++) {
@@ -49,7 +62,8 @@ public record CliArgs(String config, boolean version, boolean help, boolean chec
                 case "--version", "-V" -> version = true;
                 case "--help", "-h" -> help = true;
                 case "--check" -> check = true;
-                case "--ui" -> ui = true;
+                case "setup", "--ui" -> ui = true;
+                case "serve" -> serve = true;
                 case "--no-browser" -> openBrowser = false;
                 case "--ui-port" -> {
                     if (i + 1 >= args.length) {
@@ -82,9 +96,15 @@ public record CliArgs(String config, boolean version, boolean help, boolean chec
                 }
             }
         }
-        if (ui && check) {
-            throw new IllegalArgumentException("use either --ui or --check");
+        if (ui && serve) {
+            throw new IllegalArgumentException("use either setup or serve");
         }
-        return new CliArgs(config, version, help, check, ui, uiPort, openBrowser);
+        if (ui && check) {
+            throw new IllegalArgumentException("use either setup or --check");
+        }
+        if (serve && check) {
+            throw new IllegalArgumentException("use either serve or --check");
+        }
+        return new CliArgs(config, version, help, check, ui, serve, uiPort, openBrowser);
     }
 }

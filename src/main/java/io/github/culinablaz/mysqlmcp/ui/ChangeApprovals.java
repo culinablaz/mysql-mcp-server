@@ -22,7 +22,8 @@ final class ChangeApprovals {
     /**
      * How a change ended.
      *
-     * @param status {@code approved}, {@code rejected}, {@code expired} or {@code withdrawn}
+     * @param status {@code approved}, {@code rejected}, {@code expired}, {@code withdrawn} or
+     *     {@code dismissed} (the window was closed without an answer)
      * @param note what the user wrote to the agent, or {@code null}
      */
     record Decision(String status, String note) {

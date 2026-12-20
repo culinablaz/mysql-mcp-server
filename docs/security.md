@@ -214,7 +214,9 @@ Only you, on this computer, can use it:
   foreign `Origin`s are refused (stops other websites), and changes must be JSON.
 - A strict Content-Security-Policy allows only the page's own script and styles.
 - No response ever contains a saved password.
-- It stops when you click Close, press Ctrl+C, or leave it idle for 30 minutes.
+- It lives as long as its window: a few seconds after you close the window (or click Close, or press
+  Ctrl+C) it stops. A link that is never opened stops it after 30 minutes. A change or proposal still
+  waiting when the window closes does not run, and the agent is told nobody answered.
 
 **The agent never gets the link.** When the agent opens the page (`open_setup`, or a proposal), the
 server opens the browser itself with a fresh one-time code and never logs it or returns it, so the

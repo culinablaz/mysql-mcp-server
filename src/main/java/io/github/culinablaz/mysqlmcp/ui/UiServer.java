@@ -44,7 +44,9 @@ import tools.jackson.databind.json.JsonMapper;
  *   <li>The Host header must name 127.0.0.1 or localhost with this port, which defeats DNS
  *       rebinding, and a foreign Origin is refused, which stops other websites from calling it.</li>
  *   <li>A strict Content-Security-Policy allows only this server's own scripts and styles.</li>
- *   <li>It shuts down when you click Close, or after a period without requests.</li>
+ *   <li>It lives as long as its window: each open page holds one request open, and a few seconds after
+ *       the last one ends (the window was closed) the server stops. A link that is never opened, or a
+ *       page left without a window, stops it after a period without requests.</li>
  * </ul>
  */
 public final class UiServer implements AutoCloseable {
@@ -55,6 +57,10 @@ public final class UiServer implements AutoCloseable {
     };
     private static final int MAX_BODY = 256 * 1024;
     private static final Duration CODE_LIFETIME = Duration.ofMinutes(10);
+    /** How long the server waits for a window to come back (a reload) before it stops. */
+    static final Duration WINDOW_GRACE = Duration.ofSeconds(10);
+    /** How often an open window's request gets a line, which is how a closed window shows up. */
+    static final Duration WINDOW_PING = Duration.ofSeconds(2);
     private static final Map<String, String> STATIC = Map.of(
             "/", "index.html",
             "/index.html", "index.html",
@@ -83,11 +89,20 @@ public final class UiServer implements AutoCloseable {
     private final Map<String, Instant> launchCodes = new LinkedHashMap<>();
     private final String firstUrl;
     private final AtomicLong lastActivity = new AtomicLong(System.nanoTime());
+    /** Pages holding {@code /api/window} open. */
+    private final AtomicInteger windows = new AtomicInteger();
+    /** When the last window went away. */
+    private final AtomicLong windowGoneAt = new AtomicLong(System.nanoTime());
+    /** A link was handed out and no window has opened since, so the idle timeout applies, not the grace. */
+    private volatile boolean awaitingWindow = true;
+    private final Duration ping;
     private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
     private final Runnable onClose;
 
-    private UiServer(HttpServer http, ExecutorService workers, UiApi api, Duration idleTimeout, Runnable onClose) {
+    private UiServer(HttpServer http, ExecutorService workers, UiApi api, Duration idleTimeout, Duration grace,
+            Duration ping, Runnable onClose) {
         this.http = http;
+        this.ping = ping;
         this.workers = workers;
         this.api = api;
         this.onClose = onClose;
@@ -98,21 +113,41 @@ public final class UiServer implements AutoCloseable {
         this.firstUrl = newLaunchUrl(null);
         this.idleWatch = Executors.newSingleThreadScheduledExecutor(daemon("ui-idle"));
         long idleNanos = idleTimeout.toNanos();
+        long graceNanos = grace.toNanos();
         idleWatch.scheduleAtFixedRate(() -> {
-            if (System.nanoTime() - lastActivity.get() > idleNanos) {
-                LOG.info("Setup UI idle for {} minutes; stopping it.", idleTimeout.toMinutes());
+            if (windows.get() > 0) {
+                return;
+            }
+            long now = System.nanoTime();
+            if (awaitingWindow) {
+                if (now - lastActivity.get() > idleNanos) {
+                    LOG.info("Setup UI idle for {} minutes; stopping it.", idleTimeout.toMinutes());
+                    close();
+                }
+            } else if (now - windowGoneAt.get() > graceNanos) {
+                LOG.info("The setup window was closed; stopping the setup UI.");
                 close();
             }
-        }, 30, 30, TimeUnit.SECONDS);
+        }, ping.toMillis(), ping.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     /** Starts the UI on 127.0.0.1 ({@code port} 0 picks a free one). */
     public static UiServer start(UiApi api, int port, Duration idleTimeout, Runnable onClose) throws IOException {
+        return start(api, port, idleTimeout, WINDOW_GRACE, WINDOW_PING, onClose);
+    }
+
+    /**
+     * @param grace how long after the last window closes the server stops
+     * @param ping how often an open window gets a line, and how often the server checks
+     */
+    static UiServer start(UiApi api, int port, Duration idleTimeout, Duration grace, Duration ping, Runnable onClose)
+            throws IOException {
         InetAddress loopback = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
         HttpServer http = HttpServer.create(new InetSocketAddress(loopback, port), 0);
-        ExecutorService workers = Executors.newFixedThreadPool(4, daemon("ui-http"));
+        // Virtual threads: every open window holds one request for as long as it is open.
+        ExecutorService workers = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("ui-http-", 1).factory());
         http.setExecutor(workers);
-        UiServer server = new UiServer(http, workers, api, idleTimeout, onClose);
+        UiServer server = new UiServer(http, workers, api, idleTimeout, grace, ping, onClose);
         http.createContext("/", server::handle);
         http.start();
         return server;
@@ -133,6 +168,9 @@ public final class UiServer implements AutoCloseable {
         launchCodes.values().removeIf(expires -> now.isAfter(expires));
         String code = randomToken(24);
         launchCodes.put(code, now.plus(CODE_LIFETIME));
+        // A window is on its way: give it the idle timeout to open, not the few seconds a reload gets.
+        awaitingWindow = true;
+        lastActivity.set(System.nanoTime());
         return "http://127.0.0.1:" + port + "/#code=" + code + (extra == null ? "" : "&" + extra);
     }
 
@@ -202,7 +240,7 @@ public final class UiServer implements AutoCloseable {
             }
             if (!authorized(ex)) {
                 sendJson(ex, 401, Map.of("error", "This page is not signed in. Open the setup page again: run "
-                        + "--ui, or ask your agent to open it."));
+                        + "mysql-mcp-server, or ask your agent to open it."));
                 return;
             }
             route(ex, method, path);
@@ -245,6 +283,9 @@ public final class UiServer implements AutoCloseable {
                         false, body(ex));
             } else if (method.equals("POST") && path.startsWith("/api/editors/")) {
                 result = api.editor(path.substring("/api/editors/".length()), body(ex));
+            } else if (method.equals("GET") && path.equals("/api/window")) {
+                holdWindow(ex);
+                return;
             } else if (method.equals("POST") && path.equals("/api/shutdown")) {
                 sendJson(ex, 200, Map.of("stopped", true));
                 Thread.ofVirtual().start(this::close);
@@ -259,6 +300,32 @@ public final class UiServer implements AutoCloseable {
                     : Map.of("error", e.getMessage()));
         } catch (JacksonException e) {
             sendJson(ex, 400, Map.of("error", "The request was not valid JSON."));
+        }
+    }
+
+    /**
+     * Holds the request open while the page's window is open, writing a line every {@link #ping}: once the
+     * window is closed the write fails, and the server stops after the grace unless another window holds on.
+     */
+    private void holdWindow(HttpExchange ex) throws IOException {
+        ex.getResponseHeaders().set("Content-Type", "text/plain; charset=utf-8");
+        ex.sendResponseHeaders(200, 0);
+        windows.incrementAndGet();
+        awaitingWindow = false;
+        try (OutputStream os = ex.getResponseBody()) {
+            while (!closed.get()) {
+                os.write('\n');
+                os.flush();
+                Thread.sleep(ping);
+            }
+        } catch (IOException e) {
+            // The window went away.
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } finally {
+            // In this order, so the idle watch never sees no window with an old time.
+            windowGoneAt.set(System.nanoTime());
+            windows.decrementAndGet();
         }
     }
 
@@ -288,7 +355,7 @@ public final class UiServer implements AutoCloseable {
         }
         if (!valid) {
             sendJson(ex, 401, Map.of("error", "This link was already used or has expired. Open the setup page "
-                    + "again: run --ui, or ask your agent to open it."));
+                    + "again: run mysql-mcp-server, or ask your agent to open it."));
             return;
         }
         sendJson(ex, 200, Map.of("token", sessionToken));
