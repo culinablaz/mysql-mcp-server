@@ -88,7 +88,9 @@ binds it as a `ServerDialect`, with the flags its quirk table sets for that vers
 - **stdout belongs to the protocol.** Never write to `System.out` (Main redirects it to stderr, but do not rely on
   that). Log through SLF4J; logs go to stderr. `StdioEndToEndIT` fails if stdout carries anything but JSON-RPC.
 - **Every new statement type or SQL rule comes with tests** in `StatementPolicyCorpusTest` (accepted and rejected
-  cases), and in `ReadPathIT`/`WritePathIT` when it touches the database. Changes to `schemas`/`denyTableData`
+  cases), and in `ReadPathIT`/`WritePathIT` when it touches the database. `ServerOracleIT` runs every accepted
+  read and write of that corpus, and mutants of them, on the real servers and compares the policy's reading with
+  the server's own (statement kind and digest); a lexer rule gets a probe there (`LEXER_PROBES`). Changes to `schemas`/`denyTableData`
   handling come with cases in `DataReachTest`; changes to masked columns (`MaskedColumns`) with cases in
   `StatementPolicyCorpusTest`.
 - **Table names are the union** of JSqlParser's finder and `TableScan`. Never drop the scan to make a statement

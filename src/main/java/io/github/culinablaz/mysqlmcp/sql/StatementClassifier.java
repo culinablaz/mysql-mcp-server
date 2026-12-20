@@ -616,9 +616,10 @@ public final class StatementClassifier {
 
     /**
      * The text JSqlParser sees: comments gone, strings replaced by {@code 's'}, and a space wherever
-     * two tokens would otherwise form a comment opener such as {@code --}.
+     * two tokens would otherwise form a comment opener such as {@code --}. {@code ServerOracleIT} checks on
+     * the real servers that this text is the same statement to them as the original.
      */
-    static String placeholderSql(List<Token> tokens) {
+    public static String placeholderSql(List<Token> tokens) {
         return placeholderSql(tokens, Set.of(), null);
     }
 

@@ -19,7 +19,7 @@ import io.github.culinablaz.mysqlmcp.config.AccessLevel;
  * case must be rejected by the policy without touching a database. Accepted cases guard against
  * the policy becoming so strict that ordinary queries fail.
  */
-class StatementPolicyCorpusTest {
+public class StatementPolicyCorpusTest {
 
     private final StatementClassifier classifier = new StatementClassifier();
     private final SqlPolicy readOnly = new SqlPolicy(classifier, TestProfiles.readOnly("ro"));
@@ -185,7 +185,8 @@ class StatementPolicyCorpusTest {
                 .hasMessageContaining(reason);
     }
 
-    static Stream<Arguments> acceptedByRunQuery() {
+    /** Also the statements {@code ServerOracleIT} checks against the real servers. */
+    public static Stream<Arguments> acceptedByRunQuery() {
         return Stream.of(
                 Arguments.of("SELECT 1", "SELECT"),
                 Arguments.of("select * from t where id = 1", "SELECT"),
@@ -328,7 +329,7 @@ class StatementPolicyCorpusTest {
         assertThat(readOnly.check("  SELECT 1 ; -- done", Tier.READ).sql()).isEqualTo("  SELECT 1");
     }
 
-    static Stream<Arguments> acceptedByExecuteWrite() {
+    public static Stream<Arguments> acceptedByExecuteWrite() {
         return Stream.of(
                 Arguments.of("INSERT INTO t (a) VALUES (1)", "INSERT"),
                 Arguments.of("INSERT INTO t (a) VALUES (1) ON DUPLICATE KEY UPDATE a = 2", "INSERT"),
