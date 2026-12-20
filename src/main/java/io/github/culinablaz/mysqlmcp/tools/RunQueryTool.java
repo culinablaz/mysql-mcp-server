@@ -47,8 +47,8 @@ public final class RunQueryTool extends AbstractTool {
                                 10_000)),
                         Schemas.readRequired(connections, "sql")))
                 .title("Run read-only query")
-                .description("Run one read-only SQL statement. Always add LIMIT. Rows come back as arrays in "
-                        + "column order; BIGINT and DECIMAL as strings.")
+                .description("Run one read-only SQL query (SELECT, SHOW, ...) on a MySQL or MariaDB database. "
+                        + "Always add LIMIT. Rows come back as arrays in column order; BIGINT and DECIMAL as strings.")
                 .annotations(READ_ONLY)
                 .build();
     }

@@ -261,10 +261,12 @@ public final class ConfigLoader {
                 optInt(node, "maxRows", path, base.maxRows(), 1, 10_000),
                 optInt(node, "maxCellChars", path, base.maxCellChars(), 10, 1_000_000),
                 optInt(node, "maxResponseKb", path, base.maxResponseKb(), 1, 10_240),
-                optInt(node, "queryTimeoutSeconds", path, base.queryTimeoutSeconds(), 1, 3_600),
+                optInt(node, "queryTimeoutSeconds", path, base.queryTimeoutSeconds(), 1,
+                        Limits.MAX_QUERY_TIMEOUT_SECONDS),
                 optInt(node, "lockWaitTimeoutSeconds", path, base.lockWaitTimeoutSeconds(), 1, 3_600),
                 optInt(node, "maxAffectedRows", path, base.maxAffectedRows(), 1, 10_000_000),
-                optInt(node, "maxApprovedQueryTimeoutSeconds", path, base.maxApprovedQueryTimeoutSeconds(), 0, 3_600));
+                optInt(node, "maxApprovedQueryTimeoutSeconds", path, base.maxApprovedQueryTimeoutSeconds(), 0,
+                        Limits.MAX_QUERY_TIMEOUT_SECONDS));
     }
 
     private static AuditConfig audit(JsonNode node) throws ConfigException {

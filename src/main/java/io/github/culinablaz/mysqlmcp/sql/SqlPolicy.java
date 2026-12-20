@@ -165,6 +165,10 @@ public final class SqlPolicy {
         MaskedColumns.check(statement, masks, connection);
     }
 
+    /** Ends a refusal the agent can only get past by asking the user to change the connection. */
+    private static final String ONLY_USER = " If the task needs it, tell the user: only they can change a connection's "
+            + "settings, in the setup page.";
+
     private void checkTier(Classification c, Tier toolTier) throws SqlRejectedException {
         Tier tier = c.kind().tier();
         if (tier == toolTier) {
@@ -174,9 +178,9 @@ public final class SqlPolicy {
         String hint = switch (tier) {
             case READ -> "Use run_query.";
             case WRITE -> access.allowsWrites() ? "Use execute_write."
-                    : "Connection '" + connection + "' is read-only, so it does not accept writes.";
+                    : "Connection '" + connection + "' is read-only, so it does not accept writes." + ONLY_USER;
             case DDL -> access.allowsDdl() ? "Use execute_ddl."
-                    : "Connection '" + connection + "' does not allow DDL (access: " + access + ").";
+                    : "Connection '" + connection + "' does not allow DDL (access: " + access + ")." + ONLY_USER;
         };
         String tool = switch (toolTier) {
             case READ -> "run_query only runs reads (SELECT, WITH ... SELECT, TABLE, VALUES, SHOW, DESCRIBE, EXPLAIN)";
@@ -189,20 +193,23 @@ public final class SqlPolicy {
     private void checkAccess(Classification c) throws SqlRejectedException {
         Tier tier = c.kind().tier();
         if (tier == Tier.WRITE && !access.allowsWrites()) {
-            throw new SqlRejectedException("Connection '" + connection + "' is read-only, so it does not accept writes.");
+            throw new SqlRejectedException("Connection '" + connection + "' is read-only, so it does not accept writes."
+                    + ONLY_USER);
         }
         if (tier == Tier.DDL && !access.allowsDdl()) {
-            throw new SqlRejectedException("Connection '" + connection + "' does not allow DDL (access: " + access + ").");
+            throw new SqlRejectedException("Connection '" + connection + "' does not allow DDL (access: " + access + ")."
+                    + ONLY_USER);
         }
         if (c.kind() == StatementKind.CALL && !allowCall) {
-            throw new SqlRejectedException("CALL is not enabled for connection '" + connection + "'.");
+            throw new SqlRejectedException("CALL is not enabled for connection '" + connection + "'." + ONLY_USER);
         }
         if (c.dropsData() && !allowDrop) {
             String what = c.kind() == StatementKind.CREATE_TABLE || c.kind() == StatementKind.CREATE_INDEX
                     ? "CREATE OR REPLACE drops the existing " + (c.kind() == StatementKind.CREATE_TABLE ? "table" : "index")
                             + " first"
                     : c.label() + " can destroy data";
-            throw new SqlRejectedException(what + ", which needs allowDrop: true on connection '" + connection + "'.");
+            throw new SqlRejectedException(what + ", which needs allowDrop: true on connection '" + connection + "'."
+                    + ONLY_USER);
         }
     }
 

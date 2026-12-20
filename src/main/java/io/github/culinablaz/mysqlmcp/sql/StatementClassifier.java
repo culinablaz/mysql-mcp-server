@@ -390,11 +390,11 @@ public final class StatementClassifier {
 
     private static SqlRejectedException temporaryTables() {
         return new SqlRejectedException("Temporary tables are not allowed: they would outlive the call on a pooled "
-                + "connection.");
+                + "connection. Use a CTE (WITH) or a derived table instead.");
     }
 
     private static SqlRejectedException definer() {
-        return new SqlRejectedException("DEFINER clauses are not allowed.");
+        return new SqlRejectedException("DEFINER clauses are not allowed. Remove the DEFINER clause.");
     }
 
     private static String wordAt(List<Token> tokens, int i) {
@@ -410,7 +410,8 @@ public final class StatementClassifier {
         for (int i = 0; i < tokens.size(); i++) {
             Token t = tokens.get(i);
             if (t.isOperator(":=")) {
-                throw new SqlRejectedException("Assignments with := are not allowed: they change session state.");
+                throw new SqlRejectedException("Assignments with := are not allowed: they change session state. "
+                        + "Use a CTE or a window function instead.");
             }
             // MySQL resolves `SLEEP`(1), and "SLEEP"(1) under ANSI_QUOTES, to the built-in function,
             // so quoted names are checked too.

@@ -157,7 +157,12 @@ paths:
   [mcp_servers.mysql]
   command = "/path/to/java"
   args = ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-jar", "/path/to/mysql-mcp-server.jar", "serve", "--config", "/path/to/config.yaml"]
+  startup_timeout_sec = 30
+  tool_timeout_sec = 3960
   ```
+
+  Codex otherwise stops waiting for a call after 60 seconds, which would cut off a change waiting for
+  your approval or a longer run you approved. The server bounds every call itself.
 
 - **Claude Code:**
 

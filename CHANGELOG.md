@@ -7,6 +7,13 @@ does, it says so here.
 
 ### Changed
 
+- The Codex entry the setup page writes now sets `tool_timeout_sec` and `startup_timeout_sec`. Codex
+  stopped waiting after 60 seconds, which cut off a change waiting for your approval. The Editors section
+  marks Codex entries added before as *update it*.
+- The server instructions lead with how to find and query tables, so clients that read only their start
+  (Codex reads 512 characters) get the important part. Refusals that only a connection setting can lift
+  now say that the user changes it in the setup page, and a few others say what to write instead.
+
 - Connections take an optional `type` (default `mysql`; `mariadb` means the same). Nothing changes for
   existing configs. Inside, everything that differs between databases and versions now goes through one
   driver per database family and a table of version quirks, the groundwork for other databases. On MySQL
