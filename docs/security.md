@@ -110,8 +110,22 @@ time, so a statement may not name a masked column anywhere except as the column 
 `SELECT`; inside a subquery, CTE, `UNION`, view or `INSERT ... SELECT` it is refused, as are
 `ORDER BY 2` next to `*` and `NATURAL JOIN`, which use columns without naming them.
 `describe_table` and `search_objects` mark masked columns, and `list_connections` lists the blocked
-tables and masks. Masks are best effort: a view the account can read may still expose the value
-under another name.
+tables and masks.
+
+A masked value must not come back by another road either. The server's own error messages quote row
+values (`Duplicate entry '1-secret-token' for key ...` after an `UPDATE` of another column of that
+key, `Incorrect integer value: 'secret-token'` after `ALTER TABLE ... MODIFY token INT`), so on a
+connection with masks those values are replaced by `***` in errors and warnings, whichever column
+they come from. `ALTER TABLE ... RENAME COLUMN` and `CHANGE` are refused when the new name would no
+longer be masked.
+
+Masks are best effort. A view the account can read may still expose the value under another name.
+And a mask cannot hide whether a write went through: where a unique key covers a masked column, an
+agent that may write learns from the duplicate-key error whether the exact value it tried to insert
+already exists (a `dry_run` tells it without changing anything). That confirms a guess, one value per
+call, and never shows a stored value; it matters for values that can be guessed, such as an email
+address, and not for tokens or hashes. If that is too much, leave `INSERT` and `UPDATE` on that table
+out of the account's grants.
 
 There is no built-in list of masks. Which names hold secrets differs from one database to the next
 (`*pin*` masks `voucher_pin` but also `shipping_fee`), so each connection's masks are its own, and the

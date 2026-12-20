@@ -8,6 +8,9 @@ import java.sql.SQLException;
 import java.sql.SQLNonTransientConnectionException;
 import java.sql.SQLTimeoutException;
 import java.sql.SQLTransientConnectionException;
+import java.util.List;
+import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import javax.net.ssl.SSLException;
@@ -25,6 +28,23 @@ public final class ErrorMessages {
     private static final Pattern JDBC_URL = Pattern.compile("jdbc:[a-z]+://\\S+", Pattern.CASE_INSENSITIVE);
     private static final Pattern CLIENT_HOST = Pattern.compile("Host '[^'\\n]*'");
     private static final int MAX_LENGTH = 600;
+
+    /**
+     * Server messages that quote a value from a row: a duplicate key, a value that does not convert. The value
+     * runs to the last quote before the words that follow it, so a quote inside it does not end it early.
+     */
+    private static final List<Pattern> QUOTED_VALUES = List.of(
+            Pattern.compile("(Duplicate entry )'.*'( for key)", Pattern.DOTALL),
+            Pattern.compile("(value: )'.*'( for (?:column|function) )", Pattern.DOTALL),
+            Pattern.compile("(value: )'.*'()$", Pattern.DOTALL),
+            Pattern.compile("(Illegal \\S+ )'.*'( value found)", Pattern.DOTALL),
+            Pattern.compile("(character string: )'.*'()", Pattern.DOTALL),
+            Pattern.compile("(illegal value )'.*'( when converting)", Pattern.DOTALL));
+    /**
+     * The errors behind those messages (duplicate entry, incorrect, truncated or illegal value, invalid
+     * character string), for a server that words them another way, such as in another language.
+     */
+    private static final Set<Integer> QUOTES_A_VALUE = Set.of(1062, 1586, 1292, 1300, 1366, 1367, 1411, 1525, 1918);
 
     private ErrorMessages() {
     }
@@ -59,7 +79,7 @@ public final class ErrorMessages {
         } else if (known != null) {
             message = known;
         } else {
-            message = scrub(e.getMessage(), profile);
+            message = scrub(e.getMessage(), code, profile);
         }
         String state = e.getSQLState() == null ? "" : ", SQLSTATE " + e.getSQLState();
         return code == 0 && state.isEmpty() ? message : "Error " + code + state + ": " + message;
@@ -99,12 +119,23 @@ public final class ErrorMessages {
         return t == null ? "unknown error" : t.getClass().getSimpleName();
     }
 
-    /** Removes accounts, client hosts, URLs and the profile's host from a server message. */
+    /** {@link #scrub(String, int, ConnectionProfile)} for a message with no error code. */
     public static String scrub(String message, ConnectionProfile profile) {
+        return scrub(message, 0, profile);
+    }
+
+    /**
+     * Removes accounts, client hosts, URLs and the profile's host from a server message, and on a connection
+     * with masked columns the row values the server quotes in it.
+     */
+    public static String scrub(String message, int code, ConnectionProfile profile) {
         if (message == null || message.isBlank()) {
             return "unknown error";
         }
         String m = message.strip();
+        if (!profile.maskColumns().isEmpty()) {
+            m = hideValues(m, code);
+        }
         int newline = m.indexOf('\n');
         if (newline > 0) {
             m = m.substring(0, newline).strip();
@@ -118,6 +149,29 @@ public final class ErrorMessages {
         }
         if (m.length() > MAX_LENGTH) {
             m = m.substring(0, MAX_LENGTH) + "...";
+        }
+        return m;
+    }
+
+    /**
+     * A server message without the values it quotes. The server names the value that broke a unique key or
+     * did not convert, and that can be a stored value of a masked column the statement never named:
+     * {@code UPDATE t SET grp = 1} on a key over {@code (grp, token)}, or {@code ALTER TABLE t MODIFY token INT}.
+     * Which column a quoted value comes from cannot be told from the message, so with masks none is shown.
+     */
+    static String hideValues(String message, int code) {
+        String m = message;
+        boolean hidden = false;
+        for (Pattern p : QUOTED_VALUES) {
+            Matcher matcher = p.matcher(m);
+            if (matcher.find()) {
+                m = matcher.replaceFirst("$1'***'$2");
+                hidden = true;
+            }
+        }
+        if (!hidden && QUOTES_A_VALUE.contains(code)) {
+            return "The server refused a value (a duplicate key, or a value that does not fit the column). Its "
+                    + "message is not shown: it quotes the value, and this connection masks columns.";
         }
         return m;
     }

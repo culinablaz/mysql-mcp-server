@@ -78,6 +78,103 @@ class WritePathIT {
         }
     }
 
+    /**
+     * Ways a masked value could come back without the statement reading its column. The server's errors quote
+     * row values (a duplicate key, a value that does not convert), a dry run shows rows, and a rename would
+     * move the column out from under its mask. Each one shows the value on a connection without masks, and
+     * none does with the mask.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void maskedValuesDoNotComeBackThroughErrorsPreviewsOrRenames(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS app.m_pairs");
+            s.execute("CREATE TABLE app.m_pairs (id INT PRIMARY KEY, token VARCHAR(100), grp INT, "
+                    + "UNIQUE KEY uq_grp_token (grp, token))");
+            s.execute("INSERT INTO app.m_pairs VALUES (1, 'secret-token', 1), (2, 'secret-token', 2)");
+        }
+        ProfileRuntime open = server.runtime(server.profile("open", "mcp_rw", "rw_pw", AccessLevel.DDL).build(),
+                "rw_pw");
+        ProfileRuntime masked = server.runtime(server.profile("masked", "mcp_rw", "rw_pw", AccessLevel.DDL)
+                .maskColumns("token").build(), "rw_pw");
+        // Statements that fail on the server with an error that quotes the stored token.
+        List<List<String>> failing = List.of(
+                List.of("execute_write", "UPDATE m_pairs SET grp = 1 WHERE id = 2"),
+                List.of("execute_ddl", "ALTER TABLE m_pairs MODIFY token INT"),
+                List.of("execute_ddl", "ALTER TABLE m_pairs ADD UNIQUE KEY uq_token (token)"),
+                List.of("execute_ddl", "CREATE UNIQUE INDEX uq_token ON m_pairs (token)"));
+        try (ToolHarness tools = new ToolHarness(open, masked)) {
+            for (List<String> call : failing) {
+                String sql = call.get(1);
+                CallToolResult shown = tools.call(call.get(0), "connection", "open", "sql", sql);
+                assertThat(shown.isError()).as(sql).isTrue();
+                assertThat(text(shown)).as(sql).contains("secret-token");
+                CallToolResult hidden = tools.call(call.get(0), "connection", "masked", "sql", sql);
+                assertThat(hidden.isError()).as(sql).isTrue();
+                assertThat(text(hidden)).as(sql).contains("'***'").doesNotContain("secret-token");
+            }
+            // A dry run fails the same way, and one that works shows the rows with the column masked.
+            assertThat(text(tools.call("execute_write", "connection", "masked", "sql",
+                    "UPDATE m_pairs SET grp = 1 WHERE id = 2", "dry_run", true)))
+                    .contains("uq_grp_token").doesNotContain("secret-token");
+            CallToolResult preview = tools.call("execute_write", "connection", "masked", "sql",
+                    "UPDATE m_pairs SET grp = 7 WHERE id = 2", "dry_run", true);
+            assertThat(preview.isError()).as(text(preview)).isFalse();
+            assertThat(text(preview)).contains("***").doesNotContain("secret-token");
+
+            for (String rename : List.of("ALTER TABLE m_pairs RENAME COLUMN token TO plain_name",
+                    "ALTER TABLE m_pairs CHANGE token plain_name VARCHAR(100)",
+                    "ALTER TABLE m_pairs ADD COLUMN plain_name VARCHAR(100) DEFAULT (token)",
+                    "ALTER TABLE m_pairs ADD COLUMN plain_name VARCHAR(100) AS (token)")) {
+                CallToolResult refused = tools.call("execute_ddl", "connection", "masked", "sql", rename);
+                assertThat(refused.isError()).as(rename).isTrue();
+                assertThat(text(refused)).as(rename).contains("masked");
+            }
+            assertThat(text(tools.call("run_query", "connection", "masked", "sql", "SELECT * FROM m_pairs")))
+                    .contains("***").doesNotContain("secret-token", "plain_name");
+            // What the rename would have done, on the connection without masks.
+            assertThat(tools.call("execute_ddl", "connection", "open", "sql",
+                    "ALTER TABLE m_pairs RENAME COLUMN token TO plain_name").isError()).isFalse();
+            assertThat(text(tools.call("run_query", "connection", "masked", "sql", "SELECT plain_name FROM m_pairs")))
+                    .contains("secret-token");
+        } finally {
+            try (Connection c = server.root(); Statement s = c.createStatement()) {
+                s.execute("DROP TABLE IF EXISTS app.m_pairs");
+            }
+        }
+    }
+
+    /**
+     * What a mask cannot hide: whether a write went through. A unique key on a masked column answers
+     * "does this exact value exist" to an agent that may write it, as it does to anyone who may insert. The
+     * answer is yes or no for a value the agent already has; the stored values themselves are never quoted.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void aUniqueKeyStillSaysWhetherAGuessedValueExists(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS app.m_tokens");
+            s.execute("CREATE TABLE app.m_tokens (id INT PRIMARY KEY, token VARCHAR(100), UNIQUE KEY uq_token (token))");
+            s.execute("INSERT INTO app.m_tokens VALUES (1, 'secret-token')");
+        }
+        ProfileRuntime masked = server.runtime(server.profile("masked", "mcp_rw", "rw_pw", AccessLevel.READ_WRITE)
+                .maskColumns("token").build(), "rw_pw");
+        try (ToolHarness tools = new ToolHarness(masked)) {
+            CallToolResult hit = tools.call("execute_write", "connection", "masked", "sql",
+                    "INSERT INTO m_tokens (id, token) VALUES (2, 'secret-token')", "dry_run", true);
+            assertThat(hit.isError()).isTrue();
+            assertThat(text(hit)).contains("Duplicate entry '***' for key").doesNotContain("secret-token");
+            CallToolResult miss = tools.call("execute_write", "connection", "masked", "sql",
+                    "INSERT INTO m_tokens (id, token) VALUES (2, 'a-guess')", "dry_run", true);
+            assertThat(miss.isError()).as(text(miss)).isFalse();
+            assertThat(count(server, "SELECT COUNT(*) FROM app.m_tokens")).isEqualTo(1);
+        } finally {
+            try (Connection c = server.root(); Statement s = c.createStatement()) {
+                s.execute("DROP TABLE IF EXISTS app.m_tokens");
+            }
+        }
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
     void tooManyAffectedRowsRollBack(Server server) throws Exception {

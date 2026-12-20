@@ -516,7 +516,13 @@ public class StatementPolicyCorpusTest {
                 Arguments.of("DELETE FROM users WHERE id = 1"),
                 Arguments.of("ALTER TABLE users ADD COLUMN api_key VARCHAR(64) NULL"),
                 Arguments.of("ALTER TABLE users DROP COLUMN pin"),
-                Arguments.of("ALTER TABLE users RENAME COLUMN token TO token_old"),
+                // a rename that keeps the column under a mask, and renames of other things
+                Arguments.of("ALTER TABLE users RENAME COLUMN token TO old_token"),
+                Arguments.of("ALTER TABLE users CHANGE COLUMN token access_token VARCHAR(64)"),
+                Arguments.of("ALTER TABLE users CHANGE pin pin CHAR(6)"),
+                Arguments.of("ALTER TABLE users RENAME COLUMN nickname TO token"),
+                Arguments.of("ALTER TABLE users RENAME TO people, RENAME INDEX idx_token TO idx_t"),
+                Arguments.of("ALTER TABLE users MODIFY token VARCHAR(200) NOT NULL"),
                 Arguments.of("CREATE TABLE creds (id INT PRIMARY KEY, password VARCHAR(100) NOT NULL)"),
                 Arguments.of("CREATE INDEX idx_email ON users (email)"),
                 Arguments.of("CREATE TABLE creds_copy LIKE creds"),
@@ -533,6 +539,14 @@ public class StatementPolicyCorpusTest {
     /** Anything that could reveal or test a masked value, or rename a masked column out of the mask. */
     static Stream<Arguments> rejectedWithMasks() {
         return Stream.of(
+                // a rename that takes the column out from under its mask
+                Arguments.of("ALTER TABLE users RENAME COLUMN token TO token_old", "renaming it would show its values"),
+                Arguments.of("ALTER TABLE users RENAME COLUMN `token` TO t", "renaming it would show its values"),
+                Arguments.of("ALTER TABLE users CHANGE token visible VARCHAR(64)", "renaming it would show its values"),
+                Arguments.of("ALTER TABLE users CHANGE COLUMN token visible VARCHAR(64)", "renaming it would show its values"),
+                Arguments.of("ALTER TABLE users CHANGE COLUMN IF EXISTS token visible VARCHAR(64)", "parser could not read"),
+                Arguments.of("ALTER TABLE users ADD COLUMN x INT, RENAME COLUMN email TO contact", "renaming it would show its values"),
+                Arguments.of("ALTER TABLE users RENAME COLUMN /* c */ pin /* c */ TO /* c */ code", "renaming it would show its values"),
                 Arguments.of("SELECT password FROM users", "`password` is masked"),
                 Arguments.of("SELECT u.api_key FROM users u", "`api_key` is masked"),
                 Arguments.of("SELECT `Token` FROM users", "`Token` is masked"),
