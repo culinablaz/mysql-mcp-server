@@ -883,9 +883,8 @@ final class UiApi {
             p.put("sslMode", sslMode);
         }
         putFlag(p, "allowPublicKeyRetrieval", form.get("allowPublicKeyRetrieval"));
-        // On by default for read-only connections, so only "off" is written.
-        if (p.get("access").equals("read-only") && Boolean.FALSE.equals(form.get("requireReadOnlyGrants"))) {
-            p.put("requireReadOnlyGrants", false);
+        if (p.get("access").equals("read-only")) {
+            putFlag(p, "requireReadOnlyGrants", form.get("requireReadOnlyGrants"));
         }
         putFlag(p, "privacyReviewed", form.get("privacyReviewed"));
         putList(p, "schemas", form.get("schemas"));

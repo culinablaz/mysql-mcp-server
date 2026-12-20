@@ -84,7 +84,8 @@ final class ConnectionTester {
             return profile.requireReadOnlyGrants()
                     ? can + " The server will refuse this connection: use an account that can only read, or switch "
                             + "off \"Refuse this connection if its account can write\"." + risky
-                    : can + " The server still blocks writes, but an account with only SELECT is safer." + risky;
+                    : can + " The server still blocks writes, but an account with only SELECT is safer. Turn on "
+                            + "\"Refuse this connection if its account can write\" to refuse it." + risky;
         }
         if (profile.access() == AccessLevel.READ_ONLY) {
             return "Good: this account can only read." + risky;

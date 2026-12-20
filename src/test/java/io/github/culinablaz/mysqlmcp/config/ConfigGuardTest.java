@@ -97,14 +97,14 @@ class ConfigGuardTest {
     }
 
     @Test
-    void switchingTheDefaultGrantCheckOffWaits() throws Exception {
-        ServerConfig readOnly = edited("access: read-write", "access: read-only");
+    void switchingTheGrantCheckOffWaitsUnlessAccessRisesToo() throws Exception {
+        ServerConfig checked = edited("access: read-write", "access: read-only\n    requireReadOnlyGrants: true");
 
-        ConfigGuard.Result result = ConfigGuard.check(edited("access: read-write",
-                "access: read-only\n    requireReadOnlyGrants: false"), readOnly, null);
-
-        assertThat(readOnly.connections().get("app").requireReadOnlyGrants()).isTrue();
-        assertThat(result.waiting()).containsExactly("app: read-only grant check off");
+        assertThat(ConfigGuard.check(edited("access: read-write", "access: read-only"), checked, null).waiting())
+                .containsExactly("app: read-only grant check off");
+        // Raising access already says more, and the check only applies to read-only connections.
+        assertThat(ConfigGuard.check(parse(BASE), checked, null).waiting())
+                .containsExactly("app: access read-only -> read-write");
     }
 
     @Test

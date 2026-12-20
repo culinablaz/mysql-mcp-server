@@ -229,15 +229,15 @@ class ConfigLoaderTest {
     }
 
     @Test
-    void readOnlyConnectionsRefuseAccountsThatCanWriteByDefault() throws Exception {
+    void readOnlyConnectionsOnlyWarnAboutAccountsThatCanWriteByDefault() throws Exception {
         ServerConfig config = loader.parse("""
                 connections:
                   ro: {host: db, user: u}
-                  off: {host: db, user: u, requireReadOnlyGrants: false}
+                  on: {host: db, user: u, requireReadOnlyGrants: true}
                   rw: {host: db, user: u, access: read-write}
                 """, Path.of("c"));
-        assertThat(config.connections().get("ro").requireReadOnlyGrants()).isTrue();
-        assertThat(config.connections().get("off").requireReadOnlyGrants()).isFalse();
+        assertThat(config.connections().get("ro").requireReadOnlyGrants()).isFalse();
+        assertThat(config.connections().get("on").requireReadOnlyGrants()).isTrue();
         assertThat(config.connections().get("rw").requireReadOnlyGrants()).isFalse();
     }
 

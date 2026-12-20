@@ -36,7 +36,7 @@ public final class ProfileRuntime implements AutoCloseable {
         UNCHECKED,
         /** Checked; read-only profiles have no write privileges, or only a warning was logged. */
         VERIFIED,
-        /** A read-only profile whose account can write, with {@code requireReadOnlyGrants} (the default). */
+        /** A read-only profile with {@code requireReadOnlyGrants} whose account can write. */
         BLOCKED
     }
 
@@ -192,8 +192,9 @@ public final class ProfileRuntime implements AutoCloseable {
     }
 
     /**
-     * Connects, reads the server version and checks the grants: a read-only profile whose account can write is
-     * refused unless {@code requireReadOnlyGrants} is off, and risky privileges are logged for every profile. Safe
+     * Connects, reads the server version and checks the grants: a read-only profile whose account can write gets
+     * a warning (or is refused with {@code requireReadOnlyGrants}), and risky privileges are logged for every
+     * profile. Safe
      * to call more than once.
      *
      * @throws SQLException when the database cannot be reached
@@ -252,15 +253,15 @@ public final class ProfileRuntime implements AutoCloseable {
             if (profile.requireReadOnlyGrants()) {
                 blockedReason = "Connection '" + profile.name() + "' is disabled: it is read-only, but its database "
                         + "account can write (" + privileges + "). Read-only connections need an account that can "
-                        + "only read. The user can fix this on the setup page (open_setup): use such an account, or "
-                        + "switch off \"Refuse this connection if its account can write\".";
+                        + "only read (requireReadOnlyGrants). The user can fix this on the setup page (open_setup): use "
+                        + "such an account, or switch off \"Refuse this connection if its account can write\".";
                 grantState = GrantState.BLOCKED;
-                LOG.error("{} (requireReadOnlyGrants: false in the config switches the check off.)", blockedReason);
+                LOG.error(blockedReason);
                 return;
             }
             LOG.warn("Connection '{}' is read-only, but its database account can write ({}). The server still blocks "
-                    + "writes, but the grants are the real boundary: use an account with SELECT only, and remove "
-                    + "requireReadOnlyGrants: false to refuse this profile.", profile.name(), privileges);
+                    + "writes, but the grants are the real boundary: use an account with SELECT only, or set "
+                    + "requireReadOnlyGrants: true to refuse this profile.", profile.name(), privileges);
         }
         grantState = GrantState.VERIFIED;
     }

@@ -340,8 +340,7 @@ function renderRows() {
   $('#no-match').hidden = rows.length > 0 || state.connections.length === 0;
 }
 
-// On by default for read-only connections; the config only says so when it is off.
-const grantCheckOn = c => accessOf(c) === 'read-only' && c.requireReadOnlyGrants !== false;
+const grantCheckOn = c => accessOf(c) === 'read-only' && c.requireReadOnlyGrants === true;
 
 function protections(c) {
   const tag = (iconName, text, variant) => el('wa-tag', { size: 's', appearance: 'outlined', variant: variant || null }, icon(iconName), text);
@@ -681,7 +680,7 @@ function openWizard(existing, proposal) {
   F('database').value = c.database || '';
   F('schemasExtra').value = (c.schemas || []).slice();
   F('access').value = c.access || 'read-only';
-  F('requireReadOnlyGrants').checked = c.requireReadOnlyGrants !== false;
+  F('requireReadOnlyGrants').checked = !!c.requireReadOnlyGrants;
   F('allowDrop').checked = !!c.allowDrop;
   F('allowCall').checked = !!c.allowCall;
   F('confirmChanges').checked = c.confirmChanges !== false;
@@ -773,10 +772,7 @@ function updateAccessRows() {
   $('#drop-row').hidden = access !== 'ddl';
   $('#call-row').hidden = access === 'read-only';
   $('#confirm-row').hidden = access === 'read-only';
-  // Back to read-only from another level: the grant check is on again, as for a new connection.
-  if (access === 'read-only' && wiz.lastAccess && wiz.lastAccess !== 'read-only') F('requireReadOnlyGrants').checked = true;
   if (access !== 'read-only') F('requireReadOnlyGrants').checked = false;
-  wiz.lastAccess = access;
   if (access !== 'ddl') F('allowDrop').checked = false;
   if (access === 'read-only') F('allowCall').checked = false;
 }
