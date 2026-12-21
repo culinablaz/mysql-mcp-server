@@ -57,15 +57,17 @@ a deleted path.
 | --- | --- |
 | `app` | `Main`, CLI flags, `LiveConfig` (applies config file changes to the running server) |
 | `config` | Config model, YAML loader and validation, secret resolvers, file permission checks |
-| `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `QuirkTable`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
+| `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `QuirkTable`, `GrantReport`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
 | `dialect.mysql` | The MySQL and MariaDB driver: JDBC URL and forced Connector/J settings, version probe, `MySqlQuirk` table, session guard, grant check, EXPLAIN syntax, error codes |
-| `db` | Connection registry, HikariCP pools, tunnels, grant report, error scrubbing |
-| `sql` | The MySQL driver's safety engine: MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, per-profile policy |
+| `dialect.mysql.sql` | The MySQL driver's safety engine: MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, per-profile policy. `exec`, `tools` and `db` still use its types (`SqlPolicy`, `Classification`, `TableRef`) directly; they get a neutral home with the second database family |
+| `db` | Connection registry, HikariCP pools, tunnels, error scrubbing |
 | `exec` | Query executor (transaction wrappers, limits), value formatting, write previews |
 | `tools` | One class per MCP tool, with its schemas |
+| `approval` | What the agent may ask of the user, shared by `tools`, `mcp` and `ui` so that `ui` never depends on `tools`: `SetupHost` (the setup page as the agent reaches it), `PrivacyReview`, `InvalidArgumentException` |
 | `audit` | JSON-lines audit writer |
 | `mcp` | SDK wiring for the 2025-11-25 stdio server |
-| `ui` | Setup page (`setup`, or no command in a terminal, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, editor setup (Claude Code, Cursor, VS Code, Copilot CLI, Codex, Claude Desktop), agent proposals. The page uses Web Awesome components and Font Awesome icons vendored under `src/main/resources/ui/wa` and `ui/icons`; regenerate them with `scripts/vendor-webawesome.mjs`, never load them from a CDN |
+| `ui` | Setup page (`setup`, or no command in a terminal, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, agent proposals. The page uses Web Awesome components and Font Awesome icons vendored under `src/main/resources/ui/wa` and `ui/icons`; regenerate them with `scripts/vendor-webawesome.mjs`, never load them from a CDN |
+| `ui.editors` | `ClientSetup`: writes the server into editors (Claude Code, Cursor, VS Code, Copilot CLI, Codex, Claude Desktop) |
 
 ## Database drivers
 

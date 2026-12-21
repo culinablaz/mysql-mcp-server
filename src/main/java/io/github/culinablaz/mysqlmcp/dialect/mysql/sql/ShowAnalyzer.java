@@ -1,8 +1,9 @@
-package io.github.culinablaz.mysqlmcp.sql;
+package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
+
 
 /**
  * Finds the schemas and tables a SHOW statement refers to. JSqlParser does not cover most SHOW

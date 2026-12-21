@@ -1,7 +1,8 @@
-package io.github.culinablaz.mysqlmcp.sql;
+package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 import java.util.ArrayList;
 import java.util.List;
+
 
 /**
  * A tokenizer that follows MySQL's own lexing rules for comments, quotes and escapes.

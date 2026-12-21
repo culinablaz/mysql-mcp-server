@@ -1,10 +1,11 @@
-package io.github.culinablaz.mysqlmcp.sql;
+package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+
 
 /**
  * Keeps masked column values out of reach. Results show a masked column as {@code ***}, which

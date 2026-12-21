@@ -1,10 +1,11 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.TimeoutException;
 
-import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.modelcontextprotocol.spec.McpSchema;
 
 /**

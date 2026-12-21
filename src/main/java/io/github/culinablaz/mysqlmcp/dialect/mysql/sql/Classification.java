@@ -1,6 +1,7 @@
-package io.github.culinablaz.mysqlmcp.sql;
+package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 import java.util.Set;
+
 
 /**
  * What the policy found out about one statement.

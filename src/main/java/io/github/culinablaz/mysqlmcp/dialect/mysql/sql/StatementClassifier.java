@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.sql;
+package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 import java.util.Collection;
 import java.util.LinkedHashSet;
@@ -38,6 +38,7 @@ import net.sf.jsqlparser.statement.update.Update;
 import net.sf.jsqlparser.statement.upsert.Upsert;
 import net.sf.jsqlparser.statement.upsert.UpsertType;
 import net.sf.jsqlparser.util.TablesNamesFinder;
+
 
 /**
  * Decides what a statement is, independent of any connection profile.

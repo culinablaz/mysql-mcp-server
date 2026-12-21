@@ -1,6 +1,7 @@
-package io.github.culinablaz.mysqlmcp.sql;
+package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 import java.util.regex.Pattern;
+
 
 /** Case-insensitive glob with {@code *} (any run of characters) and {@code ?} (one character). */
 public final class GlobPattern {

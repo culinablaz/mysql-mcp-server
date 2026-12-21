@@ -1,13 +1,15 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import io.github.culinablaz.mysqlmcp.approval.PrivacyReview;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
+import io.github.culinablaz.mysqlmcp.config.AccessLevel;
+import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
+import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import io.github.culinablaz.mysqlmcp.config.AccessLevel;
-import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
-import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 

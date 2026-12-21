@@ -35,6 +35,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetupTest;
 
 /** The setup UI's web server: who may reach it, and with what. */
 class UiServerTest {

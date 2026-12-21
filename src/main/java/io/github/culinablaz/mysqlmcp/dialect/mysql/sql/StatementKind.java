@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.sql;
+package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 /** The statement types the policy accepts. Anything else is rejected before it reaches MySQL. */
 public enum StatementKind {

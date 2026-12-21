@@ -4,7 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.util.List;
 
-import io.github.culinablaz.mysqlmcp.db.GrantReport;
+import io.github.culinablaz.mysqlmcp.dialect.GrantReport;
 
 import org.junit.jupiter.api.Test;
 

@@ -4,8 +4,8 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.List;
 
+import io.github.culinablaz.mysqlmcp.approval.PrivacyReview;
 import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
-import io.github.culinablaz.mysqlmcp.tools.PrivacyReview;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.json.schema.jackson3.DefaultJsonSchemaValidator;

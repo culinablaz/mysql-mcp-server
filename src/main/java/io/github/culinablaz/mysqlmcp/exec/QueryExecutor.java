@@ -19,12 +19,12 @@ import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
-import io.github.culinablaz.mysqlmcp.sql.Classification;
-import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
-import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
-import io.github.culinablaz.mysqlmcp.sql.StatementKind;
-import io.github.culinablaz.mysqlmcp.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.ChangeShape;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Classification;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.GlobPattern;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.TableRef;
 
 /**
  * Runs statements that already passed the policy, inside the transaction wrapper for their tier:

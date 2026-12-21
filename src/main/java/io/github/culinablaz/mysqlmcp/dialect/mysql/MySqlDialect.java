@@ -22,8 +22,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import io.github.culinablaz.mysqlmcp.config.Limits;
-import io.github.culinablaz.mysqlmcp.db.GrantReport;
 import io.github.culinablaz.mysqlmcp.dialect.Explain;
+import io.github.culinablaz.mysqlmcp.dialect.GrantReport;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 import io.github.culinablaz.mysqlmcp.dialect.ServerIdentity;
 

@@ -7,6 +7,7 @@ import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup;
 
 /** {@code mysql-mcp-server setup}: runs the local setup UI until its window is closed. */
 public final class SetupUi {

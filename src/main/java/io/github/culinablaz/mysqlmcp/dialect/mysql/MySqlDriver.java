@@ -18,8 +18,8 @@ import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 import io.github.culinablaz.mysqlmcp.dialect.ServerIdentity;
 import io.github.culinablaz.mysqlmcp.dialect.ServerVersion;
-import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
-import io.github.culinablaz.mysqlmcp.sql.StatementClassifier;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementClassifier;
 
 /**
  * MySQL and MariaDB, through Connector/J. The {@code sql} package (MySQL-faithful lexer, classifier, masks) is

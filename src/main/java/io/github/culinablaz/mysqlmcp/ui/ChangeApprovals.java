@@ -8,7 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
-import io.github.culinablaz.mysqlmcp.tools.SetupHost;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 
 /**
  * Changes waiting for the user's approval in the setup page. There is at most one at a time: a

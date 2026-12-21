@@ -1,10 +1,11 @@
-package io.github.culinablaz.mysqlmcp.tools;
+package io.github.culinablaz.mysqlmcp.approval;
 
 import java.util.List;
 import java.util.Map;
 
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.spec.McpSchema;
+
 
 /**
  * How the agent finds the columns and tables that hold secrets or personal data, from their names,

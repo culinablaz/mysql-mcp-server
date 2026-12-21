@@ -12,7 +12,7 @@ import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import io.github.culinablaz.mysqlmcp.db.GrantReport;
+import io.github.culinablaz.mysqlmcp.dialect.GrantReport;
 
 /**
  * Reads the effective grants of the connected account, including roles active in the session,
