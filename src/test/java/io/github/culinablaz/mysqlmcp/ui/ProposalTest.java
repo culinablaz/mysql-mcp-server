@@ -428,6 +428,23 @@ class ProposalTest {
     }
 
     @Test
+    void theSettingMovesApprovalsToTheWindowAndBack() throws Exception {
+        assertThat(api.state()).as("the editor by default").containsEntry("approveIn", "editor");
+        Map<String, Object> settings = new LinkedHashMap<>(Map.of("approveIn", "window"));
+        api.saveSettings(settings);
+        assertThat(Files.readString(config)).contains("approveIn: window");
+        assertThat(api.state()).containsEntry("approveIn", "window").containsEntry("agentProposals", true);
+
+        settings.put("approveIn", "editor");
+        api.saveSettings(settings);
+        assertThat(Files.readString(config)).as("the default is not written down").doesNotContainPattern("(?m)^setup:");
+        assertThat(api.state()).containsEntry("approveIn", "editor");
+
+        settings.put("approveIn", "somewhere");
+        assertThatThrownBy(() -> api.saveSettings(settings)).hasMessageContaining("window or editor");
+    }
+
+    @Test
     void editsMadeOutsideThePageAreKept() throws Exception {
         saveStaging();
         Files.writeString(config, Files.readString(config) + "  manual:\n    host: m.internal\n    user: m\n");

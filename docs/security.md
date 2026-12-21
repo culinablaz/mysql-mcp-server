@@ -196,10 +196,30 @@ changes no rows runs without asking.
 
 Where the question appears:
 
-1. In the setup window (the same pop-up as for agent proposals), when a browser can be opened.
-2. Otherwise in the editor's own dialog, through MCP elicitation, when the client supports it
-   (Claude Code does). Accept runs the change, decline stops it.
+1. In your editor's own dialog, through MCP elicitation, when the editor says it can show one
+   (Claude Code, Cursor, VS Code with Copilot, Copilot CLI and Codex 0.129 or later do). Accept runs
+   the change, decline stops it.
+2. In the setup window (the same pop-up as for agent proposals), whenever the editor gives no answer
+   that you could have given:
+   - it cannot show a dialog (Claude Desktop), or the request fails;
+   - it answers within a second, sooner than anyone could read the question. Editors do this in runs
+     nobody watches (`claude --print`, `codex exec`), with an approval policy that declines, outside an
+     agent's turn, or with a hook that answers for you. Such an answer does not count, whether it says
+     yes or no;
+   - it stays silent for 30 seconds, which is what a dialog that never appeared looks like. The window
+     then opens as well, and the first answer wins.
 3. Otherwise nowhere, and the change is refused. Nothing runs without an answer.
+
+So an editor that handles dialogs badly costs you nothing but the window opening, and the server does
+not need to know which editor it is talking to.
+
+The editor comes first because that is where you are working. It is not proof that you answered: an
+editor can be set to answer its own dialogs after a pause (a Claude Code hook can), and the server
+cannot tell that from you. Only the setup window is proof, since the agent never gets its link. If
+you want that for every change, set `setup.approveIn: window` (on the setup page, turn off *Approve
+changes in my editor*): the window then asks first, and the editor's dialog only when no browser can
+open. Once you have chosen the window, an edit to the config file made outside the setup page cannot
+move approvals back to the editor until you confirm it there, and an agent proposal cannot set it.
 
 The agent never gets the window's link and cannot answer the editor's dialog, so it cannot approve
 its own change. It gets your answer and message. A change waits up to 5 minutes, and one change waits

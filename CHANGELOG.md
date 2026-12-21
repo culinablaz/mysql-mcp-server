@@ -5,6 +5,25 @@ does, it says so here.
 
 ## Unreleased
 
+### Changed
+
+- Changes and longer runs now ask for your approval in your editor's own dialog first, instead of
+  opening the setup window. The window still opens whenever the editor gives no answer you could have
+  given: it cannot show a dialog, it answers within a second (as editors do in unattended runs or with
+  an approval policy that declines), or it stays silent for 30 seconds. An answer that comes within a
+  second never counts, so on a machine without a browser an editor that answers by itself gets the
+  change refused. This applies to existing config files too.
+- To keep answering in the setup window, which is the only answer the server can be sure came from
+  you, set `setup.approveIn: window` (on the setup page, turn off *Approve changes in my editor*).
+  Moving back to the editor from outside the setup page waits for your confirmation there. See
+  [docs/security.md](docs/security.md#approving-changes).
+
+### Fixed
+
+- A question in the editor's dialog now waits for you as long as the change does (5 minutes). The server
+  gave up on it after 10 seconds, so an answer that took longer was lost: the change was refused, or with
+  a browser the setup window opened while the dialog was still on screen.
+
 ## 0.3.0 - 2026-12-21
 
 ### Security

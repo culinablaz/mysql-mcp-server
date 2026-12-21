@@ -97,6 +97,14 @@ public interface SetupHost {
     boolean proposalsEnabled();
 
     /**
+     * Whether changes are asked in the editor's own dialog first, with this page as the fallback
+     * ({@code setup.approveIn: editor}, the default); otherwise this page comes first.
+     */
+    default boolean approvesInEditor() {
+        return false;
+    }
+
+    /**
      * Shows {@code proposal} to the user and waits a while for the answer.
      *
      * @param progress receives short status lines while waiting

@@ -46,9 +46,11 @@ public final class ConfigKeys {
     public static final String SETUP = "setup";
     public static final String CONNECTIONS = "connections";
     public static final String AGENT_PROPOSALS = "agentProposals";
+    /** Where approvals of changes are asked first: {@code window} (the default) or {@code editor}. */
+    public static final String APPROVE_IN = "approveIn";
 
     public static final Set<String> ROOT = Set.of(DEFAULTS, AUDIT, SETUP, CONNECTIONS);
-    public static final Set<String> SETUP_KEYS = Set.of(AGENT_PROPOSALS);
+    public static final Set<String> SETUP_KEYS = Set.of(AGENT_PROPOSALS, APPROVE_IN);
     public static final Set<String> AUDIT_KEYS = Set.of("enabled", "file", "logSql");
 
     /** The limits, under {@code defaults} or on a connection: the components of {@link Limits}, in order. */

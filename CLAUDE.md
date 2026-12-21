@@ -130,7 +130,9 @@ binds it as a `ServerDialect`, with the flags its quirk table sets for that vers
   come back as a proposal the user approves.
 - **Tunnel output never reaches the agent.** It can name hosts and pods: it goes to the log and the setup page only.
 - **A change that waits for approval never runs unseen.** With `confirmChanges`, nothing runs without the user's
-  answer (setup window, else MCP elicitation, else refuse). A change the agent stopped waiting for (cancelled call,
+  answer (the editor's dialog through MCP elicitation, the setup window whenever the editor gives no answer a
+  person could have given, else refuse; `UserApprovalTest`). Do not count an editor's answer that comes within
+  `UserApproval.TOO_FAST`. A change the agent stopped waiting for (cancelled call,
   timeout) is withdrawn and cannot be approved late, and an approved write rolls back if its row count differs from
   the one the user saw. The agent never gets the approval link; proposals cannot turn `confirmChanges` off.
 - **One copy of every result, as JSON text.** Tools return `AbstractTool.success` (or `data`, which leads with the

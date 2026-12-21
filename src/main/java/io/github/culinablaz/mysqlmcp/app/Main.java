@@ -183,6 +183,7 @@ public final class Main {
 
         SetupService setup = new SetupService(configFile, secrets, Browser.system(), PROPOSAL_WAIT);
         setup.proposalsEnabled(config.setup().agentProposals());
+        setup.approvesInEditor(config.setup().approveInEditor());
         ToolContext context = new ToolContext(registry, new QueryExecutor(), audit, setup, notices);
         List<AbstractTool> tools = Tools.create(context);
         CountDownLatch inputClosed = new CountDownLatch(1);

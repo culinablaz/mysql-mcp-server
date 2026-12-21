@@ -58,6 +58,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
     });
     private volatile Supplier<Map<String, String>> listener = Map::of;
     private volatile boolean proposalsEnabled;
+    private volatile boolean approvesInEditor;
     private UiServer server;
     private long lastOpenNanos;
 
@@ -97,6 +98,16 @@ public final class SetupService implements SetupHost, AutoCloseable {
     @Override
     public boolean proposalsEnabled() {
         return proposalsEnabled;
+    }
+
+    /** Follows {@code setup.approveIn} in the current config, as the config guard let it through. */
+    public void approvesInEditor(boolean inEditor) {
+        this.approvesInEditor = inEditor;
+    }
+
+    @Override
+    public boolean approvesInEditor() {
+        return approvesInEditor;
     }
 
     /** Whether the page was opened in the last few seconds; otherwise records that it is opened now. */
