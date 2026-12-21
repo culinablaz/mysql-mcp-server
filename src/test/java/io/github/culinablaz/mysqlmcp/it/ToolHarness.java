@@ -4,16 +4,16 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.audit.AuditLog;
 import io.github.culinablaz.mysqlmcp.db.ConnectionRegistry;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.exec.QueryExecutor;
 import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
-import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 import io.github.culinablaz.mysqlmcp.tools.ToolContext;
 import io.github.culinablaz.mysqlmcp.tools.Tools;
-import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;

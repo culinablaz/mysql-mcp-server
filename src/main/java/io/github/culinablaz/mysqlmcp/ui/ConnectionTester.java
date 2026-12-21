@@ -11,10 +11,10 @@ import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.TunnelCommand;
 import io.github.culinablaz.mysqlmcp.db.DataSourceFactory;
 import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
-import io.github.culinablaz.mysqlmcp.db.GrantReport;
 import io.github.culinablaz.mysqlmcp.db.Tunnel;
 import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
 import io.github.culinablaz.mysqlmcp.dialect.Dialects;
+import io.github.culinablaz.mysqlmcp.dialect.GrantReport;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 
 /** "Test connection" in the UI: connects once and reports version, grants and databases. */

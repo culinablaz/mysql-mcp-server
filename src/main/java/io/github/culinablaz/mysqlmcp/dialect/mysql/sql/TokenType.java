@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.sql;
+package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 /** Token kinds produced by {@link SqlLexer}. Comments and whitespace are not tokens. */
 public enum TokenType {

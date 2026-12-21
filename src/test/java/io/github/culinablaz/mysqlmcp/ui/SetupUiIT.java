@@ -15,8 +15,10 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
-import io.github.culinablaz.mysqlmcp.it.MySqlServers;
 import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
+import io.github.culinablaz.mysqlmcp.it.MySqlServers;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetupTest;
 
 /** "Test connection" and saving in the setup UI, against real servers. */
 @Testcontainers(disabledWithoutDocker = true)

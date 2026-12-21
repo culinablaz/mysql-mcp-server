@@ -1,5 +1,11 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
+import io.github.culinablaz.mysqlmcp.audit.AuditEvent;
+import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
+import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
+import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
 import java.sql.SQLException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -9,11 +15,6 @@ import java.util.Map;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import io.github.culinablaz.mysqlmcp.audit.AuditEvent;
-import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
-import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
-import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.modelcontextprotocol.server.McpServerFeatures;
 import io.modelcontextprotocol.server.McpSyncServerExchange;
 import io.modelcontextprotocol.spec.McpSchema;

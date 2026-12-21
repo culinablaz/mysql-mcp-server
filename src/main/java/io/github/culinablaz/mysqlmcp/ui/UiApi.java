@@ -15,6 +15,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.ConfigApproval;
 import io.github.culinablaz.mysqlmcp.config.ConfigException;
 import io.github.culinablaz.mysqlmcp.config.ConfigGuard;
@@ -27,7 +28,7 @@ import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.config.ServerConfig;
 import io.github.culinablaz.mysqlmcp.config.SslMode;
 import io.github.culinablaz.mysqlmcp.config.TunnelCommand;
-import io.github.culinablaz.mysqlmcp.tools.SetupHost;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup;
 
 /**
  * What the setup UI can do. Passwords only ever travel from the browser to here: no response

@@ -20,9 +20,10 @@ import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.TunnelCommand;
 import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
 import io.github.culinablaz.mysqlmcp.dialect.Dialects;
+import io.github.culinablaz.mysqlmcp.dialect.GrantReport;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
-import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
-import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
 
 /**
  * A connection profile at runtime: its driver, pool and SQL policy, and the result of the startup

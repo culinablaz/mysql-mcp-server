@@ -3,6 +3,11 @@ package io.github.culinablaz.mysqlmcp.ui;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.culinablaz.mysqlmcp.config.ConfigLoader;
+import io.github.culinablaz.mysqlmcp.config.SecretResolver;
+import io.github.culinablaz.mysqlmcp.config.ServerConfig;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetupTest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -20,9 +25,6 @@ import org.junit.jupiter.api.condition.DisabledOnOs;
 import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 
-import io.github.culinablaz.mysqlmcp.config.ConfigLoader;
-import io.github.culinablaz.mysqlmcp.config.SecretResolver;
-import io.github.culinablaz.mysqlmcp.config.ServerConfig;
 import tools.jackson.databind.json.JsonMapper;
 
 class UiApiTest {

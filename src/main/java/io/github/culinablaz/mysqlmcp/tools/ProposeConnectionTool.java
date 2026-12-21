@@ -1,12 +1,14 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
+import io.github.culinablaz.mysqlmcp.config.AccessLevel;
+import io.github.culinablaz.mysqlmcp.config.SslMode;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import io.github.culinablaz.mysqlmcp.config.AccessLevel;
-import io.github.culinablaz.mysqlmcp.config.SslMode;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 

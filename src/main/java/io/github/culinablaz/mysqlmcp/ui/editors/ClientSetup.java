@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.ui;
+package io.github.culinablaz.mysqlmcp.ui.editors;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -18,11 +18,10 @@ import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import io.github.culinablaz.mysqlmcp.app.Main;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.FilePermissions;
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.Tunnel;
-import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.json.JsonReadFeature;
 import tools.jackson.core.type.TypeReference;
@@ -36,10 +35,10 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code java} and jar. A Homebrew Java is named by its {@code opt} path, which survives upgrades. Another server that happens to be called {@value #SERVER_NAME} is never
  * replaced or removed without the user asking for it.
  */
-final class ClientSetup {
+public final class ClientSetup {
 
     static final String SERVER_NAME = "mysql";
-    static final String PLACEHOLDER_JAR = "/path/to/mysql-mcp-server.jar";
+    public static final String PLACEHOLDER_JAR = "/path/to/mysql-mcp-server.jar";
     /** Set by a launcher script (a bundle's, or the Homebrew formula's) to its own path, which editors then run. */
     static final String LAUNCHER_ENV = "MYSQL_MCP_LAUNCHER";
     private static final List<String> JVM_FLAGS = List.of("-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1");
@@ -63,7 +62,7 @@ final class ClientSetup {
     }
 
     /** Where the editors keep their settings and how to run their command-line tools; replaced in tests. */
-    record Host(Path home, Os os, Map<String, String> env, Function<String, Path> which, Runner runner) {
+    public record Host(Path home, Os os, Map<String, String> env, Function<String, Path> which, Runner runner) {
 
         static Host current() {
             return new Host(Path.of(System.getProperty("user.home")), ClientSetup.os(System.getProperty("os.name", "")),
@@ -101,7 +100,7 @@ final class ClientSetup {
     private final Path config;
     private final Host host;
 
-    ClientSetup(String java, String jar, Path config, Host host) {
+    public ClientSetup(String java, String jar, Path config, Host host) {
         this(java, jar, false, config, host);
     }
 
@@ -118,7 +117,7 @@ final class ClientSetup {
         return new ClientSetup(launcher, null, true, config, host);
     }
 
-    static ClientSetup detect(Path config) {
+    public static ClientSetup detect(Path config) {
         Host host = Host.current();
         String launcher = host.env().get(LAUNCHER_ENV);
         if (launcher != null && !launcher.isBlank()) {
@@ -130,7 +129,7 @@ final class ClientSetup {
         String java = stableJava(ProcessHandle.current().info().command().orElse("java"));
         String jar = PLACEHOLDER_JAR;
         try {
-            Path location = Path.of(Main.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+            Path location = Path.of(ClientSetup.class.getProtectionDomain().getCodeSource().getLocation().toURI());
             if (location.toString().endsWith(".jar")) {
                 jar = location.toAbsolutePath().toString();
             }
@@ -212,7 +211,7 @@ final class ClientSetup {
     }
 
     /** What the setup page shows: each tool, whether it is here, and whether this server is added to it. */
-    Map<String, Object> describe() {
+    public Map<String, Object> describe() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("serverName", SERVER_NAME);
         out.put("fromJar", fromJar());
@@ -237,7 +236,7 @@ final class ClientSetup {
     }
 
     /** Whether the server runs from its jar or a launcher, so editors have something to start. */
-    boolean fromJar() {
+    public boolean fromJar() {
         return launcher || (jar.endsWith(".jar") && !jar.equals(PLACEHOLDER_JAR));
     }
 
@@ -316,7 +315,7 @@ final class ClientSetup {
      * replaced only with {@code replaceOther}. For Claude Code, {@code allowReadTools} also lets it run
      * the read tools without asking and keeps its file tools out of the password folder.
      */
-    void add(String id, boolean replaceOther, boolean allowReadTools, Path secretsDir) throws IOException {
+    public void add(String id, boolean replaceOther, boolean allowReadTools, Path secretsDir) throws IOException {
         Client c = client(id);
         if (state(c).equals("other") && !replaceOther) {
             throw new IOException(c.label() + " already has a different server called '" + SERVER_NAME + "'.");
@@ -344,7 +343,7 @@ final class ClientSetup {
     }
 
     /** Removes this server from the tool; another server of the same name is left alone. */
-    void remove(String id, Path secretsDir) throws IOException {
+    public void remove(String id, Path secretsDir) throws IOException {
         Client c = client(id);
         String state = state(c);
         if (state.equals("other")) {

@@ -16,6 +16,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetupTest;
 
 /** Connections the agent proposes, as the setup page reviews and saves them. */
 class ProposalTest {

@@ -1,6 +1,7 @@
-package io.github.culinablaz.mysqlmcp.db;
+package io.github.culinablaz.mysqlmcp.dialect;
 
 import java.util.Set;
+
 
 /**
  * What {@code SHOW GRANTS} says the account may do.

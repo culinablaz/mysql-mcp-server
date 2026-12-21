@@ -19,11 +19,11 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import io.github.culinablaz.mysqlmcp.TestProfiles;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
-import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 /** The before/after preview of a write, and changes that wait for the user's approval, on every server. */

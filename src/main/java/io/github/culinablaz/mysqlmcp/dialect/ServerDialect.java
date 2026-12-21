@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.config.Limits;
-import io.github.culinablaz.mysqlmcp.db.GrantReport;
 
 /**
  * A driver bound to one server it has identified ({@link DialectDriver#attach}): everything that depends on the

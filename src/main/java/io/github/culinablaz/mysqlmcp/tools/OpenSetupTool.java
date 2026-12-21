@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import java.util.Map;
 
 import io.modelcontextprotocol.spec.McpSchema;

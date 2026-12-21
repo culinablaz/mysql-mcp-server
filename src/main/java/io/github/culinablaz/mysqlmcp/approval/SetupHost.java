@@ -1,7 +1,8 @@
-package io.github.culinablaz.mysqlmcp.tools;
+package io.github.culinablaz.mysqlmcp.approval;
 
 import java.util.Map;
 import java.util.function.Consumer;
+
 
 /**
  * The setup page as the agent can reach it. The agent can open the page, or propose a connection

@@ -2,6 +2,7 @@ package io.github.culinablaz.mysqlmcp.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import org.junit.jupiter.api.Test;
 
 /** What the user and the agent are told about a read that ran past the time limit. */

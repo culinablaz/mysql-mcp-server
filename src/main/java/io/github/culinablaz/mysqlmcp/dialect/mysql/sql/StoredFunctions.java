@@ -1,6 +1,7 @@
-package io.github.culinablaz.mysqlmcp.sql;
+package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 import java.util.Set;
+
 
 /**
  * The functions a bare {@code name(...)} can reach on a connection besides the built-in ones: the

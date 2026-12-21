@@ -14,10 +14,11 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
+import io.github.culinablaz.mysqlmcp.approval.PrivacyReview;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
-import io.github.culinablaz.mysqlmcp.tools.InvalidArgumentException;
-import io.github.culinablaz.mysqlmcp.tools.PrivacyReview;
-import io.github.culinablaz.mysqlmcp.tools.SetupHost;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup;
 
 /**
  * The setup page inside a running MCP server. It starts when the agent first asks for it, on a

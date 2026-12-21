@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.ui;
+package io.github.culinablaz.mysqlmcp.ui.editors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -15,21 +15,21 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.Limits;
-import io.github.culinablaz.mysqlmcp.tools.SetupHost;
-import io.github.culinablaz.mysqlmcp.ui.ClientSetup.Host;
-import io.github.culinablaz.mysqlmcp.ui.ClientSetup.Os;
-import io.github.culinablaz.mysqlmcp.ui.ClientSetup.Runner;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup.Host;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup.Os;
+import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup.Runner;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Adding the server to each editor: every other entry and setting stays as it was. */
-class ClientSetupTest {
+public class ClientSetupTest {
 
     private static final String JAVA = "/opt/jdk/bin/java";
     private static final String JAR = "/tools/mysql-mcp-server.jar";
 
     /** A Linux home folder with no editor programs installed and no commands run. */
-    static Host host(Path home) {
+    public static Host host(Path home) {
         return new Host(home, Os.LINUX, Map.of(), n -> null, (c, s) -> new Runner.Result(0, ""));
     }
 
