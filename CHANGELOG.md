@@ -3,6 +3,12 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## Unreleased
+
+### Changed
+
+- The `setup` command's link line is shorter: it no longer says only this computer can reach the link.
+
 ## 0.4.0 - 2026-12-21
 
 ### Changed

@@ -30,7 +30,7 @@ public final class SetupUi {
         console.println("mysql-mcp-server setup UI");
         console.println("  Config:    " + configFile.toAbsolutePath());
         console.println();
-        console.println("Open this link (it works once; only this computer can reach it):");
+        console.println("Open this link (it works once):");
         console.println("  " + server.url());
         console.println();
         console.println("It stops when you close the window, or press Ctrl+C here. Editors start the MCP");
