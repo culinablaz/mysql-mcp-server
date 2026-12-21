@@ -7,10 +7,8 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.time.Duration;
-import java.util.stream.Stream;
 
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.api.Test;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
@@ -19,12 +17,15 @@ import io.github.culinablaz.mysqlmcp.db.FakeTunnel;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
 
-/** Connections through a tunnel command: started on first use, again after it dies, stopped when idle. */
+/**
+ * Connections through a tunnel command: started on first use, again after it dies, stopped when idle.
+ * The tunnel only relays bytes and does nothing that depends on the server, so one server is enough.
+ */
 @Testcontainers(disabledWithoutDocker = true)
 class TunnelIT {
 
-    static Stream<Server> servers() {
-        return MySqlServers.all();
+    private static Server server() {
+        return MySqlServers.server(MySqlServers.images().get(0));
     }
 
     private static ConnectionProfile profile(Server server, String name) {
@@ -49,9 +50,9 @@ class TunnelIT {
         }
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("servers")
-    void queriesGoThroughTheTunnelWhichStartsAgainAfterItDies(Server server) throws Exception {
+    @Test
+    void queriesGoThroughTheTunnelWhichStartsAgainAfterItDies() throws Exception {
+        Server server = server();
         try (ProfileRuntime runtime = server.runtime(profile(server, "k8s"), "ro_pw")) {
             assertThat(runtime.tunnel().running()).as("not started before the first use").isFalse();
             int customers = count(runtime);
@@ -70,9 +71,9 @@ class TunnelIT {
                 .as("closing the connection stops its tunnel").isTrue();
     }
 
-    @ParameterizedTest(name = "{0}")
-    @MethodSource("servers")
-    void anIdleTunnelStopsAndStartsAgainWhenNeeded(Server server) throws Exception {
+    @Test
+    void anIdleTunnelStopsAndStartsAgainWhenNeeded() throws Exception {
+        Server server = server();
         try (ProfileRuntime runtime = ProfileRuntime.open(profile(server, "idle"), "ro_pw",
                 Duration.ofSeconds(2))) {
             int customers = count(runtime);
