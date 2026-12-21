@@ -39,7 +39,7 @@ runs the change and rolls it back, then shows you what it would do:
 Click **Run it** or **Don't run it**. If you approve, the change runs for real, and it is rolled back if
 it now changes a different number of rows than you saw. The question appears in your editor's own
 dialog (Claude Code, Cursor, VS Code, Codex, Copilot CLI) or in this window. Nothing changes without
-your answer: the agent never gets the window's link.
+an answer, and the agent cannot give one: it never gets the window's link.
 
 For a local or development database, switch off *Ask me before each change* on that connection, and
 changes run at once. Read-only connections refuse every change. See
