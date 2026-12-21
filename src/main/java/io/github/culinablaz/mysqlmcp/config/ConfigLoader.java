@@ -37,16 +37,6 @@ public final class ConfigLoader {
     /** A DNS name, IPv4 address, or IPv6 address (optionally in brackets). Nothing that could add URL parts. */
     private static final Pattern HOST = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,252}|\\[?[0-9A-Fa-f:.]{2,45}]?");
 
-    private static final Set<String> ROOT_KEYS = Set.of("defaults", "audit", "setup", "connections");
-    private static final Set<String> SETUP_KEYS = Set.of("agentProposals");
-    private static final Set<String> LIMIT_KEYS = Set.of("maxRows", "maxCellChars", "maxResponseKb",
-            "queryTimeoutSeconds", "lockWaitTimeoutSeconds", "maxAffectedRows", "maxApprovedQueryTimeoutSeconds");
-    private static final Set<String> AUDIT_KEYS = Set.of("enabled", "file", "logSql");
-    private static final Set<String> PROFILE_KEYS = union(LIMIT_KEYS, Set.of("description", "host", "port",
-            "database", "user", "password", "access", "type", "allowDrop", "allowCall", "confirmChanges", "sslMode",
-            "allowPublicKeyRetrieval", "requireReadOnlyGrants", "schemas", "denyTables", "denyTableData", "maskColumns",
-            "maskSecrets", "privacyReviewed", "tunnel", "poolSize", "connectTimeoutSeconds"));
-
     private static final YAMLMapper YAML = YAMLMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .build();
@@ -88,13 +78,13 @@ public final class ConfigLoader {
             return ServerConfig.empty(source);
         }
         requireObject(root, "config");
-        checkKeys(root, "config", ROOT_KEYS);
+        checkKeys(root, "config", ConfigKeys.ROOT);
 
-        Limits defaults = limits(root.get("defaults"), "defaults", Limits.BUILT_IN);
-        AuditConfig audit = audit(root.get("audit"));
-        SetupConfig setup = setup(root.get("setup"));
+        Limits defaults = limits(root.get(ConfigKeys.DEFAULTS), ConfigKeys.DEFAULTS, Limits.BUILT_IN);
+        AuditConfig audit = audit(root.get(ConfigKeys.AUDIT));
+        SetupConfig setup = setup(root.get(ConfigKeys.SETUP));
 
-        JsonNode connections = root.get("connections");
+        JsonNode connections = root.get(ConfigKeys.CONNECTIONS);
         Map<String, ConnectionProfile> profiles = new LinkedHashMap<>();
         if (connections == null || connections.isNull()) {
             return new ServerConfig(source, defaults, audit, setup, profiles);
@@ -115,13 +105,13 @@ public final class ConfigLoader {
     private ConnectionProfile profile(String name, JsonNode node, String path, Limits defaults)
             throws ConfigException {
         requireObject(node, path);
-        checkKeys(node, path, PROFILE_KEYS);
+        checkKeys(node, path, ConfigKeys.PROFILE);
 
-        String description = optString(node, "description", path, "");
-        String type = optString(node, "type", path, Dialects.DEFAULT_TYPE);
+        String description = optString(node, ConfigKeys.DESCRIPTION, path, "");
+        String type = optString(node, ConfigKeys.TYPE, path, Dialects.DEFAULT_TYPE);
         DialectDriver driver = Dialects.find(type).orElseThrow(() -> new ConfigException(path + ".type '" + type
                 + "' is not a database this server supports; use one of " + String.join(", ", Dialects.typeNames())));
-        String tunnel = optString(node, "tunnel", path, null);
+        String tunnel = optString(node, ConfigKeys.TUNNEL, path, null);
         String host;
         int port;
         if (tunnel != null) {
@@ -130,26 +120,26 @@ public final class ConfigLoader {
             } catch (IllegalArgumentException e) {
                 throw new ConfigException(path + ".tunnel: " + e.getMessage());
             }
-            if (node.has("host") || node.has("port")) {
+            if (node.has(ConfigKeys.HOST) || node.has(ConfigKeys.PORT)) {
                 throw new ConfigException(path + ": leave host and port out when tunnel is set; the server connects "
                         + "to the tunnel's local port on 127.0.0.1");
             }
             host = "127.0.0.1";
             port = 0;
         } else {
-            host = requiredString(node, "host", path).trim();
+            host = requiredString(node, ConfigKeys.HOST, path).trim();
             if (!HOST.matcher(host).matches()) {
                 throw new ConfigException(path + ".host must be a host name or IP address, without scheme, port or "
                         + "path");
             }
-            port = optInt(node, "port", path, driver.defaultPort(), 1, 65535);
+            port = optInt(node, ConfigKeys.PORT, path, driver.defaultPort(), 1, 65535);
         }
-        String database = optString(node, "database", path, null);
-        String user = requiredString(node, "user", path);
+        String database = optString(node, ConfigKeys.DATABASE, path, null);
+        String user = requiredString(node, ConfigKeys.USER, path);
 
         SecretRef password;
         try {
-            password = SecretRef.parse(optString(node, "password", path, null));
+            password = SecretRef.parse(optString(node, ConfigKeys.PASSWORD, path, null));
         } catch (IllegalArgumentException e) {
             throw new ConfigException(path + ".password: " + e.getMessage());
         }
@@ -161,14 +151,14 @@ public final class ConfigLoader {
 
         AccessLevel access;
         try {
-            access = AccessLevel.parse(optString(node, "access", path, "read-only"));
+            access = AccessLevel.parse(optString(node, ConfigKeys.ACCESS, path, "read-only"));
         } catch (IllegalArgumentException e) {
             throw new ConfigException(path + ".access " + e.getMessage());
         }
-        boolean allowDrop = optBool(node, "allowDrop", path, false);
-        boolean allowCall = optBool(node, "allowCall", path, false);
-        boolean confirmChanges = optBool(node, "confirmChanges", path, access.allowsWrites());
-        boolean requireReadOnlyGrants = optBool(node, "requireReadOnlyGrants", path, false);
+        boolean allowDrop = optBool(node, ConfigKeys.ALLOW_DROP, path, false);
+        boolean allowCall = optBool(node, ConfigKeys.ALLOW_CALL, path, false);
+        boolean confirmChanges = optBool(node, ConfigKeys.CONFIRM_CHANGES, path, access.allowsWrites());
+        boolean requireReadOnlyGrants = optBool(node, ConfigKeys.REQUIRE_READ_ONLY_GRANTS, path, false);
         if (allowDrop && !access.allowsDdl()) {
             throw new ConfigException(path + ".allowDrop needs access: ddl");
         }
@@ -181,21 +171,21 @@ public final class ConfigLoader {
 
         SslMode sslMode;
         try {
-            sslMode = SslMode.parse(optString(node, "sslMode", path, "PREFERRED"));
+            sslMode = SslMode.parse(optString(node, ConfigKeys.SSL_MODE, path, "PREFERRED"));
         } catch (IllegalArgumentException e) {
             throw new ConfigException(path + ".sslMode " + e.getMessage());
         }
-        boolean allowPublicKeyRetrieval = optBool(node, "allowPublicKeyRetrieval", path, false);
+        boolean allowPublicKeyRetrieval = optBool(node, ConfigKeys.ALLOW_PUBLIC_KEY_RETRIEVAL, path, false);
         if (tunnel != null && sslMode == SslMode.VERIFY_IDENTITY) {
             warnings.accept(path + ".sslMode VERIFY_IDENTITY checks the certificate against 127.0.0.1, the tunnel's "
                     + "end, which it rarely names. Use VERIFY_CA with a tunnel.");
         }
 
-        List<String> schemas = optStringList(node, "schemas", path);
-        List<String> denyTables = optStringList(node, "denyTables", path);
-        List<String> denyTableData = new ArrayList<>(optStringList(node, "denyTableData", path));
-        List<String> maskColumns = optStringList(node, "maskColumns", path);
-        if (node.has("maskSecrets")) {
+        List<String> schemas = optStringList(node, ConfigKeys.SCHEMAS, path);
+        List<String> denyTables = optStringList(node, ConfigKeys.DENY_TABLES, path);
+        List<String> denyTableData = new ArrayList<>(optStringList(node, ConfigKeys.DENY_TABLE_DATA, path));
+        List<String> maskColumns = optStringList(node, ConfigKeys.MASK_COLUMNS, path);
+        if (node.has(ConfigKeys.MASK_SECRETS)) {
             // There used to be a built-in list of secret-looking names. What to mask now comes from the agent's
             // privacy review of the schema, which the user approves, and lands in maskColumns.
             warnings.accept(path + ".maskSecrets is no longer used: only maskColumns are masked. Ask your agent to "
@@ -228,10 +218,10 @@ public final class ConfigLoader {
             throw new ConfigException(path + ".database '" + database + "' must be one of its schemas " + schemas);
         }
 
-        boolean privacyReviewed = optBool(node, "privacyReviewed", path, false);
+        boolean privacyReviewed = optBool(node, ConfigKeys.PRIVACY_REVIEWED, path, false);
         Limits limits = limits(node, path, defaults);
-        int poolSize = optInt(node, "poolSize", path, 2, 1, 20);
-        int connectTimeoutSeconds = optInt(node, "connectTimeoutSeconds", path, 10, 1, 120);
+        int poolSize = optInt(node, ConfigKeys.POOL_SIZE, path, 2, 1, 20);
+        int connectTimeoutSeconds = optInt(node, ConfigKeys.CONNECT_TIMEOUT_SECONDS, path, 10, 1, 120);
 
         return new ConnectionProfile(name, description, driver.type(), host, port, tunnel, database, user, password, access,
                 allowDrop, allowCall, confirmChanges, sslMode, allowPublicKeyRetrieval, requireReadOnlyGrants, schemas,
@@ -255,7 +245,7 @@ public final class ConfigLoader {
         }
         requireObject(node, path);
         if (path.equals("defaults")) {
-            checkKeys(node, path, LIMIT_KEYS);
+            checkKeys(node, path, Set.copyOf(ConfigKeys.LIMITS));
         }
         return new Limits(
                 optInt(node, "maxRows", path, base.maxRows(), 1, 10_000),
@@ -275,7 +265,7 @@ public final class ConfigLoader {
             return defaults;
         }
         requireObject(node, "audit");
-        checkKeys(node, "audit", AUDIT_KEYS);
+        checkKeys(node, "audit", ConfigKeys.AUDIT_KEYS);
         boolean enabled = optBool(node, "enabled", "audit", true);
         String file = optString(node, "file", "audit", null);
         boolean logSql = optBool(node, "logSql", "audit", true);
@@ -289,8 +279,8 @@ public final class ConfigLoader {
             return SetupConfig.defaults();
         }
         requireObject(node, "setup");
-        checkKeys(node, "setup", SETUP_KEYS);
-        return new SetupConfig(optBool(node, "agentProposals", "setup", true));
+        checkKeys(node, "setup", ConfigKeys.SETUP_KEYS);
+        return new SetupConfig(optBool(node, ConfigKeys.AGENT_PROPOSALS, "setup", true));
     }
 
     private static void requireObject(JsonNode node, String path) throws ConfigException {
@@ -372,11 +362,5 @@ public final class ConfigLoader {
             out.add(item.asString().trim());
         }
         return out;
-    }
-
-    private static Set<String> union(Set<String> a, Set<String> b) {
-        Set<String> s = new java.util.HashSet<>(a);
-        s.addAll(b);
-        return Set.copyOf(s);
     }
 }

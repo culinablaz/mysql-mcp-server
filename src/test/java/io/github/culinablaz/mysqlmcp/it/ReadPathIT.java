@@ -22,6 +22,7 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.Limits;
@@ -271,7 +272,7 @@ class ReadPathIT {
         Limits limits = new Limits(50, 1000, 64, 1, 1, 1000, 120);
         ChangeApprovalIT.FakeUser user = new ChangeApprovalIT.FakeUser();
         try (ToolHarness tools = new ToolHarness(user, readOnly(server, limits))) {
-            user.answer = new SetupHost.Approval("rejected", "not now");
+            user.answer = new SetupHost.Approval(ChangeStatus.REJECTED, "not now");
             CallToolResult declined = tools.call("run_query", "connection", "ro", "sql", slow);
             assertThat(declined.isError()).isTrue();
             assertThat(text(declined)).contains("chose not to let it run longer", "not now", "Do not split it");
@@ -282,7 +283,7 @@ class ReadPathIT {
             assertThat(asked.warning()).contains("1-second limit");
             assertThat(asked.previewText()).contains("about", "rows");
 
-            user.answer = new SetupHost.Approval("approved", null);
+            user.answer = new SetupHost.Approval(ChangeStatus.APPROVED, null);
             CallToolResult approved = tools.call("run_query", "connection", "ro", "sql", slow);
             assertThat(approved.isError()).isFalse();
             assertThat(text(approved)).contains("approved one run of up to 120 seconds");
@@ -290,7 +291,7 @@ class ReadPathIT {
 
             // The longer limit was for that run only.
             user.shown.clear();
-            user.answer = new SetupHost.Approval("rejected", null);
+            user.answer = new SetupHost.Approval(ChangeStatus.REJECTED, null);
             assertThat(tools.call("run_query", "connection", "ro", "sql", slow).isError()).isTrue();
             assertThat(user.shown).hasSize(1);
         }

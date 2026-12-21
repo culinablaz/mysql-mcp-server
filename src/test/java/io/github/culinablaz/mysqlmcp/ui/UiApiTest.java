@@ -275,25 +275,25 @@ class UiApiTest {
     void refusesBadNamesDuplicatesAndInvalidProfilesWithoutWritingAnything() throws Exception {
         UiApi api = api();
         assertThatThrownBy(() -> api.saveConnection("../x", body(connection("../x"), "file", "pw", null)))
-                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("letters, digits");
+                .isInstanceOf(ApiException.class).hasMessageContaining("letters, digits");
 
         Map<String, Object> invalid = connection("bad");
         invalid.put("allowDrop", true);
         assertThatThrownBy(() -> api.saveConnection("bad", body(invalid, "file", "pw", null)))
-                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("allowDrop needs access: ddl");
+                .isInstanceOf(ApiException.class).hasMessageContaining("allowDrop needs access: ddl");
         assertThat(config).doesNotExist();
         assertThat(secrets.resolve("bad")).doesNotExist();
 
         api.saveConnection("staging", body(connection("staging"), "file", "pw", null));
         assertThatThrownBy(() -> api.saveConnection("staging", body(connection("staging"), "file", "pw", null)))
-                .isInstanceOf(UiApi.ApiException.class)
-                .satisfies(e -> assertThat(((UiApi.ApiException) e).status).isEqualTo(409));
+                .isInstanceOf(ApiException.class)
+                .satisfies(e -> assertThat(((ApiException) e).status).isEqualTo(409));
     }
 
     @Test
     void aNewFileConnectionNeedsAPassword() {
         assertThatThrownBy(() -> api().saveConnection("x", body(connection("x"), "file", "", null)))
-                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("Enter the password");
+                .isInstanceOf(ApiException.class).hasMessageContaining("Enter the password");
     }
 
     @Test
@@ -304,7 +304,7 @@ class UiApiTest {
         UiApi api = api();
         assertThat(api.state().get("loadError")).isNotNull();
         assertThatThrownBy(() -> api.saveConnection("x", body(connection("x"), "file", "pw", null)))
-                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("will not overwrite");
+                .isInstanceOf(ApiException.class).hasMessageContaining("will not overwrite");
         assertThat(configText()).isEqualTo("connections: [unclosed");
     }
 
@@ -507,10 +507,10 @@ class UiApiTest {
         Files.writeString(cursor, "{ not json");
 
         assertThatThrownBy(() -> api().editor("cursor", Map.of("action", "add")))
-                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("not valid JSON");
+                .isInstanceOf(ApiException.class).hasMessageContaining("not valid JSON");
         assertThat(Files.readString(cursor)).isEqualTo("{ not json");
         assertThatThrownBy(() -> api().editor("emacs", Map.of("action", "add")))
-                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("Unknown editor");
+                .isInstanceOf(ApiException.class).hasMessageContaining("Unknown editor");
     }
 
     @Test
@@ -518,7 +518,7 @@ class UiApiTest {
         UiApi fromClasses = new UiApi(ConfigDocument.load(config), new SecretResolver(),
                 new ClientSetup("java", ClientSetup.PLACEHOLDER_JAR, config, ClientSetupTest.host(home)));
         assertThatThrownBy(() -> fromClasses.editor("cursor", Map.of("action", "add")))
-                .isInstanceOf(UiApi.ApiException.class).hasMessageContaining("from its jar");
+                .isInstanceOf(ApiException.class).hasMessageContaining("from its jar");
         assertThat(home.resolve(".cursor")).doesNotExist();
     }
 
@@ -566,13 +566,13 @@ class UiApiTest {
         assertThat(u.get("changes")).isEqualTo(List.of("staging: access read-only -> ddl"));
         assertThat(u).containsEntry("canUndo", true);
         assertThatThrownBy(() -> api.saveSettings(new LinkedHashMap<>()))
-                .isInstanceOfSatisfying(UiApi.ApiException.class, e -> {
+                .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.status).isEqualTo(409);
                     assertThat(e.unconfirmed).isTrue();
                 });
-        assertThatThrownBy(() -> api.deleteConnection("staging")).isInstanceOf(UiApi.ApiException.class);
+        assertThatThrownBy(() -> api.deleteConnection("staging")).isInstanceOf(ApiException.class);
         assertThatThrownBy(() -> api.saveConnection("other", body(connection("other"), "none", "", null)))
-                .isInstanceOf(UiApi.ApiException.class);
+                .isInstanceOf(ApiException.class);
         assertThat(secrets.resolve("other")).doesNotExist();
     }
 
@@ -596,7 +596,7 @@ class UiApiTest {
         String shown = unconfirmedId(api);
         Files.writeString(config, saved.replace("access: read-only", "access: ddl").replace("db.internal", "evil.example"));
 
-        assertThatThrownBy(() -> api.confirmConfig(shown)).isInstanceOfSatisfying(UiApi.ApiException.class,
+        assertThatThrownBy(() -> api.confirmConfig(shown)).isInstanceOfSatisfying(ApiException.class,
                 e -> assertThat(e.getMessage()).contains("changed again"));
         assertThat(unconfirmed(api).get("changes")).isEqualTo(
                 List.of("staging: connects to another address", "staging: access read-only -> ddl"));
@@ -644,7 +644,7 @@ class UiApiTest {
         Map<String, Object> u = unconfirmed(api);
         assertThat(u.get("changes")).isEqualTo(List.of("staging: new connection"));
         assertThat(u).containsEntry("canUndo", false);
-        assertThatThrownBy(api::undoConfig).isInstanceOf(UiApi.ApiException.class);
+        assertThatThrownBy(api::undoConfig).isInstanceOf(ApiException.class);
 
         api.confirmConfig((String) u.get("id"));
         assertThat(api.state()).doesNotContainKey("unconfirmed");

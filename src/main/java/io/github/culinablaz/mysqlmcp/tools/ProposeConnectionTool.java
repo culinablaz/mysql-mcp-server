@@ -3,10 +3,13 @@ package io.github.culinablaz.mysqlmcp.tools;
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
+import io.github.culinablaz.mysqlmcp.config.ConfigKeys;
 import io.github.culinablaz.mysqlmcp.config.SslMode;
+import static io.github.culinablaz.mysqlmcp.config.ConfigKeys.*;
+
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 import io.modelcontextprotocol.spec.McpSchema;
@@ -29,28 +32,37 @@ public final class ProposeConnectionTool extends AbstractTool {
         super(context);
     }
 
+    /** One property per setting in {@link ConfigKeys#PROPOSABLE}; {@code ProposeConnectionToolTest} checks they match. */
+    static final Map<String, Map<String, Object>> FIELDS = fields();
+
+    private static Map<String, Map<String, Object>> fields() {
+        Map<String, Map<String, Object>> f = new LinkedHashMap<>();
+        f.put(DESCRIPTION, Schemas.string(null));
+        f.put(HOST, Schemas.string(null));
+        f.put(PORT, Schemas.integer(null, 1, 65535));
+        f.put(TUNNEL, Schemas.string("Instead of host/port: a kubectl/oc port-forward, ssh -N -L, cloud-sql-proxy "
+                + "or aws ssm start-session command with {port} for the local port, e.g. kubectl --kubeconfig "
+                + "~/.kube/staging.yaml -n db port-forward statefulset/mysql {port}:3306"));
+        f.put(USER, Schemas.string(null));
+        f.put(DATABASE, Schemas.string("Default schema"));
+        f.put(ACCESS, Schemas.enumOf(null, Arrays.stream(AccessLevel.values()).map(AccessLevel::configName).toList()));
+        f.put(SCHEMAS, Schemas.arrayOf(Schemas.type("string")));
+        f.put(DENY_TABLE_DATA, Schemas.arrayOf(Schemas.type("string")));
+        f.put(MASK_COLUMNS, Schemas.arrayOf(Schemas.type("string")));
+        f.put(SSL_MODE, Schemas.enumOf(null, Arrays.stream(SslMode.values()).map(Enum::name).toList()));
+        f.put(ALLOW_PUBLIC_KEY_RETRIEVAL, Schemas.bool(null));
+        f.put(PRIVACY_REVIEWED, Schemas.bool("The user answered the privacy review offer: stop offering it"));
+        return Collections.unmodifiableMap(f);
+    }
+
     @Override
     public McpSchema.Tool definition() {
         Map<String, Object> reason = new LinkedHashMap<>(Schemas.string("Why, in a sentence or two. Shown to the user."));
         reason.put("maxLength", MAX_REASON);
         Map<String, Object> props = Schemas.props(
                 "name", Schemas.string("Connection name. An existing name proposes changes to that connection."),
-                "reason", reason,
-                "description", Schemas.string(null),
-                "host", Schemas.string(null),
-                "port", Schemas.integer(null, 1, 65535),
-                "tunnel", Schemas.string("Instead of host/port: a kubectl/oc port-forward, ssh -N -L, cloud-sql-proxy "
-                        + "or aws ssm start-session command with {port} for the local port, e.g. kubectl --kubeconfig "
-                        + "~/.kube/staging.yaml -n db port-forward statefulset/mysql {port}:3306"),
-                "user", Schemas.string(null),
-                "database", Schemas.string("Default schema"),
-                "access", Schemas.enumOf(null, Arrays.stream(AccessLevel.values()).map(AccessLevel::configName).toList()),
-                "schemas", Schemas.arrayOf(Schemas.type("string")),
-                "denyTableData", Schemas.arrayOf(Schemas.type("string")),
-                "maskColumns", Schemas.arrayOf(Schemas.type("string")),
-                "sslMode", Schemas.enumOf(null, Arrays.stream(SslMode.values()).map(Enum::name).toList()),
-                "allowPublicKeyRetrieval", Schemas.bool(null),
-                "privacyReviewed", Schemas.bool("The user answered the privacy review offer: stop offering it"));
+                "reason", reason);
+        props.putAll(FIELDS);
         return McpSchema.Tool.builder(NAME, Schemas.object(props, "name", "reason"))
                 .title("Propose a connection")
                 .description("Propose a new connection, or changes to one, for the user to review in their browser. "
@@ -70,24 +82,20 @@ public final class ProposeConnectionTool extends AbstractTool {
             throw new InvalidArgumentException("'reason' must be at most " + MAX_REASON + " characters.");
         }
         Map<String, Object> fields = new LinkedHashMap<>();
-        for (String key : List.of("description", "host", "tunnel", "user", "database", "access", "sslMode")) {
-            String value = call.optionalString(key);
+        for (Map.Entry<String, Map<String, Object>> f : FIELDS.entrySet()) {
+            String key = f.getKey();
+            if (!call.has(key)) {
+                continue;
+            }
+            Map<String, Object> schema = f.getValue();
+            Object value = switch (String.valueOf(schema.get("type"))) {
+                case "integer" -> call.optionalInt(key, 0, (Integer) schema.get("minimum"), (Integer) schema.get("maximum"));
+                case "boolean" -> call.optionalBool(key, false);
+                case "array" -> call.stringList(key);
+                default -> call.optionalString(key);
+            };
             if (value != null) {
                 fields.put(key, value);
-            }
-        }
-        if (call.has("port")) {
-            fields.put("port", call.optionalInt("port", 3306, 1, 65535));
-        }
-        if (call.has("allowPublicKeyRetrieval")) {
-            fields.put("allowPublicKeyRetrieval", call.optionalBool("allowPublicKeyRetrieval", false));
-        }
-        if (call.has("privacyReviewed")) {
-            fields.put("privacyReviewed", call.optionalBool("privacyReviewed", false));
-        }
-        for (String key : List.of("schemas", "denyTableData", "maskColumns")) {
-            if (call.has(key)) {
-                fields.put(key, call.stringList(key));
             }
         }
         SetupHost.Answer answer;
@@ -97,7 +105,7 @@ public final class ProposeConnectionTool extends AbstractTool {
             return error(e.getMessage());
         }
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("status", answer.status());
+        out.put("status", answer.status().wireName());
         if (answer.connection() != null) {
             out.put("connection", answer.connection());
         }

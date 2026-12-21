@@ -2,6 +2,7 @@ package io.github.culinablaz.mysqlmcp.ui;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,7 +21,7 @@ import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 /** "Test connection" in the UI: connects once and reports version, grants and databases. */
 final class ConnectionTester {
 
-    private static final java.time.Duration TUNNEL_START = java.time.Duration.ofSeconds(30);
+    private static final Duration TUNNEL_START = Duration.ofSeconds(30);
 
     private ConnectionTester() {
     }

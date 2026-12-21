@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
 import java.util.LinkedHashMap;
@@ -19,14 +20,13 @@ final class UserApproval {
     /**
      * The outcome.
      *
-     * @param status {@code approved}, {@code rejected}, {@code expired}, {@code dismissed}, {@code busy}
-     *     or {@code unavailable}
+     * @param status approved, rejected, expired, dismissed, busy or unavailable
      * @param note what the user wrote to the agent, or {@code null}
      */
-    record Outcome(String status, String note) {
+    record Outcome(ChangeStatus status, String note) {
 
         boolean approved() {
-            return status.equals("approved");
+            return status == ChangeStatus.APPROVED;
         }
     }
 
@@ -43,7 +43,7 @@ final class UserApproval {
         } catch (SetupHost.UnavailableException e) {
             Outcome o = askInEditor(call, change);
             // Accepted after the client stopped waiting for the call: nobody would see the result.
-            return o.approved() && context.setup().withdrawn(call.callKey()) ? new Outcome("expired", null) : o;
+            return o.approved() && context.setup().withdrawn(call.callKey()) ? new Outcome(ChangeStatus.EXPIRED, null) : o;
         }
     }
 
@@ -52,17 +52,17 @@ final class UserApproval {
         try {
             r = call.askInEditor(editorMessage(change), NOTE_SCHEMA, SetupHost.CHANGE_WAIT);
         } catch (TimeoutException e) {
-            return new Outcome("expired", null);
+            return new Outcome(ChangeStatus.EXPIRED, null);
         }
         if (r == null) {
-            return new Outcome("unavailable", null);
+            return new Outcome(ChangeStatus.UNAVAILABLE, null);
         }
         Object note = r.content() == null ? null : r.content().get("note");
         String text = note instanceof String s && !s.isBlank() ? s.strip() : null;
         return switch (r.action()) {
-            case ACCEPT -> new Outcome("approved", text);
-            case DECLINE -> new Outcome("rejected", text);
-            default -> new Outcome("dismissed", null);
+            case ACCEPT -> new Outcome(ChangeStatus.APPROVED, text);
+            case DECLINE -> new Outcome(ChangeStatus.REJECTED, text);
+            default -> new Outcome(ChangeStatus.DISMISSED, null);
         };
     }
 
@@ -96,15 +96,15 @@ final class UserApproval {
     static String refusal(Outcome o, String connection) {
         String note = o.note() == null ? "" : " They wrote: \"" + o.note() + "\"";
         return switch (o.status()) {
-            case "approved" -> null;
-            case "rejected" -> "The user rejected this change, so nothing was changed." + note
+            case APPROVED -> null;
+            case REJECTED -> "The user rejected this change, so nothing was changed." + note
                     + " Ask them how to go on rather than sending it again.";
-            case "expired" -> "The user did not answer within " + SetupHost.CHANGE_WAIT.toMinutes() + " minutes, so "
+            case EXPIRED, WITHDRAWN -> "The user did not answer within " + SetupHost.CHANGE_WAIT.toMinutes() + " minutes, so "
                     + "nothing was changed. Ask them before trying again.";
-            case "dismissed" -> "The question was closed without an answer, so nothing was changed. Ask the user "
+            case DISMISSED -> "The question was closed without an answer, so nothing was changed. Ask the user "
                     + "before trying again.";
-            case "busy" -> "Another change is waiting for the user's approval. Wait for its answer, then send this one.";
-            default -> "Connection '" + connection + "' needs the user's approval for every change, and there is no "
+            case BUSY -> "Another change is waiting for the user's approval. Wait for its answer, then send this one.";
+            case UNAVAILABLE -> "Connection '" + connection + "' needs the user's approval for every change, and there is no "
                     + "way to ask them here: no browser could be opened, and the editor cannot show a question. "
                     + "Nothing was changed. " + SqlPolicy.ONLY_THE_USER.replace("them", "this setting");
         };
@@ -114,10 +114,11 @@ final class UserApproval {
     static String longReadRefusal(Outcome o) {
         String note = o.note() == null ? "" : " They wrote: \"" + o.note() + "\"";
         String why = switch (o.status()) {
-            case "rejected" -> "the user chose not to let it run longer." + note;
-            case "expired" -> "the user did not answer within " + SetupHost.CHANGE_WAIT.toMinutes() + " minutes.";
-            case "busy" -> "another question is waiting for the user's answer.";
-            default -> "the question was closed without an answer.";
+            case REJECTED -> "the user chose not to let it run longer." + note;
+            case EXPIRED, WITHDRAWN -> "the user did not answer within " + SetupHost.CHANGE_WAIT.toMinutes()
+                    + " minutes.";
+            case BUSY -> "another question is waiting for the user's answer.";
+            case APPROVED, DISMISSED, UNAVAILABLE -> "the question was closed without an answer.";
         };
         return "The statement ran past the connection's time limit and was stopped, and " + why + " Do not split it "
                 + "into smaller pieces to get around the limit: the pieces read different moments, so totals can be "
@@ -127,7 +128,7 @@ final class UserApproval {
     /** Fields for the result of a change that did not run. */
     static Map<String, Object> refusedStructured(Outcome o) {
         Map<String, Object> out = new LinkedHashMap<>();
-        out.put("approval", o.status());
+        out.put("approval", o.status().wireName());
         if (o.note() != null) {
             out.put("userNote", o.note());
         }

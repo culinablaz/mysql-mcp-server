@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.Limits;
@@ -89,11 +90,11 @@ public final class RunQueryTool extends AbstractTool {
         SetupHost.Change ask = new SetupHost.Change(runtime.name(), c.label(), c.sql().strip(), -1, null, planText,
                 stopped, call.callKey(), longer);
         UserApproval.Outcome answer = UserApproval.ask(context, call, ask);
-        if (answer.status().equals("unavailable")) {
+        if (answer.status() == ChangeStatus.UNAVAILABLE) {
             throw timeout; // nobody to ask: the usual timeout message
         }
         if (!answer.approved()) {
-            call.statementType = c.label() + " (longer run " + answer.status() + ")";
+            call.statementType = c.label() + " (longer run " + answer.status().wireName() + ")";
             return error(UserApproval.longReadRefusal(answer));
         }
         call.statementType = c.label() + " (longer run approved)";

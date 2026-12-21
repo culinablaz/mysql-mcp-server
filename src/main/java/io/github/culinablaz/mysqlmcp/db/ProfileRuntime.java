@@ -5,6 +5,7 @@ import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -255,7 +256,7 @@ public final class ProfileRuntime implements AutoCloseable {
             grantState = GrantState.VERIFIED;
             return;
         }
-        java.util.Set<String> extra = new java.util.TreeSet<>(report.extraPrivileges());
+        Set<String> extra = new TreeSet<>(report.extraPrivileges());
         extra.removeAll(report.riskyPrivileges());
         if (!extra.isEmpty()) {
             LOG.warn("Connection '{}' is read-only, but its database account also has {}. A read-only account only "

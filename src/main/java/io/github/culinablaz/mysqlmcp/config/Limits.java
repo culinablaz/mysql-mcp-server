@@ -1,5 +1,9 @@
 package io.github.culinablaz.mysqlmcp.config;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
 /**
  * Per-call limits. {@code defaults} in the config sets them for every connection, and a
  * connection profile may override any of them.
@@ -47,6 +51,19 @@ public record Limits(
     /** The longest a statement may run on this connection, approved or not. */
     public int longestQuerySeconds() {
         return Math.max(queryTimeoutSeconds, maxApprovedQueryTimeoutSeconds);
+    }
+
+    /** The limits by their config key ({@link ConfigKeys#LIMITS}), in that order. */
+    public Map<String, Integer> asMap() {
+        Map<String, Integer> m = new LinkedHashMap<>();
+        m.put("maxRows", maxRows);
+        m.put("maxCellChars", maxCellChars);
+        m.put("maxResponseKb", maxResponseKb);
+        m.put("queryTimeoutSeconds", queryTimeoutSeconds);
+        m.put("lockWaitTimeoutSeconds", lockWaitTimeoutSeconds);
+        m.put("maxAffectedRows", maxAffectedRows);
+        m.put("maxApprovedQueryTimeoutSeconds", maxApprovedQueryTimeoutSeconds);
+        return Collections.unmodifiableMap(m);
     }
 
     public int maxResponseBytes() {

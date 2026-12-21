@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
@@ -83,9 +84,9 @@ public final class ExecuteWriteTool extends AbstractTool {
                 call.callKey());
         UserApproval.Outcome answer = UserApproval.ask(context, call, change);
         if (!answer.approved()) {
-            call.statementType = c.label() + " (" + answer.status() + ")";
+            call.statementType = c.label() + " (" + answer.status().wireName() + ")";
             String message = UserApproval.refusal(answer, runtime.name());
-            if (answer.status().equals("busy") || answer.status().equals("unavailable")) {
+            if (answer.status() == ChangeStatus.BUSY || answer.status() == ChangeStatus.UNAVAILABLE) {
                 return error(message);
             }
             return notRun(message, UserApproval.refusedStructured(answer));

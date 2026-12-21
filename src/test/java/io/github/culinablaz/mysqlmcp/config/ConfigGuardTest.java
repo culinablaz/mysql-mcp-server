@@ -201,4 +201,41 @@ class ConfigGuardTest {
 
         assertThat(result.waiting()).containsExactly("app: access read-write -> ddl");
     }
+
+    /** Each widening names the setting it comes from, which the setup page uses to flag a proposal's rows. */
+    @ParameterizedTest
+    @MethodSource("widening")
+    void everyWideningNamesItsSetting(String from, String to, String expected) throws Exception {
+        if (expected.startsWith("audit")) {
+            return;
+        }
+        ConnectionProfile before = parse(BASE).connections().get("app");
+        ConnectionProfile after = edited(from, to).connections().get("app");
+
+        assertThat(ConfigGuard.widenings(before, after)).isNotEmpty()
+                .allSatisfy(w -> assertThat(ConfigKeys.PROFILE).contains(w.key()));
+    }
+
+    /** A new connection is measured against a read-only one at the same address with nothing turned on. */
+    @Test
+    void aNewConnectionWidensOnlyBeyondTheNarrowestOne() throws Exception {
+        String plain = """
+                connections:
+                  app:
+                    host: db.internal
+                    user: reader
+                    schemas: [shop]
+                    denyTableData: [shop.users]
+                    maskColumns: [email]
+                """;
+        assertThat(ConfigGuard.wideningsOfNew(parse(plain).connections().get("app"))).isEmpty();
+        assertThat(ConfigGuard.wideningsOfNew(parse(plain + "    sslMode: required\n").connections().get("app")))
+                .isEmpty();
+
+        ConnectionProfile wide = parse(plain + "    access: ddl\n    allowDrop: true\n    confirmChanges: false\n"
+                + "    sslMode: disabled\n    allowPublicKeyRetrieval: true\n").connections().get("app");
+        assertThat(ConfigGuard.wideningsOfNew(wide)).extracting(ConfigGuard.Widening::key).containsExactly(
+                ConfigKeys.ACCESS, ConfigKeys.ALLOW_DROP, ConfigKeys.CONFIRM_CHANGES, ConfigKeys.SSL_MODE,
+                ConfigKeys.ALLOW_PUBLIC_KEY_RETRIEVAL);
+    }
 }

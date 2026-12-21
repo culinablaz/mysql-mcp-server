@@ -91,59 +91,93 @@ public final class ConfigGuard {
         return check(next, running, approved);
     }
 
-    /** What {@code after} allows that {@code before} does not; empty when it allows nothing more. */
+    /**
+     * One way a changed connection gives the agent more.
+     *
+     * @param key the connection setting it comes from, as the config file spells it ({@code host} also
+     *     stands for {@code port})
+     * @param text what changed, for the setup page and the log (never a host or a password)
+     */
+    public record Widening(String key, String text) {
+    }
+
+    /** What {@code after} allows that {@code before} does not, one line each; empty when it allows nothing more. */
     static List<String> widening(ConnectionProfile before, ConnectionProfile after) {
-        List<String> out = new ArrayList<>();
+        return widenings(before, after).stream().map(Widening::text).toList();
+    }
+
+    /**
+     * What {@code after} allows that {@code before} does not; empty when it allows nothing more. The one
+     * rule for config file edits and for the agent's proposals.
+     */
+    public static List<Widening> widenings(ConnectionProfile before, ConnectionProfile after) {
+        List<Widening> out = new ArrayList<>();
         if (!Objects.equals(before.host(), after.host()) || before.port() != after.port()
                 || !Objects.equals(before.tunnel(), after.tunnel())) {
-            out.add(after.hasTunnel() || before.hasTunnel() ? "tunnel command changed" : "connects to another address");
+            out.add(after.hasTunnel() || before.hasTunnel()
+                    ? new Widening(ConfigKeys.TUNNEL, "tunnel command changed")
+                    : new Widening(ConfigKeys.HOST, "connects to another address"));
         }
         if (!before.type().equals(after.type())) {
-            out.add("database type " + before.type() + " -> " + after.type());
+            out.add(new Widening(ConfigKeys.TYPE, "database type " + before.type() + " -> " + after.type()));
         }
         if (!Objects.equals(before.user(), after.user())) {
-            out.add("another user");
+            out.add(new Widening(ConfigKeys.USER, "another user"));
         }
         if (!Objects.equals(before.password(), after.password())) {
-            out.add("another password reference");
+            out.add(new Widening(ConfigKeys.PASSWORD, "another password reference"));
         }
-        if (after.access().ordinal() > before.access().ordinal()) {
-            out.add("access " + before.access().configName() + " -> " + after.access().configName());
+        if (after.access().allowsMoreThan(before.access())) {
+            out.add(new Widening(ConfigKeys.ACCESS,
+                    "access " + before.access().configName() + " -> " + after.access().configName()));
         }
         if (after.allowDrop() && !before.allowDrop()) {
-            out.add("DROP and TRUNCATE allowed");
+            out.add(new Widening(ConfigKeys.ALLOW_DROP, "DROP and TRUNCATE allowed"));
         }
         if (after.allowCall() && !before.allowCall()) {
-            out.add("CALL allowed");
+            out.add(new Widening(ConfigKeys.ALLOW_CALL, "CALL allowed"));
         }
         // Also when writes are new: read-only connections have nothing to confirm.
         if (after.access().allowsWrites() && !after.confirmChanges()
                 && (before.confirmChanges() || !before.access().allowsWrites())) {
-            out.add("changes no longer wait for approval");
+            out.add(new Widening(ConfigKeys.CONFIRM_CHANGES, "changes no longer wait for approval"));
         }
         // Raising access already says more than this: the check only applies to read-only connections.
         if (before.requireReadOnlyGrants() && !after.requireReadOnlyGrants() && after.access() == AccessLevel.READ_ONLY) {
-            out.add("read-only grant check off");
+            out.add(new Widening(ConfigKeys.REQUIRE_READ_ONLY_GRANTS, "read-only grant check off"));
         }
         Set<String> schemas = lower(before.schemas());
         if (!schemas.isEmpty() && (after.schemas().isEmpty() || !schemas.containsAll(lower(after.schemas())))) {
-            out.add("more databases allowed");
+            out.add(new Widening(ConfigKeys.SCHEMAS, "more databases allowed"));
         }
         List<String> unblocked = missing(before.denyTableData(), after.denyTableData());
         if (!unblocked.isEmpty()) {
-            out.add("rows no longer blocked: " + String.join(", ", unblocked));
+            out.add(new Widening(ConfigKeys.DENY_TABLE_DATA, "rows no longer blocked: " + String.join(", ", unblocked)));
         }
         List<String> unmasked = missing(before.maskColumns(), after.maskColumns());
         if (!unmasked.isEmpty()) {
-            out.add("no longer masked: " + String.join(", ", unmasked));
+            out.add(new Widening(ConfigKeys.MASK_COLUMNS, "no longer masked: " + String.join(", ", unmasked)));
         }
-        if (after.sslMode().ordinal() < before.sslMode().ordinal()) {
-            out.add("TLS " + before.sslMode() + " -> " + after.sslMode());
+        if (after.sslMode().weakerThan(before.sslMode())) {
+            out.add(new Widening(ConfigKeys.SSL_MODE, "TLS " + before.sslMode() + " -> " + after.sslMode()));
         }
         if (after.allowPublicKeyRetrieval() && !before.allowPublicKeyRetrieval()) {
-            out.add("public key retrieval allowed");
+            out.add(new Widening(ConfigKeys.ALLOW_PUBLIC_KEY_RETRIEVAL, "public key retrieval allowed"));
         }
         return out;
+    }
+
+    /**
+     * What a new connection allows beyond the narrowest one at the same address: read-only, TLS preferred,
+     * no public key retrieval, nothing else turned on. Its database list, blocked tables and masks only
+     * narrow it.
+     */
+    public static List<Widening> wideningsOfNew(ConnectionProfile p) {
+        ConnectionProfile narrowest = new ConnectionProfile(p.name(), p.description(), p.type(), p.host(), p.port(),
+                p.tunnel(), p.database(), p.user(), p.password(), AccessLevel.READ_ONLY, false, false, false,
+                SslMode.PREFERRED, false, false, List.of(), List.of(), List.of(), p.privacyReviewed(), p.limits(),
+                p.poolSize(), p.connectTimeoutSeconds());
+        return widenings(narrowest, p);
     }
 
     private static boolean auditWidens(AuditConfig before, AuditConfig after) {
