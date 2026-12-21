@@ -519,6 +519,14 @@ class StdioEndToEndIT {
                 .elicitation(request -> {
                     asked.add(request);
                     readTheQuestion();
+                    if (answer.get() == McpSchema.ElicitResult.Action.ACCEPT) {
+                        // A person who takes their time: longer than the SDK's default 10 seconds for a request.
+                        try {
+                            Thread.sleep(11_000);
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
                     return new McpSchema.ElicitResult(answer.get(), answer.get() == McpSchema.ElicitResult.Action
                             .ACCEPT ? Map.of("note", "ok from the editor") : null);
                 }).build()) {

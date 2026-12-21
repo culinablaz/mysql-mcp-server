@@ -18,6 +18,12 @@ does, it says so here.
   Moving back to the editor from outside the setup page waits for your confirmation there. See
   [docs/security.md](docs/security.md#approving-changes).
 
+### Fixed
+
+- A question in the editor's dialog now waits for you as long as the change does (5 minutes). The server
+  gave up on it after 10 seconds, so an answer that took longer was lost: the change was refused, or with
+  a browser the setup window opened while the dialog was still on screen.
+
 ## 0.3.0 - 2026-12-21
 
 ### Security
