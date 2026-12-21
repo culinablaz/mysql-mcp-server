@@ -57,9 +57,10 @@ a deleted path.
 | --- | --- |
 | `app` | `Main`, CLI flags, `LiveConfig` (applies config file changes to the running server) |
 | `config` | Config model, YAML loader and validation, secret resolvers, file permission checks |
-| `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `QuirkTable`, `GrantReport`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
-| `dialect.mysql` | The MySQL and MariaDB driver: JDBC URL and forced Connector/J settings, version probe, `MySqlQuirk` table, session guard, grant check, EXPLAIN syntax, error codes |
-| `dialect.mysql.sql` | The MySQL driver's safety engine: MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, per-profile policy. `exec`, `tools` and `db` still use its types (`SqlPolicy`, `Classification`, `TableRef`) directly; they get a neutral home with the second database family |
+| `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `Catalog` (the SQL behind `describe_table`, `search_objects` and previews), `QuirkTable`, `GrantReport`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
+| `dialect.mysql` | The MySQL and MariaDB driver: JDBC URL and forced Connector/J settings, version probe, `MySqlQuirk` table, session guard, grant check, catalog, EXPLAIN syntax, the write path's engine check and `sql_safe_updates` retry, error codes |
+| `dialect.mysql.sql` | The MySQL driver's `SqlEngine` (`MySqlEngine`): MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, masked columns, preview shapes |
+| `sql` | What every database shares: `SqlPolicy` (a profile's rules on top of a driver's `SqlEngine`), `Classification`, `TableRef`, `StatementKind`, `Tier`, `ChangeShape` |
 | `db` | Connection registry, HikariCP pools, tunnels, error scrubbing |
 | `exec` | Query executor (transaction wrappers, limits), value formatting, write previews |
 | `tools` | One class per MCP tool, with its schemas |
@@ -82,8 +83,8 @@ binds it as a `ServerDialect`, with the flags its quirk table sets for that vers
   allow-lists intersect, so a related product never inherits a looser default.
 - Every driver ships in the jar and is listed in `META-INF/services`; there are no third-party drivers.
 - A changed `type` counts as widening in `ConfigGuard`.
-- The catalog SQL in `describe_table`, `search_objects` and the write previews is still `information_schema` as
-  MySQL and MariaDB have it; it moves behind the driver with the second database family.
+- A driver supplies the SQL reading (`SqlEngine`) and the catalog SQL (`Catalog`); `SqlPolicy` and the tools stay
+  the same for every database, and the catalog's queries name their result columns as `Catalog` documents.
 
 ## Rules every change must keep
 

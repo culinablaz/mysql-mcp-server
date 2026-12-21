@@ -1,13 +1,8 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
-import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.Statement;
-import java.text.NumberFormat;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
@@ -126,38 +121,10 @@ public final class RunQueryTool extends AbstractTool {
             return List.of();
         }
         try {
-            return context.executor().inReadTransaction(runtime, connection -> {
-                List<String> out = new ArrayList<>();
-                try (Statement s = connection.createStatement()) {
-                    s.setEscapeProcessing(false);
-                    s.setQueryTimeout(runtime.profile().limits().queryTimeoutSeconds());
-                    try (ResultSet rs = s.executeQuery("EXPLAIN " + c.sql())) {
-                        while (rs.next() && out.size() < 6) {
-                            String fact = planFact(rs.getString("table"), rs.getString("type"), rs.getString("key"),
-                                    rs.getObject("rows"));
-                            if (fact != null) {
-                                out.add(fact);
-                            }
-                        }
-                    }
-                }
-                return out;
-            });
+            return context.executor().inReadTransaction(runtime, connection -> runtime.dialect().planFacts(connection,
+                    c.sql(), runtime.profile().limits().queryTimeoutSeconds()));
         } catch (SQLException | ConnectionUnavailableException | RuntimeException e) {
             return List.of(); // the question is still worth asking without the plan
         }
-    }
-
-    static String planFact(String table, String type, String key, Object rows) {
-        if (table == null || rows == null) {
-            return null;
-        }
-        String count = NumberFormat.getIntegerInstance(Locale.ROOT).format(Long.parseLong(rows.toString()));
-        String how = switch (type == null ? "" : type) {
-            case "ALL" -> "reads every row, no index used";
-            case "index" -> "reads the whole index " + key;
-            default -> key == null ? "reads rows" : "uses index " + key;
-        };
-        return table + ": " + how + ", about " + count + " rows";
     }
 }

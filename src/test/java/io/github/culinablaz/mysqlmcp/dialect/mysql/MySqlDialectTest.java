@@ -85,8 +85,23 @@ class MySqlDialectTest {
 
     @Test
     void indexColumnsReadExpressionsOnlyWhereTheyExist() {
-        assertThat(server("8.4.13").indexColumnExpression()).contains("EXPRESSION");
-        assertThat(server("8.0.12").indexColumnExpression()).isEqualTo("COLUMN_NAME");
-        assertThat(server("11.4.14-MariaDB").indexColumnExpression()).isEqualTo("COLUMN_NAME");
+        assertThat(catalog("8.4.13").indexColumn()).contains("EXPRESSION");
+        assertThat(catalog("8.0.12").indexColumn()).isEqualTo("COLUMN_NAME");
+        assertThat(catalog("11.4.14-MariaDB").indexColumn()).isEqualTo("COLUMN_NAME");
+    }
+
+    private MySqlCatalog catalog(String version) {
+        return (MySqlCatalog) server(version).catalog();
+    }
+
+    @Test
+    void thePlanIsDescribedInWords() {
+        assertThat(MySqlDialect.planFact("page_views", "ALL", null, 19_400_000L))
+                .isEqualTo("page_views: reads every row, no index used, about 19,400,000 rows");
+        assertThat(MySqlDialect.planFact("p", "index", "idx_pv_customer", "20000000"))
+                .isEqualTo("p: reads the whole index idx_pv_customer, about 20,000,000 rows");
+        assertThat(MySqlDialect.planFact("p", "ref", "idx_pv_customer", 40_000L))
+                .isEqualTo("p: uses index idx_pv_customer, about 40,000 rows");
+        assertThat(MySqlDialect.planFact(null, null, null, null)).isNull();
     }
 }

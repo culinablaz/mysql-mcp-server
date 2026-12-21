@@ -15,7 +15,7 @@ import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 public final class MySqlEngine implements SqlEngine {
 
     /** Schemas whose objects writes and DDL may never change. */
-    static final Set<String> SYSTEM_SCHEMAS = Set.of("mysql", "sys", "information_schema", "performance_schema");
+    public static final Set<String> SYSTEM_SCHEMAS = Set.of("mysql", "sys", "information_schema", "performance_schema");
 
     /**
      * Schemas that can hold values copied from any table: column statistics and histograms

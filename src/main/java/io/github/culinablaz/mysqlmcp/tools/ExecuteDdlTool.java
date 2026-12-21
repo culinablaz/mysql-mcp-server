@@ -110,8 +110,8 @@ public final class ExecuteDdlTool extends AbstractTool {
             }
             String name = schema + "." + t.name();
             try {
-                QueryResult r = context.executor().metadata(runtime, "SELECT TABLE_ROWS FROM information_schema.TABLES "
-                        + "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?", List.of(schema, t.name()), 1);
+                QueryResult r = context.executor().metadata(runtime, runtime.dialect().catalog().rowEstimate(),
+                        List.of(schema, t.name()), 1);
                 if (r.rows().isEmpty()) {
                     parts.add(name + " (does not exist yet)");
                 } else {

@@ -50,11 +50,15 @@ public interface ServerDialect {
      */
     Explain explain(String format, boolean analyze, String sql);
 
+    /** The SQL that describes this server's objects. */
+    Catalog catalog();
+
     /**
-     * SQL for one column of an index in {@code information_schema.STATISTICS}, for the catalog queries of
-     * {@code describe_table} and {@code search_objects}.
+     * What the server's plan for a SELECT expects to read, one short line per table ("orders: reads every row,
+     * no index used, about 19,400,000 rows"), for the question whether a slow read may run longer. Runs inside a
+     * read-only transaction on {@code connection}.
      */
-    String indexColumnExpression();
+    List<String> planFacts(Connection connection, String select, int timeoutSeconds) throws SQLException;
 
     /**
      * Refuses a write whose targets cannot roll back (MySQL's MyISAM and other non-transactional engines):

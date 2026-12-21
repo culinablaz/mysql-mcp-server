@@ -13,6 +13,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
+import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -23,6 +24,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import io.github.culinablaz.mysqlmcp.config.Limits;
+import io.github.culinablaz.mysqlmcp.dialect.Catalog;
 import io.github.culinablaz.mysqlmcp.dialect.Explain;
 import io.github.culinablaz.mysqlmcp.dialect.GrantReport;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
@@ -37,15 +39,14 @@ final class MySqlDialect implements ServerDialect {
 
     private static final Logger LOG = LoggerFactory.getLogger(MySqlDialect.class);
 
-    private static final Set<String> SYSTEM_SCHEMAS = Set.of("mysql", "sys", "information_schema",
-            "performance_schema");
-
     private final ServerIdentity identity;
     private final Set<MySqlQuirk> quirks;
+    private final MySqlCatalog catalog;
 
     MySqlDialect(ServerIdentity identity, Set<MySqlQuirk> quirks) {
         this.identity = identity;
         this.quirks = Set.copyOf(quirks);
+        this.catalog = new MySqlCatalog(indexColumnExpression());
     }
 
     Set<MySqlQuirk> quirks() {
@@ -93,7 +94,7 @@ final class MySqlDialect implements ServerDialect {
         try (Statement s = connection.createStatement(); ResultSet rs = s.executeQuery("SHOW DATABASES")) {
             while (rs.next()) {
                 String name = rs.getString(1);
-                if (!SYSTEM_SCHEMAS.contains(name.toLowerCase(Locale.ROOT))) {
+                if (!MySqlEngine.SYSTEM_SCHEMAS.contains(name.toLowerCase(Locale.ROOT))) {
                     schemas.add(name);
                 }
             }
@@ -158,11 +159,47 @@ final class MySqlDialect implements ServerDialect {
                 : new Explain("EXPLAIN " + sql, "traditional");
     }
 
-    /** MySQL 8.0.13+ stores functional index parts in {@code EXPRESSION}; MariaDB has no such column. */
     @Override
-    public String indexColumnExpression() {
-        return quirks.contains(INDEX_EXPRESSIONS) ? "COALESCE(COLUMN_NAME, CONCAT('(', EXPRESSION, ')'))"
-                : "COLUMN_NAME";
+    public Catalog catalog() {
+        return catalog;
+    }
+
+    /** MySQL 8.0.13+ stores functional index parts in {@code EXPRESSION}; MariaDB has no such column. */
+    private String indexColumnExpression() {
+        return quirks.contains(INDEX_EXPRESSIONS) ? "COALESCE(COLUMN_NAME, CONCAT('(', EXPRESSION, ')'))" : "COLUMN_NAME";
+    }
+
+    @Override
+    public List<String> planFacts(Connection connection, String select, int timeoutSeconds) throws SQLException {
+        List<String> out = new ArrayList<>();
+        try (Statement s = connection.createStatement()) {
+            s.setEscapeProcessing(false);
+            s.setQueryTimeout(timeoutSeconds);
+            try (ResultSet rs = s.executeQuery("EXPLAIN " + select)) {
+                while (rs.next() && out.size() < 6) {
+                    String fact = planFact(rs.getString("table"), rs.getString("type"), rs.getString("key"),
+                            rs.getObject("rows"));
+                    if (fact != null) {
+                        out.add(fact);
+                    }
+                }
+            }
+        }
+        return out;
+    }
+
+    /** One line of {@link #planFacts} from a row of the traditional EXPLAIN table. */
+    static String planFact(String table, String type, String key, Object rows) {
+        if (table == null || rows == null) {
+            return null;
+        }
+        String count = NumberFormat.getIntegerInstance(Locale.ROOT).format(Long.parseLong(rows.toString()));
+        String how = switch (type == null ? "" : type) {
+            case "ALL" -> "reads every row, no index used";
+            case "index" -> "reads the whole index " + key;
+            default -> key == null ? "reads rows" : "uses index " + key;
+        };
+        return table + ": " + how + ", about " + count + " rows";
     }
 
     /** ER_UPDATE_WITHOUT_KEY_IN_SAFE_MODE */

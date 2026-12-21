@@ -19,12 +19,13 @@ import io.modelcontextprotocol.spec.McpSchema;
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.dialect.Catalog;
 import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 
 /**
  * {@code search_objects}: finds schemas, tables, views, columns, indexes and routines in
- * {@code information_schema}, so the model looks names up instead of guessing them.
+ * the server's catalog, so the model looks names up instead of guessing them.
  */
 public final class SearchObjectsTool extends AbstractTool {
 
@@ -84,12 +85,14 @@ public final class SearchObjectsTool extends AbstractTool {
                     + "'. Available schemas: " + String.join(", ", policy.schemas()) + ".");
         }
         call.statementType = "SEARCH " + type.toUpperCase(Locale.ROOT);
-        Query query = switch (type) {
-            case "schema" -> schemaQuery(like, policy, limit);
-            case "table", "view" -> tableQuery(type, like, schema, policy, limit);
-            case "column" -> columnQuery(like, schema, policy, limit);
-            case "index" -> indexQuery(like, schema, policy, limit, runtime.dialect().indexColumnExpression());
-            case "routine" -> routineQuery(like, schema, policy, limit);
+        Catalog catalog = runtime.dialect().catalog();
+        Catalog.Scope scope = new Catalog.Scope(schema, policy.schemas());
+        Catalog.Query query = switch (type) {
+            case "schema" -> catalog.searchSchemas(like, scope, limit);
+            case "table", "view" -> catalog.searchTables(type.equals("view"), like, scope, limit);
+            case "column" -> catalog.searchColumns(like, scope, limit);
+            case "index" -> catalog.searchIndexes(like, scope, limit);
+            case "routine" -> catalog.searchRoutines(like, scope, limit);
             default -> throw new InvalidArgumentException("'type' must be schema, table, view, column, index or routine.");
         };
         String level = detail;
@@ -99,7 +102,6 @@ public final class SearchObjectsTool extends AbstractTool {
         List<String> maskedNames = new ArrayList<>();
         List<String> otherKind = new ArrayList<>();
         String otherType = type.equals("column") ? "table" : type.equals("table") || type.equals("view") ? "column" : null;
-        String searchedSchema = schema;
         context.executor().inReadTransaction(runtime, connection -> {
             List<Map<String, Object>> rows = fetch(connection, runtime, query);
             if (rows.size() > limit) {
@@ -123,8 +125,8 @@ public final class SearchObjectsTool extends AbstractTool {
             }
             if (objects.isEmpty() && otherType != null) {
                 // Nothing of the asked kind: say whether the name belongs to another kind, which saves a second search.
-                Query other = otherType.equals("table") ? tableQuery("table", like, searchedSchema, policy, 10)
-                        : columnQuery(like, searchedSchema, policy, 10);
+                Catalog.Query other = otherType.equals("table") ? catalog.searchTables(false, like, scope, 10)
+                        : catalog.searchColumns(like, scope, 10);
                 for (Map<String, Object> row : fetch(connection, runtime, other)) {
                     if (!isHidden(row, policy) && otherKind.size() < 10) {
                         otherKind.add((String) shape(otherType, "names", row, policy));
@@ -160,90 +162,7 @@ public final class SearchObjectsTool extends AbstractTool {
         return data(out);
     }
 
-    private record Query(String sql, List<Object> params) {
-    }
-
-    private static Query schemaQuery(String like, SqlPolicy policy, int limit) {
-        List<Object> params = new ArrayList<>();
-        params.add(like);
-        String sql = "SELECT s.SCHEMA_NAME AS schema_name, s.DEFAULT_CHARACTER_SET_NAME AS charset, "
-                + "s.DEFAULT_COLLATION_NAME AS collation_name, "
-                + "(SELECT COUNT(*) FROM information_schema.TABLES t WHERE t.TABLE_SCHEMA = s.SCHEMA_NAME) AS tables "
-                + "FROM information_schema.SCHEMATA s WHERE LOWER(s.SCHEMA_NAME) LIKE LOWER(?)"
-                + schemaFilter("s.SCHEMA_NAME", null, policy, params)
-                + " ORDER BY s.SCHEMA_NAME LIMIT ?";
-        params.add(limit + 1);
-        return new Query(sql, params);
-    }
-
-    private static Query tableQuery(String type, String like, String schema, SqlPolicy policy, int limit) {
-        List<Object> params = new ArrayList<>();
-        params.add(like);
-        String types = type.equals("view") ? "('VIEW')" : "('BASE TABLE', 'SYSTEM VIEW')";
-        String sql = "SELECT TABLE_SCHEMA AS schema_name, TABLE_NAME AS table_name, TABLE_TYPE AS table_type, "
-                + "ENGINE AS engine, TABLE_ROWS AS row_estimate, TABLE_COMMENT AS comment "
-                + "FROM information_schema.TABLES WHERE LOWER(TABLE_NAME) LIKE LOWER(?) AND TABLE_TYPE IN " + types
-                + schemaFilter("TABLE_SCHEMA", schema, policy, params)
-                + " ORDER BY TABLE_SCHEMA, TABLE_NAME LIMIT ?";
-        params.add(limit + 1);
-        return new Query(sql, params);
-    }
-
-    private static Query columnQuery(String like, String schema, SqlPolicy policy, int limit) {
-        List<Object> params = new ArrayList<>();
-        params.add(like);
-        String sql = "SELECT TABLE_SCHEMA AS schema_name, TABLE_NAME AS table_name, COLUMN_NAME AS column_name, "
-                + "COLUMN_TYPE AS column_type, IS_NULLABLE AS nullable, COLUMN_KEY AS column_key, "
-                + "COLUMN_DEFAULT AS column_default, EXTRA AS extra, COLUMN_COMMENT AS comment "
-                + "FROM information_schema.COLUMNS WHERE LOWER(COLUMN_NAME) LIKE LOWER(?)"
-                + schemaFilter("TABLE_SCHEMA", schema, policy, params)
-                + " ORDER BY TABLE_SCHEMA, TABLE_NAME, ORDINAL_POSITION LIMIT ?";
-        params.add(limit + 1);
-        return new Query(sql, params);
-    }
-
-    private static Query indexQuery(String like, String schema, SqlPolicy policy, int limit, String indexColumn) {
-        List<Object> params = new ArrayList<>();
-        params.add(like);
-        String sql = "SELECT TABLE_SCHEMA AS schema_name, TABLE_NAME AS table_name, INDEX_NAME AS index_name, "
-                + "MIN(NON_UNIQUE) AS non_unique, MIN(INDEX_TYPE) AS index_type, "
-                + "GROUP_CONCAT(" + indexColumn + " ORDER BY SEQ_IN_INDEX SEPARATOR ',') "
-                + "AS index_columns FROM information_schema.STATISTICS WHERE LOWER(INDEX_NAME) LIKE LOWER(?)"
-                + schemaFilter("TABLE_SCHEMA", schema, policy, params)
-                + " GROUP BY TABLE_SCHEMA, TABLE_NAME, INDEX_NAME ORDER BY TABLE_SCHEMA, TABLE_NAME, INDEX_NAME LIMIT ?";
-        params.add(limit + 1);
-        return new Query(sql, params);
-    }
-
-    private static Query routineQuery(String like, String schema, SqlPolicy policy, int limit) {
-        List<Object> params = new ArrayList<>();
-        params.add(like);
-        String sql = "SELECT ROUTINE_SCHEMA AS schema_name, ROUTINE_NAME AS routine_name, ROUTINE_TYPE AS routine_type, "
-                + "DTD_IDENTIFIER AS returns_type, ROUTINE_COMMENT AS comment "
-                + "FROM information_schema.ROUTINES WHERE LOWER(ROUTINE_NAME) LIKE LOWER(?)"
-                + schemaFilter("ROUTINE_SCHEMA", schema, policy, params)
-                + " ORDER BY ROUTINE_SCHEMA, ROUTINE_NAME LIMIT ?";
-        params.add(limit + 1);
-        return new Query(sql, params);
-    }
-
-    /**
-     * An explicit schema wins; otherwise the profile's allowlist; otherwise every schema except the
-     * system ones.
-     */
-    private static String schemaFilter(String column, String schema, SqlPolicy policy, List<Object> params) {
-        if (schema != null) {
-            params.add(schema);
-            return " AND " + column + " = ?";
-        }
-        if (!policy.schemas().isEmpty()) {
-            params.addAll(policy.schemas());
-            return " AND " + column + " IN (" + "?, ".repeat(policy.schemas().size() - 1) + "?)";
-        }
-        return " AND " + column + " NOT IN ('mysql', 'sys', 'information_schema', 'performance_schema')";
-    }
-
-    private List<Map<String, Object>> fetch(Connection connection, ProfileRuntime runtime, Query query)
+    private List<Map<String, Object>> fetch(Connection connection, ProfileRuntime runtime, Catalog.Query query)
             throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(query.sql())) {
             ps.setQueryTimeout(runtime.profile().limits().queryTimeoutSeconds());

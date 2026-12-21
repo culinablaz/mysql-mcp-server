@@ -181,7 +181,7 @@ public final class QueryExecutor {
                 boolean finished = false;
                 try {
                     PreviewCapture preview = dryRun ? new PreviewCapture(connection, profile,
-                            runtime.policy().engine().changeShape(c)) : null;
+                            dialect.catalog(), runtime.policy().engine().changeShape(c)) : null;
                     if (preview != null) {
                         preview.before();
                     }
