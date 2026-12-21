@@ -289,7 +289,8 @@ class ConfigLoaderTest {
         }
         assertThat(loader.parse("setup: {agentProposals: false}", Path.of("c")).setup().agentProposals()).isFalse();
         assertThat(ServerConfig.empty(Path.of("c")).setup().agentProposals()).isTrue();
-        assertThat(ServerConfig.empty(Path.of("c")).setup().approveInEditor()).as("the window by default").isFalse();
+        assertThat(ServerConfig.empty(Path.of("c")).setup().approveInEditor()).as("the editor by default").isTrue();
+        assertThat(loader.parse("setup: {agentProposals: false}", Path.of("c")).setup().approveInEditor()).isTrue();
         assertThat(loader.parse("setup: {approveIn: editor}", Path.of("c")).setup().approveInEditor()).isTrue();
         assertThat(loader.parse("setup: {approveIn: window}", Path.of("c")).setup().approveInEditor()).isFalse();
     }

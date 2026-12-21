@@ -191,7 +191,7 @@ public abstract class AbstractTool {
             try {
                 return answer.get(wait.toNanos(), TimeUnit.NANOSECONDS);
             } catch (ExecutionException ex) {
-                LOG.debug("The client could not show a question: {}", ex.getCause().toString());
+                LOG.info("The editor could not be asked: {}", ex.getCause().toString());
                 return null;
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();

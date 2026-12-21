@@ -69,8 +69,7 @@ class ConfigGuardTest {
                         "app: public key retrieval allowed"),
                 Arguments.of("audit:\n", "audit:\n  enabled: false\n", "audit log: turned off"),
                 Arguments.of("audit:\n", "audit:\n  logSql: false\n", "audit log: SQL left out"),
-                Arguments.of("/var/log/mcp/audit.jsonl", "/tmp/elsewhere.jsonl", "audit log: moved to another file"),
-                Arguments.of("audit:\n", "setup:\n  approveIn: editor\naudit:\n", "approvals: asked in the editor first"));
+                Arguments.of("/var/log/mcp/audit.jsonl", "/tmp/elsewhere.jsonl", "audit log: moved to another file"));
     }
 
     @ParameterizedTest
@@ -88,27 +87,33 @@ class ConfigGuardTest {
     }
 
     @Test
-    void approvalsInTheEditorNeedTheUsersConfirmationButGoingBackToTheWindowDoesNot() throws Exception {
-        ServerConfig window = parse(BASE);
-        ServerConfig editor = parse("setup:\n  approveIn: editor\n" + BASE);
+    void leavingTheWindowNeedsTheUsersConfirmationButChoosingItDoesNot() throws Exception {
+        ServerConfig editor = parse(BASE);
+        ServerConfig window = parse("setup:\n  approveIn: window\n" + BASE);
+        ServerConfig named = parse("setup:\n  approveIn: editor\n" + BASE);
 
-        assertThat(ConfigGuard.check(editor, window, null).config().setup().approveInEditor()).isFalse();
+        assertThat(editor.setup().approveInEditor()).as("the editor by default").isTrue();
+        assertThat(ConfigGuard.check(editor, null, null).config().setup().approveInEditor()).as("a first start").isTrue();
+        for (ServerConfig back : new ServerConfig[] {editor, named}) {
+            ConfigGuard.Result result = ConfigGuard.check(back, window, null);
+            assertThat(result.waiting()).containsExactly("approvals: asked in the editor first");
+            assertThat(result.config().setup().approveInEditor()).isFalse();
+        }
         assertThat(ConfigGuard.check(editor, window, editor).waiting()).as("confirmed before").isEmpty();
-        assertThat(ConfigGuard.check(editor, editor, null).config().setup().approveInEditor()).isTrue();
         assertThat(ConfigGuard.check(window, editor, editor).waiting()).isEmpty();
         assertThat(ConfigGuard.check(window, editor, editor).config().setup().approveInEditor()).isFalse();
     }
 
     @Test
-    void approvalsInTheEditorApplyFromAConfirmedFile() throws Exception {
-        String text = "setup:\n  approveIn: editor\n" + BASE;
+    void theWindowStaysChosenFromAConfirmedFile() throws Exception {
+        String text = "setup:\n  approveIn: window\n" + BASE;
         ConfigApproval approval = new ConfigApproval(dir.resolve("config.yaml"));
         approval.approve(text);
 
-        ConfigGuard.Result result = ConfigGuard.guard(text, parse(text), parse(BASE), approval);
+        ConfigGuard.Result result = ConfigGuard.guard(BASE, parse(BASE), null, approval);
 
-        assertThat(result.waiting()).isEmpty();
-        assertThat(result.config().setup().approveInEditor()).isTrue();
+        assertThat(result.waiting()).containsExactly("approvals: asked in the editor first");
+        assertThat(result.config().setup().approveInEditor()).isFalse();
     }
 
     @Test

@@ -176,6 +176,7 @@ class McpServer:
             with open(asks, "a") as f:
                 f.write(json.dumps({"t": time.time(), "answer": self.elicit,
                                     "message": req.get("params", {}).get("message", "")}) + "\n")
+        time.sleep(1.2)  # the server ignores an answer that comes sooner than a person could read the question
         result = {"action": self.elicit} if self.elicit == "decline" else {"action": "accept", "content": {}}
         self.proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": req["id"], "result": result}) + "\n")
         self.proc.stdin.flush()

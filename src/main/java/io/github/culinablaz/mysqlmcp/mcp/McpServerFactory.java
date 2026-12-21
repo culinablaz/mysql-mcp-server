@@ -5,6 +5,7 @@ import java.io.OutputStream;
 import java.util.List;
 
 import io.github.culinablaz.mysqlmcp.approval.PrivacyReview;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.tools.AbstractTool;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
@@ -59,6 +60,9 @@ public final class McpServerFactory {
                 .instructions(INSTRUCTIONS)
                 // listChanged: the tool list follows the config file while the server runs.
                 .capabilities(McpSchema.ServerCapabilities.builder().tools(true).prompts(false).build())
+                // What the server asks the client is a question to the user (an approval in the editor's
+                // dialog), who needs longer than the SDK's 10 seconds; the wait itself is bounded by the caller.
+                .requestTimeout(SetupHost.CHANGE_WAIT.plusSeconds(30))
                 .jsonMapper(mapper)
                 .jsonSchemaValidator(new DefaultJsonSchemaValidator(JsonMapper.shared()))
                 .tools(tools.stream().map(AbstractTool::specification).toList())

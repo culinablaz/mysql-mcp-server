@@ -428,17 +428,17 @@ class ProposalTest {
     }
 
     @Test
-    void theSettingMovesApprovalsToTheEditorAndBack() throws Exception {
-        assertThat(api.state()).as("the window by default").containsEntry("approveIn", "window");
-        Map<String, Object> settings = new LinkedHashMap<>(Map.of("approveIn", "editor"));
+    void theSettingMovesApprovalsToTheWindowAndBack() throws Exception {
+        assertThat(api.state()).as("the editor by default").containsEntry("approveIn", "editor");
+        Map<String, Object> settings = new LinkedHashMap<>(Map.of("approveIn", "window"));
         api.saveSettings(settings);
-        assertThat(Files.readString(config)).contains("approveIn: editor");
-        assertThat(api.state()).containsEntry("approveIn", "editor").containsEntry("agentProposals", true);
+        assertThat(Files.readString(config)).contains("approveIn: window");
+        assertThat(api.state()).containsEntry("approveIn", "window").containsEntry("agentProposals", true);
 
-        settings.put("approveIn", "window");
+        settings.put("approveIn", "editor");
         api.saveSettings(settings);
         assertThat(Files.readString(config)).as("the default is not written down").doesNotContainPattern("(?m)^setup:");
-        assertThat(api.state()).containsEntry("approveIn", "window");
+        assertThat(api.state()).containsEntry("approveIn", "editor");
 
         settings.put("approveIn", "somewhere");
         assertThatThrownBy(() -> api.saveSettings(settings)).hasMessageContaining("window or editor");
