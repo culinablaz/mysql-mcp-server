@@ -191,7 +191,7 @@
             <div class="set-row"><div><strong>Connection proposals</strong><p>The agent can fill in a connection for you. This page then opens with its suggestion, and nothing is saved until you check it, type the password and save. The agent never sees passwords.</p></div>
               <wa-switch id="s-agentProposals" aria-label="Let the agent propose connections"></wa-switch></div>
             <wa-divider></wa-divider>
-            <div class="set-row"><div><strong>Approve changes in my editor</strong><p>Changes that wait for your approval, and slow queries that ask to run longer, ask in your editor's own dialog first (Claude Code, Cursor, VS Code, Codex, Copilot CLI). This window opens when the editor cannot ask, answers by itself, or stays silent for 30 seconds. Turn this off to always answer here: only this window proves that you answered, because an editor can be set to answer its own dialogs, for example with hooks or an autopilot mode.</p></div>
+            <div class="set-row"><div><strong>Approve changes in my editor</strong><p>Changes that wait for your approval, and slow queries that ask to run longer, normally ask in this window: it shows the rows that change, and only this window proves that you answered. Turn this on to be asked in your editor first (Claude Code, Cursor, VS Code, Codex, Copilot CLI). Each editor shows the request in its own way, and an editor can be set to answer by itself, for example with hooks or an autopilot mode. This window still opens when the editor cannot ask, answers within a second, or stays silent for 30 seconds.</p></div>
               <wa-switch id="s-approveInEditor" aria-label="Approve changes in my editor"></wa-switch></div>
           </wa-card>
         </div>

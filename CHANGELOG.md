@@ -3,6 +3,25 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## Unreleased
+
+### Changed
+
+- Changes and longer runs ask for your approval in the setup window again by default. It opens by
+  itself, shows the rows that change, and looks the same whatever editor you use; editors each show
+  the question in their own way (Cursor as one paragraph, Claude Code folded). This applies to existing
+  config files too, unless they say `approveIn: editor`. To be asked in your editor first, set
+  `setup.approveIn: editor` (on the setup page, turn on *Approve changes in my editor*); the window
+  then stays the fallback, as in 0.4.0. Setting it from outside the setup page waits for your
+  confirmation there. See [docs/security.md](docs/security.md#approving-changes).
+- The approval question in an editor's dialog is easier to read, above all in Cursor, which runs
+  the text together into one paragraph. It now leads with the decision and the effect ("Run this
+  INSERT on connection 'shop'? A trial run, rolled back, added 1 row."), then the statement, then the
+  rows one sentence each, and ends with wording that fits both Accept/Decline and Submit/Cancel. The
+  note on why no rows can be shown (such as a table with no AUTO_INCREMENT column) is left out.
+- Closing the dialog without an answer (Cancel in Cursor) now tells the agent the change was not
+  approved, rather than that nobody answered.
+
 ## 0.4.1 - 2026-12-21
 
 ### Fixed

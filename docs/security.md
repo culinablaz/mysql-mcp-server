@@ -196,30 +196,34 @@ changes no rows runs without asking.
 
 Where the question appears:
 
-1. In your editor's own dialog, through MCP elicitation, when the editor says it can show one
-   (Claude Code, Cursor, VS Code with Copilot, Copilot CLI and Codex 0.129 or later do). Accept runs
-   the change, decline stops it.
-2. In the setup window (the same pop-up as for agent proposals), whenever the editor gives no answer
-   that you could have given:
-   - it cannot show a dialog (Claude Desktop), or the request fails;
-   - it answers within a second, sooner than anyone could read the question. Editors do this in runs
-     nobody watches (`claude --print`, `codex exec`), with an approval policy that declines, outside an
-     agent's turn, or with a hook that answers for you. Such an answer does not count, whether it says
-     yes or no;
-   - it stays silent for 30 seconds, which is what a dialog that never appeared looks like. The window
-     then opens as well, and the first answer wins.
+1. In the setup window (the same pop-up as for agent proposals). It opens by itself, shows the rows
+   that change, and is the only answer the server can be sure came from you, since the agent never
+   gets its link.
+2. In your editor's own dialog, through MCP elicitation, when no browser can open and the editor says
+   it can show one (Claude Code, Cursor, VS Code with Copilot, Copilot CLI and Codex 0.129 or later
+   do). An answer that comes within a second, sooner than anyone could read the question, does not
+   count.
 3. Otherwise nowhere, and the change is refused. Nothing runs without an answer.
 
-So an editor that handles dialogs badly costs you nothing but the window opening, and the server does
-not need to know which editor it is talking to.
+If you would rather answer where you are working, set `setup.approveIn: editor` (on the setup page,
+turn on *Approve changes in my editor*). The editor's dialog then asks first. It asks "Run this UPDATE
+on connection 'shop'?" and says how many rows a trial run (rolled back) changed, then shows the
+statement and the rows. Accept (Submit in Cursor) runs the change; Decline or Cancel stops it. Each
+editor shows the question in its own way: Cursor runs it together into one paragraph, and Claude Code
+folds long ones. The setup window still opens whenever the editor gives no answer that you could have
+given:
 
-The editor comes first because that is where you are working. It is not proof that you answered: an
-editor can be set to answer its own dialogs after a pause (a Claude Code hook can), and the server
-cannot tell that from you. Only the setup window is proof, since the agent never gets its link. If
-you want that for every change, set `setup.approveIn: window` (on the setup page, turn off *Approve
-changes in my editor*): the window then asks first, and the editor's dialog only when no browser can
-open. Once you have chosen the window, an edit to the config file made outside the setup page cannot
-move approvals back to the editor until you confirm it there, and an agent proposal cannot set it.
+- it cannot show a dialog (Claude Desktop), or the request fails;
+- it answers within a second. Editors do this in runs nobody watches (`claude --print`,
+  `codex exec`), with an approval policy that declines, outside an agent's turn, or with a hook that
+  answers for you. Such an answer does not count, whether it says yes or no;
+- it stays silent for 30 seconds, which is what a dialog that never appeared looks like. The window
+  then opens as well, and the first answer wins.
+
+The editor's dialog is not proof that you answered: an editor can be set to answer its own dialogs
+after a pause (a Claude Code hook can), and the server cannot tell that from you. That is why the
+window is the default, why an edit to the config file made outside the setup page cannot move
+approvals to the editor until you confirm it there, and why an agent proposal cannot set it.
 
 The agent never gets the window's link and cannot answer the editor's dialog, so it cannot approve
 its own change. It gets your answer and message. A change waits up to 5 minutes, and one change waits
@@ -262,7 +266,7 @@ Only you, on this computer, can use it:
 - No response ever contains a saved password.
 - It lives as long as its window: a few seconds after you close the window (or click Close, or press
   Ctrl+C) it stops. A link that is never opened stops it after 30 minutes. A change or proposal still
-  waiting when the window closes does not run, and the agent is told nobody answered.
+  waiting when the window closes does not run, and the agent is told it was not approved.
 
 **The agent never gets the link.** When the agent opens the page (`open_setup`, or a proposal), the
 server opens the browser itself with a fresh one-time code and never logs it or returns it, so the

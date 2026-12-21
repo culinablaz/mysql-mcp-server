@@ -31,7 +31,7 @@ tools. So the server only takes such an edit as it is when it gives the agent le
   `allowPublicKeyRetrieval` on; a higher `queryTimeoutSeconds` (a read could then run that long without
   asking you); a higher `maxAffectedRows` on a connection with `confirmChanges: false` (there it is the
   only cap on what one write can change); the audit log off, moved or without SQL; `setup.approveIn`
-  going from `window` back to `editor`.
+  going from `window` to `editor`.
 
 Until you answer, the connection keeps its earlier settings (a new one is not loaded, and its `cmd:`
 password does not run). The setup page lists the waiting changes at the top, with **Apply them** and
@@ -59,8 +59,8 @@ audit:
   logSql: true
 setup:
   agentProposals: true      # the agent may propose connections for you to approve (false hides it)
-  approveIn: editor         # where changes ask for your approval first: editor (its own dialog, with the
-                            # setup page as the fallback) or window (the setup page)
+  approveIn: window         # where changes ask for your approval first: window (the setup page, the
+                            # default) or editor (its own dialog, with the setup page as the fallback)
 connections:
   local:
     description: Local dev database (docker)

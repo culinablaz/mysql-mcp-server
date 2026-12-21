@@ -22,9 +22,9 @@ import java.util.stream.Collectors;
  * higher row limit for writes on a connection whose changes do not wait for approval (there it is the only
  * cap on what one statement can change);
  * <li>the audit log turned off, moved, or without the SQL;
- * <li>approvals moved from the setup window back to the editor ({@code setup.approveIn: window} removed
- * or set to {@code editor}): an editor can answer its own dialog, so only the window proves that a
- * person answered, and whoever chose the window keeps it until they say otherwise.
+ * <li>approvals moved from the setup window to the editor ({@code setup.approveIn: editor}): an editor
+ * can answer its own dialog, so only the window proves that a person answered, and it stays the place
+ * to answer until the user says otherwise.
  * </ul>
  * Descriptions, the other limits, the default schema, {@code privacyReviewed} (it only stops a reminder) and removed
  * connections apply at once.

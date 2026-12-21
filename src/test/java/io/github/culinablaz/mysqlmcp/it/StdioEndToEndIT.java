@@ -446,7 +446,7 @@ class StdioEndToEndIT {
             assertThat(change.get("status").asString()).isEqualTo("waiting");
             assertThat(change.get("sql").asString()).isEqualTo("UPDATE e2e_items SET v = 0 WHERE id = 1");
             assertThat(change.get("affectedRows").asLong()).isEqualTo(1);
-            assertThat(change.get("previewText").asString()).contains("Rows it would change:", "1  | 10 → 0");
+            assertThat(change.get("previewText").asString()).contains("Rows it would change:", "id = 1, v = 10 → 0.");
             assertThat(change.toString()).doesNotContain("rw_pw", server.host() + ":");
 
             post(base + "/api/changes/" + id + "/approve", token, Map.of("note", "go ahead"));
@@ -557,7 +557,8 @@ class StdioEndToEndIT {
             McpSchema.CallToolResult declined = write(client, "UPDATE e2e_items SET v = 0 WHERE id = 1");
             assertThat(text(declined)).contains("rejected");
             assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 1")).isEqualTo(10);
-            assertThat(asked.get(0).message()).contains("UPDATE e2e_items SET v = 0 WHERE id = 1", "1  | 10 → 0")
+            assertThat(asked.get(0).message()).contains("Run this UPDATE on connection", "changed 1 row.",
+                    "UPDATE e2e_items SET v = 0 WHERE id = 1", "id = 1, v = 10 → 0.")
                     .doesNotContain("rw_pw");
 
             answer.set(McpSchema.ElicitResult.Action.ACCEPT);
@@ -568,13 +569,13 @@ class StdioEndToEndIT {
             answer.set(McpSchema.ElicitResult.Action.CANCEL);
             McpSchema.CallToolResult dismissed = write(client, "UPDATE e2e_items SET v = 5 WHERE id = 2");
             assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 2")).isEqualTo(20);
-            assertThat(text(dismissed)).contains("closed without an answer", "nothing was changed");
+            assertThat(text(dismissed)).contains("closed the question without approving it", "nothing was changed");
         }
     }
 
     /**
-     * By default the editor's dialog asks even when a window could open; an editor that answers by
-     * itself, or cannot show a dialog, falls back to the setup window.
+     * With {@code approveIn: editor} the editor's dialog asks even when a window could open; an editor
+     * that answers by itself, or cannot show a dialog, falls back to the setup window.
      */
     @Test
     void approvalsInTheEditorComeFirstAndFallBackToTheWindow() throws Exception {
@@ -584,6 +585,7 @@ class StdioEndToEndIT {
         }
         resetChangeItems(server);
         Path config = writeConfig(server);
+        Files.writeString(config, "setup:\n  approveIn: editor\n" + Files.readString(config));
         Path opened = dir.resolve("opened-editor-first.txt");
         List<McpSchema.ElicitFormRequest> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
         java.util.concurrent.atomic.AtomicBoolean unseen = new java.util.concurrent.atomic.AtomicBoolean();
