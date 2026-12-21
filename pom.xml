@@ -6,7 +6,7 @@
 
   <groupId>io.github.culinablaz</groupId>
   <artifactId>mysql-mcp-server</artifactId>
-  <version>0.4.1-SNAPSHOT</version>
+  <version>0.5.0-SNAPSHOT</version>
   <packaging>jar</packaging>
 
   <name>mysql-mcp-server</name>
