@@ -214,7 +214,7 @@ public final class ConfigLoader {
                 }
             }
         }
-        if (database != null && !schemas.isEmpty() && !schemas.contains(database)) {
+        if (driver.databaseIsSchema() && database != null && !schemas.isEmpty() && !schemas.contains(database)) {
             throw new ConfigException(path + ".database '" + database + "' must be one of its schemas " + schemas);
         }
 
@@ -223,10 +223,15 @@ public final class ConfigLoader {
         int poolSize = optInt(node, ConfigKeys.POOL_SIZE, path, 2, 1, 20);
         int connectTimeoutSeconds = optInt(node, ConfigKeys.CONNECT_TIMEOUT_SECONDS, path, 10, 1, 120);
 
-        return new ConnectionProfile(name, description, driver.type(), host, port, tunnel, database, user, password, access,
-                allowDrop, allowCall, confirmChanges, sslMode, allowPublicKeyRetrieval, requireReadOnlyGrants, schemas,
-                denyTableData, maskColumns, privacyReviewed, limits, poolSize,
+        ConnectionProfile profile = new ConnectionProfile(name, description, driver.type(), host, port, tunnel, database,
+                user, password, access, allowDrop, allowCall, confirmChanges, sslMode, allowPublicKeyRetrieval,
+                requireReadOnlyGrants, schemas, denyTableData, maskColumns, privacyReviewed, limits, poolSize,
                 connectTimeoutSeconds);
+        String unsupported = driver.unsupported(profile);
+        if (unsupported != null) {
+            throw new ConfigException(path + ": " + unsupported);
+        }
+        return profile;
     }
 
     private static void checkTablePatterns(List<String> patterns, String path) throws ConfigException {

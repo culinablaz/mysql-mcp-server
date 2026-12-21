@@ -112,7 +112,7 @@ public final class QueryExecutor {
             throws SQLException, ConnectionUnavailableException {
         try (Connection connection = runtime.borrow()) {
             // Every borrow sets the session limits again, so a longer approved limit ends with this call.
-            runtime.dialect().resetSession(connection, limits, readOnly);
+            runtime.dialect().resetSession(connection, limits, readOnly, runtime.policy().defaultSchema());
             try (Statement s = connection.createStatement()) {
                 s.execute(readOnly ? "START TRANSACTION READ ONLY" : "START TRANSACTION");
             }
@@ -173,14 +173,14 @@ public final class QueryExecutor {
         ConnectionProfile profile = runtime.profile();
         try (Connection connection = runtime.borrow()) {
             ServerDialect dialect = runtime.dialect();
-            dialect.resetSession(connection, profile.limits(), false);
-            dialect.requireRollback(connection, profile.database(), c);
+            dialect.resetSession(connection, profile.limits(), false, runtime.policy().defaultSchema());
+            dialect.requireRollback(connection, runtime.policy().defaultSchema(), c);
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
                 s.execute("START TRANSACTION");
                 boolean finished = false;
                 try {
-                    PreviewCapture preview = dryRun ? new PreviewCapture(connection, profile,
+                    PreviewCapture preview = dryRun ? new PreviewCapture(connection, profile, runtime.policy().defaultSchema(),
                             dialect.catalog(), runtime.policy().engine().changeShape(c)) : null;
                     if (preview != null) {
                         preview.before();
@@ -240,7 +240,7 @@ public final class QueryExecutor {
     public List<String> ddl(ProfileRuntime runtime, Classification c) throws SQLException, ConnectionUnavailableException {
         ConnectionProfile profile = runtime.profile();
         try (Connection connection = runtime.borrow()) {
-            runtime.dialect().resetSession(connection, profile.limits(), false);
+            runtime.dialect().resetSession(connection, profile.limits(), false, runtime.policy().defaultSchema());
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
                 s.execute(c.sql());

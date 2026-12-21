@@ -1,17 +1,19 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
-import io.github.culinablaz.mysqlmcp.approval.PrivacyReview;
-import io.github.culinablaz.mysqlmcp.approval.SetupHost;
-import io.github.culinablaz.mysqlmcp.config.AccessLevel;
-import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
-import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema;
+
+import io.github.culinablaz.mysqlmcp.approval.PrivacyReview;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
+import io.github.culinablaz.mysqlmcp.config.AccessLevel;
+import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
+import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.dialect.Dialects;
 
 /** {@code list_connections}: profile names and what they allow. Never host, user or password. */
 public final class ListConnectionsTool extends AbstractTool {
@@ -46,11 +48,14 @@ public final class ListConnectionsTool extends AbstractTool {
             Map<String, Object> c = new LinkedHashMap<>();
             c.put("name", p.name());
             c.put("description", p.description());
+            if (!p.type().equals(Dialects.DEFAULT_TYPE)) {
+                c.put("type", p.type());
+            }
             // Say what is missing too: agents read the absence of "DROP allowed" as no restriction.
             String drop = p.access() != AccessLevel.DDL ? ""
                     : p.allowDrop() ? " (DROP/TRUNCATE allowed)" : " (no DROP, TRUNCATE or ALTER ... DROP)";
             c.put("access", p.access().configName() + drop);
-            c.put("defaultSchema", p.database());
+            c.put("defaultSchema", runtime.policy().defaultSchema());
             c.put("serverVersion", runtime.serverVersion());
             c.put("status", status);
             // Writes that change more rows roll back; saying so up front lets the agent plan batches.

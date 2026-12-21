@@ -59,7 +59,7 @@ public final class DescribeTableTool extends AbstractTool {
             table = table.substring(1, table.length() - 1);
         }
         if (schema == null) {
-            schema = runtime.profile().database();
+            schema = runtime.policy().defaultSchema();
         }
         if (schema == null) {
             throw new InvalidArgumentException("Connection '" + runtime.name() + "' has no default schema: pass "

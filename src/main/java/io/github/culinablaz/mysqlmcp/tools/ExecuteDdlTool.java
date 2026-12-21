@@ -103,7 +103,7 @@ public final class ExecuteDdlTool extends AbstractTool {
     private String tablesLine(ProfileRuntime runtime, Classification c) {
         List<String> parts = new ArrayList<>();
         for (TableRef t : c.targets()) {
-            String schema = t.schemaOr(runtime.profile().database());
+            String schema = t.schemaOr(runtime.policy().defaultSchema());
             if (schema == null) {
                 parts.add(t.name());
                 continue;

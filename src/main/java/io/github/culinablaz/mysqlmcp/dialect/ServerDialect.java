@@ -25,8 +25,12 @@ public interface ServerDialect {
      * Resets a connection that was just taken from the pool, so nothing an earlier call changed carries over:
      * ends any open transaction, sets the time and lock limits and the session's read-only mode. Runs on every
      * borrow; the statement policy already rejects session changes, so this is the second line.
+     *
+     * @param defaultSchema the schema unqualified names are in ({@link io.github.culinablaz.mysqlmcp.sql.SqlPolicy#defaultSchema}),
+     *     for a server that resolves them through the session ({@code search_path}); may be {@code null}
      */
-    void resetSession(Connection connection, Limits limits, boolean readOnly) throws SQLException;
+    void resetSession(Connection connection, Limits limits, boolean readOnly, String defaultSchema)
+            throws SQLException;
 
     /** The account's effective privileges, sorted into read-safe, extra, write-capable and risky. */
     GrantReport grants(Connection connection) throws SQLException;

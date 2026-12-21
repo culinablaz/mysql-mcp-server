@@ -1,0 +1,240 @@
+package io.github.culinablaz.mysqlmcp.dialect.postgres;
+
+import static io.github.culinablaz.mysqlmcp.dialect.postgres.PostgresQuirk.TRANSACTION_TIMEOUT;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+import org.postgresql.core.BaseConnection;
+import org.postgresql.core.TransactionState;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+import io.github.culinablaz.mysqlmcp.config.Limits;
+import io.github.culinablaz.mysqlmcp.dialect.Catalog;
+import io.github.culinablaz.mysqlmcp.dialect.Explain;
+import io.github.culinablaz.mysqlmcp.dialect.GrantReport;
+import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
+import io.github.culinablaz.mysqlmcp.dialect.ServerIdentity;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
+
+/** A PostgreSQL server, with the flags {@link PostgresQuirk#TABLE} sets for its version. */
+final class PostgresDialect implements ServerDialect {
+
+    private static final JsonMapper JSON = JsonMapper.builder().build();
+    private static final PostgresCatalog CATALOG = new PostgresCatalog();
+
+    private final ServerIdentity identity;
+    private final Set<PostgresQuirk> quirks;
+
+    PostgresDialect(ServerIdentity identity, Set<PostgresQuirk> quirks) {
+        this.identity = identity;
+        this.quirks = Set.copyOf(quirks);
+    }
+
+    Set<PostgresQuirk> quirks() {
+        return quirks;
+    }
+
+    @Override
+    public ServerIdentity identity() {
+        return identity;
+    }
+
+    @Override
+    public String productName() {
+        return "PostgreSQL";
+    }
+
+    /**
+     * Ends any open transaction, then resets every setting an earlier call could have changed ({@code RESET ALL})
+     * and sets the limits, {@code standard_conforming_strings} (the lexer reads {@code '...'} without backslash
+     * escapes), the session's transaction access mode and {@code search_path}. PostgreSQL searches
+     * {@code pg_catalog} first whatever the path says, so a table or function in the schema cannot stand in for a
+     * built-in one; {@code pg_temp} goes last for the same reason.
+     */
+    @Override
+    public void resetSession(Connection connection, Limits limits, boolean readOnly, String defaultSchema)
+            throws SQLException {
+        if (!connection.getAutoCommit()) {
+            connection.setAutoCommit(true);
+        }
+        long statementMs = limits.queryTimeoutSeconds() * 1000L;
+        long lockMs = limits.lockWaitTimeoutSeconds() * 1000L;
+        StringBuilder sql = new StringBuilder();
+        if (inTransaction(connection)) {
+            sql.append("ROLLBACK; ");
+        }
+        sql.append("RESET ALL; ");
+        sql.append("SET SESSION statement_timeout = ").append(statementMs).append("; ");
+        sql.append("SET SESSION lock_timeout = ").append(lockMs).append("; ");
+        sql.append("SET SESSION idle_in_transaction_session_timeout = ").append(statementMs + 60_000).append("; ");
+        if (quirks.contains(TRANSACTION_TIMEOUT)) {
+            sql.append("SET SESSION transaction_timeout = ").append(statementMs + 60_000).append("; ");
+        }
+        sql.append("SET SESSION standard_conforming_strings = on; ");
+        sql.append("SET SESSION search_path = ")
+                .append(defaultSchema == null ? "" : CATALOG.quote(defaultSchema) + ", ").append("pg_temp; ");
+        sql.append(readOnly ? "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY"
+                : "SET SESSION CHARACTERISTICS AS TRANSACTION READ WRITE");
+        try (Statement s = connection.createStatement()) {
+            s.setEscapeProcessing(false);
+            s.execute(sql.toString());
+        }
+        connection.setReadOnly(readOnly);
+    }
+
+    /** Whether the connection has a transaction open; unknown counts as yes. */
+    static boolean inTransaction(Connection connection) {
+        try {
+            return connection.unwrap(BaseConnection.class).getTransactionState() != TransactionState.IDLE;
+        } catch (SQLException | RuntimeException e) {
+            return true;
+        }
+    }
+
+    @Override
+    public GrantReport grants(Connection connection) throws SQLException {
+        return PostgresGrants.check(connection);
+    }
+
+    @Override
+    public List<String> userSchemas(Connection connection) throws SQLException {
+        List<String> schemas = new ArrayList<>();
+        try (Statement s = connection.createStatement(); ResultSet rs = s.executeQuery(
+                "SELECT nspname FROM pg_catalog.pg_namespace WHERE nspname <> 'information_schema' "
+                        + "AND nspname NOT LIKE 'pg\\_%' AND has_schema_privilege(oid, 'USAGE') ORDER BY nspname")) {
+            while (rs.next()) {
+                schemas.add(rs.getString(1));
+            }
+        }
+        return schemas;
+    }
+
+    /**
+     * Every function the account may run outside {@code pg_catalog} and {@code information_schema}, in any schema:
+     * a qualified call is refused anyway, and a bare one resolves through {@code search_path}. Covered by
+     * {@code PostgresReadIT.storedFunctionsAreRefusedWhereReachIsLimited}.
+     */
+    @Override
+    public Set<String> storedFunctions(Connection connection) throws SQLException {
+        Set<String> names = new HashSet<>();
+        try (Statement s = connection.createStatement(); ResultSet rs = s.executeQuery(
+                "SELECT DISTINCT p.proname FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_namespace n "
+                        + "ON n.oid = p.pronamespace WHERE n.nspname NOT IN ('pg_catalog', 'information_schema') "
+                        + "AND has_function_privilege(p.oid, 'EXECUTE')")) {
+            while (rs.next()) {
+                names.add(rs.getString(1).toLowerCase(Locale.ROOT));
+            }
+        }
+        return Set.copyOf(names);
+    }
+
+    /** {@code EXPLAIN (FORMAT TEXT|JSON)}, with {@code ANALYZE} to run the statement. */
+    @Override
+    public Explain explain(String format, boolean analyze, String sql) {
+        boolean json = format.equals("json");
+        return new Explain("EXPLAIN (" + (analyze ? "ANALYZE, " : "") + "FORMAT " + (json ? "JSON" : "TEXT") + ") "
+                + sql, json ? "json" : "text");
+    }
+
+    @Override
+    public Catalog catalog() {
+        return CATALOG;
+    }
+
+    @Override
+    public List<String> planFacts(Connection connection, String select, int timeoutSeconds) throws SQLException {
+        String plan;
+        try (Statement s = connection.createStatement()) {
+            s.setEscapeProcessing(false);
+            s.setQueryTimeout(timeoutSeconds);
+            try (ResultSet rs = s.executeQuery("EXPLAIN (FORMAT JSON) " + select)) {
+                plan = rs.next() ? rs.getString(1) : null;
+            }
+        }
+        List<String> out = new ArrayList<>();
+        if (plan != null) {
+            try {
+                JsonNode root = JSON.readTree(plan);
+                collect(root.path(0).path("Plan"), out);
+            } catch (RuntimeException e) {
+                return List.of();
+            }
+        }
+        return out;
+    }
+
+    private static void collect(JsonNode node, List<String> out) {
+        if (node == null || node.isMissingNode() || out.size() >= 6) {
+            return;
+        }
+        String fact = planFact(node.path("Relation Name").asString(null), node.path("Node Type").asString(null),
+                node.path("Index Name").asString(null), node.path("Plan Rows").isNumber()
+                        ? node.path("Plan Rows").asLong() : null);
+        if (fact != null) {
+            out.add(fact);
+        }
+        for (JsonNode child : node.path("Plans")) {
+            collect(child, out);
+        }
+    }
+
+    /** One line of {@link #planFacts} from a plan node. */
+    static String planFact(String table, String nodeType, String index, Long rows) {
+        if (table == null || rows == null) {
+            return null;
+        }
+        String count = NumberFormat.getIntegerInstance(Locale.ROOT).format(rows);
+        String how = switch (nodeType == null ? "" : nodeType) {
+            case "Seq Scan" -> "reads every row, no index used";
+            case "Index Only Scan", "Index Scan", "Bitmap Heap Scan" -> index == null ? "uses an index" : "uses index " + index;
+            default -> "reads rows";
+        };
+        return table + ": " + how + ", about " + count + " rows";
+    }
+
+    /**
+     * Every PostgreSQL table rolls back, but a foreign table's rows live in another server, which a ROLLBACK here
+     * may not reach. Writes to foreign tables are refused.
+     */
+    @Override
+    public void requireRollback(Connection connection, String defaultSchema, Classification write)
+            throws SQLException, SqlRejectedException {
+        String sql = "SELECT c.relkind FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n "
+                + "ON n.oid = c.relnamespace WHERE n.nspname = ? AND c.relname = ?";
+        for (TableRef target : write.targets()) {
+            String schema = target.schemaOr(defaultSchema);
+            if (schema == null) {
+                continue;
+            }
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setString(1, schema);
+                ps.setString(2, target.name());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next() && "f".equals(rs.getString(1))) {
+                        throw new SqlRejectedException("Table " + new TableRef(schema, target.name()) + " is a "
+                                + "foreign table, whose rows a rollback here may not reach, so the affected-row limit "
+                                + "and dry_run cannot be enforced. This server does not write to such tables.");
+                    }
+                }
+            }
+        }
+    }
+
+    @Override
+    public long executeUpdate(Statement s, Classification write) throws SQLException {
+        return s.executeLargeUpdate(write.sql());
+    }
+}

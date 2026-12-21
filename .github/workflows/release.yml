@@ -47,7 +47,7 @@ jobs:
         run: mvn -B -ntp -q org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion=${{ steps.version.outputs.version }} -DgenerateBackupPoms=false
 
       - name: Unit, integration and end-to-end tests
-        run: mvn -B -ntp verify -Dit.mysql.images=mysql:8.0,mysql:8.4,mariadb:10.11,mariadb:11.4
+        run: mvn -B -ntp verify -Dit.mysql.images=mysql:8.0,mysql:8.4,mariadb:10.11,mariadb:11.4 -Dit.postgres.images=postgres:15,postgres:18
 
       - name: Check the jar reports its version
         run: |

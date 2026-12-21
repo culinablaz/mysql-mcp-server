@@ -3,6 +3,15 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## Unreleased
+
+### Added
+
+- PostgreSQL 15 and later, read-only for now: set `type: postgres` on a connection. Reads, `EXPLAIN`,
+  `describe_table`, `search_objects` and the grant check work as for MySQL. Writes, schema changes,
+  masked columns and adding the connection on the setup page come later. See
+  [docs/configuration.md](docs/configuration.md#postgresql).
+
 ## 0.4.0 - 2026-12-21
 
 ### Changed

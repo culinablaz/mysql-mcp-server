@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 MCP server (Java 25, MCP Java SDK 2.1, no framework) that gives MCP clients guarded access to MySQL 8.0/8.4
-and MariaDB 10.11/11.4.
+and MariaDB 10.11/11.4, and read-only access to PostgreSQL 15+.
 README.md is the project's front page: what it is, quick start, links. The details live in `docs/`:
 `security.md` (the layers and design choices), `configuration.md`, `setup.md` (setup page and editors) and
 `tools.md`. When a change alters behaviour a user can see, update the doc that describes it.
@@ -25,10 +25,10 @@ mvn -q verify
 ```
 
 Unit tests (`*Test`) need nothing and take seconds. Integration tests (`*IT`) start MySQL 8.4 and MariaDB 11.4
-side by side with Testcontainers and skip themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so
+(and PostgreSQL 18 for `Postgres*IT`) side by side with Testcontainers and skip themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so
 run ITs through `verify`, not `test`. CI runs them on every pull request, and on `main`, against all four servers (MySQL 8.0 and 8.4,
-MariaDB 10.11 and 11.4), so there is no need to run those locally: push the branch and read the CI result. Pick
-images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11`; skip integration tests with `-DskipITs`.
+MariaDB 10.11 and 11.4) and PostgreSQL 15 and 18, so there is no need to run those locally: push the branch and read the CI result. Pick
+images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11` and `-Dit.postgres.images=postgres:15`; skip integration tests with `-DskipITs`.
 
 ## Releasing
 
@@ -60,7 +60,8 @@ a deleted path.
 | `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `Catalog` (the SQL behind `describe_table`, `search_objects` and previews), `QuirkTable`, `GrantReport`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
 | `dialect.mysql` | The MySQL and MariaDB driver: JDBC URL and forced Connector/J settings, version probe, `MySqlQuirk` table, session guard, grant check, catalog, EXPLAIN syntax, the write path's engine check and `sql_safe_updates` retry, error codes |
 | `dialect.mysql.sql` | The MySQL driver's `SqlEngine` (`MySqlEngine`): MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, masked columns, preview shapes |
-| `sql` | What every database shares: `SqlPolicy` (a profile's rules on top of a driver's `SqlEngine`), `Classification`, `TableRef`, `StatementKind`, `Tier`, `ChangeShape` |
+| `dialect.postgres` | The PostgreSQL driver (read-only for now): forced PgJDBC settings, session reset, `PostgresQuirk`, grant check, catalog, EXPLAIN; `dialect.postgres.sql` holds its `SqlEngine` (PostgreSQL lexer, read classifier, function deny-list) |
+| `sql` | What every database shares: `SqlPolicy` (a profile's rules on top of a driver's `SqlEngine`), `Classification`, `TableRef`, `StatementKind`, `Tier`, `ChangeShape`; `sql.token` holds the token types, `TableScan` and `FunctionCalls` that both drivers' lexers feed |
 | `db` | Connection registry, HikariCP pools, tunnels, error scrubbing |
 | `exec` | Query executor (transaction wrappers, limits), value formatting, write previews |
 | `tools` | One class per MCP tool, with its schemas |

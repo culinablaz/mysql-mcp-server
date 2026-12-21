@@ -306,7 +306,7 @@ public final class ProfileRuntime implements AutoCloseable {
         }
         try (Connection c = borrow()) {
             ServerDialect server = dialect();
-            server.resetSession(c, profile.limits(), true);
+            server.resetSession(c, profile.limits(), true, policy == null ? null : policy.defaultSchema());
             Set<String> names = server.storedFunctions(c);
             functions = new FunctionNames(names, System.nanoTime());
             return names;

@@ -304,6 +304,33 @@ changes wait for you and not to edit the file to get around it.
 The page applies only the file text you saw: if the file changes again before you click, it shows the
 new list instead.
 
+## PostgreSQL
+
+A `postgres` connection runs reads only, with the same tools, limits, data reach and approvals as a
+MySQL one. What differs:
+
+- **Its own reading of SQL.** A PostgreSQL lexer decides comments (nested `/* */`), quotes, `E''`
+  escapes and dollar-quoted strings; `U&` strings, `$1` parameters and a `;` inside a statement are
+  refused. A read is `SELECT`, `WITH`, `TABLE`, `VALUES`, `SHOW` or `EXPLAIN`, and may not contain
+  `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`, `INTO`, `CALL`, `LOCK`, `NOTIFY` or a locking `FOR`
+  clause.
+- **Functions with side effects are refused**, by name: file and large-object access (`pg_read_file`,
+  `lo_export`), `dblink`, `set_config`, sequences (`nextval`), advisory locks, signals to other
+  sessions, `pg_sleep` and functions that run SQL from a string (`query_to_xml`, `crosstab`). A call to
+  any other user-defined function makes the statement's reach unknown, so it is refused where reach is
+  limited, as on MySQL.
+- **Session reset on borrow** rolls back, runs `RESET ALL`, and sets `statement_timeout`,
+  `lock_timeout`, `idle_in_transaction_session_timeout` (and `transaction_timeout` on 17 and later),
+  `standard_conforming_strings`, a read-only default transaction and a `search_path` of the
+  connection's first schema plus `pg_temp`. Every read runs in a read-only transaction that rolls back.
+- **The catalog.** `pg_catalog` tables that hold copies of values (statistics, `pg_authid`, settings)
+  count as data and need the schema to be allowed; the ones that only describe structure are readable.
+- **Grant check.** Superuser, `CREATEROLE`, `CREATEDB`, `REPLICATION`, `BYPASSRLS` and the file,
+  program and signal roles are warned about as risky; table write privileges, ownership and
+  `pg_write_all_data` count as write access.
+- PgJDBC is set to leave the `DETAIL` line out of error messages (it can quote a row's values) and
+  user and role names are scrubbed from the rest.
+
 ## Where the protection ends
 
 The agent only ever sees connection names. Host, port, user and JDBC URL never appear in tool output

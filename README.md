@@ -26,7 +26,8 @@ it, to change data. The server keeps the logins and checks every statement befor
   only, never rows) and propose what to protect; nothing changes until you approve.
 - **Tunnels built in.** Reach a database through `kubectl port-forward`, `ssh -L` or
   `cloud-sql-proxy`; the server starts the tunnel when needed and stops it when idle.
-- **MySQL 8.0 and 8.4, MariaDB 10.11 and 11.4**, detected automatically.
+- **MySQL 8.0 and 8.4, MariaDB 10.11 and 11.4**, detected automatically. PostgreSQL 15 and later
+  works read-only for now ([details](docs/configuration.md#postgresql)).
 
 ## Quick start
 

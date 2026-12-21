@@ -39,13 +39,19 @@ public final class SqlPolicy {
     private final List<GlobPattern> masks;
     private volatile StoredFunctions storedFunctions = StoredFunctions.NONE;
 
+    /** A policy whose unqualified names are in the profile's {@code database}, as in MySQL. */
     public SqlPolicy(SqlEngine engine, ConnectionProfile profile) {
+        this(engine, profile, profile.database());
+    }
+
+    /** @param defaultSchema the schema an unqualified name is in, or {@code null} when there is none */
+    public SqlPolicy(SqlEngine engine, ConnectionProfile profile, String defaultSchema) {
         this.engine = engine;
         this.connection = profile.name();
         this.access = profile.access();
         this.allowDrop = profile.allowDrop();
         this.allowCall = profile.allowCall();
-        this.defaultSchema = profile.database();
+        this.defaultSchema = defaultSchema;
         this.schemas = profile.schemas();
         this.denyTableData = profile.denyTableData().stream().map(TablePattern::new).toList();
         this.masks = profile.maskColumns().stream().map(GlobPattern::new).toList();

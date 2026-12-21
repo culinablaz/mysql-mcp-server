@@ -64,7 +64,8 @@ final class MySqlDialect implements ServerDialect {
     }
 
     @Override
-    public void resetSession(Connection connection, Limits limits, boolean readOnly) throws SQLException {
+    public void resetSession(Connection connection, Limits limits, boolean readOnly, String defaultSchema)
+            throws SQLException {
         SessionGuard.apply(connection, limits, readOnly, timeLimitAssignment(limits.queryTimeoutSeconds()));
     }
 

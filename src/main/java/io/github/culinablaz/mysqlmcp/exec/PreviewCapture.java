@@ -47,12 +47,13 @@ final class PreviewCapture {
     private final List<List<Object>> beforeKeys = new ArrayList<>();
     private String failure;
 
-    PreviewCapture(Connection connection, ConnectionProfile profile, Catalog catalog, ChangeShape shape) {
+    PreviewCapture(Connection connection, ConnectionProfile profile, String defaultSchema, Catalog catalog,
+            ChangeShape shape) {
         this.connection = connection;
         this.catalog = catalog;
         this.profile = profile;
         this.shape = shape;
-        this.schema = shape.target() == null ? null : shape.target().schemaOr(profile.database());
+        this.schema = shape.target() == null ? null : shape.target().schemaOr(defaultSchema);
     }
 
     /** Reads the rows an UPDATE or DELETE would touch, before it runs. */

@@ -159,6 +159,45 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void aPostgresConnectionIsReadOnlyForNow() throws Exception {
+        ServerConfig config = loader.parse("""
+                connections:
+                  pg:
+                    type: postgres
+                    host: db
+                    user: u
+                    database: app
+                    schemas: [sales, public]
+                """, Path.of("config.yaml"));
+        assertThat(config.connections().get("pg").database()).isEqualTo("app");
+        assertError("""
+                connections:
+                  pg:
+                    type: postgresql
+                    host: db
+                    user: u
+                """, "connections.pg: a postgres connection needs database");
+        assertError("""
+                connections:
+                  pg:
+                    type: postgres
+                    host: db
+                    user: u
+                    database: app
+                    access: read-write
+                """, "connections.pg: postgres connections are read-only for now");
+        assertError("""
+                connections:
+                  pg:
+                    type: postgres
+                    host: db
+                    user: u
+                    database: app
+                    maskColumns: ["*password*"]
+                """, "maskColumns is not supported on postgres connections yet");
+    }
+
+    @Test
     void theOldMaskSecretsKeyLoadsWithAWarning() throws Exception {
         ServerConfig config = loader.parse("""
                 connections:
