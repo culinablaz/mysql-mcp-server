@@ -21,17 +21,17 @@ import org.slf4j.LoggerFactory;
 import io.modelcontextprotocol.spec.McpSchema;
 
 /**
- * Asks the user to approve a change on a connection with {@code confirmChanges}: in the editor's own
- * dialog (an MCP form elicitation) first, and in the setup page whenever the editor gives no answer a
- * person could have given; failing both, the change is refused. With {@code setup.approveIn: window}
- * the page comes first and the editor's dialog is the fallback.
+ * Asks the user to approve a change on a connection with {@code confirmChanges}: in the setup page
+ * first, and in the editor's own dialog (an MCP form elicitation) when the page cannot open; failing
+ * both, the change is refused. With {@code setup.approveIn: editor} the editor's dialog comes first,
+ * and the page whenever the editor gives no answer a person could have given.
  *
  * <p>An editor can say it shows dialogs and then answer them itself (a run nobody watches, an approval
  * policy that declines, a hook), or show nothing at all. The server cannot see which, so it goes by
  * time: an answer that comes back within {@link #TOO_FAST} was not read by anyone and does not count,
  * and after {@link #QUIET} without an answer the page opens as well and the first answer wins. The
  * agent cannot answer the page: its link never reaches it. Only the page proves that a person answered,
- * which is what {@code approveIn: window} is for.
+ * which is why it is the default.
  */
 final class UserApproval {
 

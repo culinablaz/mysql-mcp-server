@@ -89,14 +89,14 @@ class ConfigGuardTest {
 
     @Test
     void leavingTheWindowNeedsTheUsersConfirmationButChoosingItDoesNot() throws Exception {
-        ServerConfig editor = parse(BASE);
-        ServerConfig window = parse("setup:\n  approveIn: window\n" + BASE);
-        ServerConfig named = parse("setup:\n  approveIn: editor\n" + BASE);
+        ServerConfig editor = parse("setup:\n  approveIn: editor\n" + BASE);
+        ServerConfig window = parse(BASE);
+        ServerConfig named = parse("setup:\n  approveIn: window\n" + BASE);
 
-        assertThat(editor.setup().approveInEditor()).as("the editor by default").isTrue();
+        assertThat(window.setup().approveInEditor()).as("the window by default").isFalse();
         assertThat(ConfigGuard.check(editor, null, null).config().setup().approveInEditor()).as("a first start").isTrue();
-        for (ServerConfig back : new ServerConfig[] {editor, named}) {
-            ConfigGuard.Result result = ConfigGuard.check(back, window, null);
+        for (ServerConfig from : new ServerConfig[] {window, named}) {
+            ConfigGuard.Result result = ConfigGuard.check(editor, from, null);
             assertThat(result.waiting()).containsExactly("approvals: asked in the editor first");
             assertThat(result.config().setup().approveInEditor()).isFalse();
         }
@@ -107,11 +107,11 @@ class ConfigGuardTest {
 
     @Test
     void theWindowStaysChosenFromAConfirmedFile() throws Exception {
-        String text = "setup:\n  approveIn: window\n" + BASE;
+        String text = "setup:\n  approveIn: editor\n" + BASE;
         ConfigApproval approval = new ConfigApproval(dir.resolve("config.yaml"));
-        approval.approve(text);
+        approval.approve(BASE);
 
-        ConfigGuard.Result result = ConfigGuard.guard(BASE, parse(BASE), null, approval);
+        ConfigGuard.Result result = ConfigGuard.guard(text, parse(text), null, approval);
 
         assertThat(result.waiting()).containsExactly("approvals: asked in the editor first");
         assertThat(result.config().setup().approveInEditor()).isFalse();

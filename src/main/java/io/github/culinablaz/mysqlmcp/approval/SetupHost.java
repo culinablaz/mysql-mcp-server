@@ -98,7 +98,7 @@ public interface SetupHost {
 
     /**
      * Whether changes are asked in the editor's own dialog first, with this page as the fallback
-     * ({@code setup.approveIn: editor}, the default); otherwise this page comes first.
+     * ({@code setup.approveIn: editor}); otherwise this page comes first, which is the default.
      */
     default boolean approvesInEditor() {
         return false;

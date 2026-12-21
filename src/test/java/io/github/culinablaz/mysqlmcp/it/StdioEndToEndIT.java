@@ -574,8 +574,8 @@ class StdioEndToEndIT {
     }
 
     /**
-     * By default the editor's dialog asks even when a window could open; an editor that answers by
-     * itself, or cannot show a dialog, falls back to the setup window.
+     * With {@code approveIn: editor} the editor's dialog asks even when a window could open; an editor
+     * that answers by itself, or cannot show a dialog, falls back to the setup window.
      */
     @Test
     void approvalsInTheEditorComeFirstAndFallBackToTheWindow() throws Exception {
@@ -585,6 +585,7 @@ class StdioEndToEndIT {
         }
         resetChangeItems(server);
         Path config = writeConfig(server);
+        Files.writeString(config, "setup:\n  approveIn: editor\n" + Files.readString(config));
         Path opened = dir.resolve("opened-editor-first.txt");
         List<McpSchema.ElicitFormRequest> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
         java.util.concurrent.atomic.AtomicBoolean unseen = new java.util.concurrent.atomic.AtomicBoolean();
