@@ -54,5 +54,21 @@ Keep a pull request to one change, say what it changes for a user and how you te
 
 ## Releasing
 
-A maintainer pushes a tag `vMAJOR.MINOR.PATCH` from `main`; the release workflow tests, publishes the jar
-and moves the Homebrew formula.
+A maintainer pushes a tag `vMAJOR.MINOR.PATCH` from `main`; the release workflow tests, publishes the jar,
+the bundles and the Debian packages, moves the Homebrew formula and replaces the apt repository on GitHub
+Pages with one that offers the new version.
+
+The apt repository is signed with a key that lives only in the `APT_SIGNING_KEY` secret. It is made once;
+users install its public half, so a new key means every user adds it again by hand. To make it:
+
+```bash
+export GNUPGHOME="$(mktemp -d)"
+gpg --batch --passphrase '' --quick-gen-key 'mysql-mcp-server apt repository' ed25519 sign never
+gpg --armor --export-secret-keys > apt-signing-key.asc
+gh secret set APT_SIGNING_KEY --repo culinablaz/mysql-mcp-server < apt-signing-key.asc
+```
+
+Keep `apt-signing-key.asc` somewhere safe and offline (a password manager), then delete it and
+`$GNUPGHOME`. GitHub Pages must deploy from GitHub Actions (Settings, Pages, Source), and the
+`github-pages` environment must let `v*` tags deploy (Settings, Environments, github-pages, Deployment
+branches and tags). Without the secret, a release skips the apt repository.

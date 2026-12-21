@@ -41,7 +41,21 @@ own account with only the grants it needs.
    brew install culinablaz/tap/mysql-mcp-server
    ```
 
-   Without Homebrew, or on Windows, download the bundle for your system from the
+   With apt (Ubuntu, Debian and their relatives, on x64 or arm64), add the repository once; after that
+   `sudo apt upgrade` brings new versions:
+
+   ```bash
+   curl -fsSL https://culinablaz.github.io/mysql-mcp-server/apt/mysql-mcp-server.gpg \
+     | sudo tee /usr/share/keyrings/mysql-mcp-server.gpg > /dev/null
+   echo "deb [signed-by=/usr/share/keyrings/mysql-mcp-server.gpg] https://culinablaz.github.io/mysql-mcp-server/apt stable main" \
+     | sudo tee /etc/apt/sources.list.d/mysql-mcp-server.list
+   sudo apt update && sudo apt install mysql-mcp-server
+   ```
+
+   Each release also has the packages on their own (`mysql-mcp-server_<version>_amd64.deb` and
+   `_arm64.deb`), for `sudo apt install ./mysql-mcp-server_<version>_amd64.deb` without the repository.
+
+   Without either, or on Windows, download the bundle for your system from the
    [latest release](https://github.com/culinablaz/mysql-mcp-server/releases/latest):
 
    | System | File |

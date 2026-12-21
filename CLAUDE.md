@@ -34,8 +34,10 @@ images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11`; skip integration tests 
 
 Push a tag `vMAJOR.MINOR.PATCH` from `main`. `.github/workflows/release.yml` sets that version, runs the full
 suite on all four servers, builds the bundles (`bundles.yml`), publishes them with the plain jar and `.sha256`
-files as a GitHub release, and writes the formula in `culinablaz/homebrew-tap` (needs the `HOMEBREW_TAP_TOKEN`
-secret).
+files as a GitHub release, writes the formula in `culinablaz/homebrew-tap` (needs the `HOMEBREW_TAP_TOKEN`
+secret), and deploys the signed apt repository to GitHub Pages (needs the `APT_SIGNING_KEY` secret; skipped
+without it). The `.deb` packages are built from the Linux bundles by `src/bundle/deb/build-debs.sh` and the
+repository by `src/bundle/deb/apt-repo.sh`; Pages only ever holds the latest release.
 
 A bundle is what users install: the jar, a launcher (`src/bundle/bin`) and a Java runtime cut down with `jlink`,
 one per system (macOS and Linux on arm64 and x64, Windows x64), so nobody needs Java.

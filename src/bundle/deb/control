@@ -1,0 +1,16 @@
+Package: mysql-mcp-server
+Version: @version@
+Architecture: @arch@
+Maintainer: Blaž Čulina <114929262+culinablaz@users.noreply.github.com>
+Installed-Size: @size@
+Depends: libc6 (>= 2.17)
+Section: database
+Priority: optional
+Homepage: https://github.com/culinablaz/mysql-mcp-server
+Description: MCP server that gives AI agents guarded access to MySQL and MariaDB
+ Lets the agent in Claude Code, Cursor, VS Code, Codex and other MCP clients
+ read, and only if you allow it change, MySQL and MariaDB databases without
+ handing it the password. Every statement is checked before it runs.
+ .
+ The package carries its own Java runtime. Run mysql-mcp-server to open the
+ setup page.

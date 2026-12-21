@@ -1,0 +1,6 @@
+#!/bin/sh
+# Installed by the mysql-mcp-server Debian package. Editors run this path, which stays the same across
+# upgrades; MYSQL_MCP_LAUNCHER tells the setup page to write it into them.
+MYSQL_MCP_LAUNCHER=/usr/bin/mysql-mcp-server
+export MYSQL_MCP_LAUNCHER
+exec /usr/lib/mysql-mcp-server/bin/mysql-mcp-server "$@"

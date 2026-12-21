@@ -1,7 +1,9 @@
 name: Bundles
 
 # Builds the bundles users download (server, launcher and a trimmed Java runtime) for every system in one
-# Linux job, runs the end-to-end tests on the Linux one, and checks the macOS and Windows ones start.
+# Linux job, and the Debian packages from the Linux ones. It runs the end-to-end tests on the Linux bundle,
+# installs the amd64 package with apt from a signed repository like the one releases publish, and checks
+# the macOS and Windows bundles start.
 # The release workflow calls this with the version to publish. On pull requests it only runs when the
 # packaging itself changes; run it by hand (Actions, Bundles, Run workflow) after a change that could need
 # another JDK module, such as a new driver.
@@ -43,14 +45,17 @@ jobs:
         run: mvn -B -ntp -q org.codehaus.mojo:versions-maven-plugin:2.18.0:set -DnewVersion=${{ inputs.version }} -DgenerateBackupPoms=false
 
       # The tests run in the workflow that calls this one.
-      - name: Build the bundles and the Homebrew formula
+      - name: Build the bundles, the Homebrew formula and the Debian packages
         run: |
           mvn -B -ntp -Pbundle package -DskipTests -DskipITs
           mvn -B -ntp -q -Pbundle antrun:run@formula
+          version="$(basename target/bundle/mysql-mcp-server-*-linux-x64.tar.gz -linux-x64.tar.gz)"
+          version="${version#mysql-mcp-server-}"
           mkdir dist
           cp target/bundle/*.tar.gz target/bundle/*.zip target/homebrew/mysql-mcp-server.rb dist/
+          src/bundle/deb/build-debs.sh "$version" target/bundle dist
           ls -l dist
-          [ "$(ls dist | wc -l)" = 6 ]
+          [ "$(ls dist | wc -l)" = 8 ]
 
       # The whole end-to-end suite, with the server on the bundle's runtime instead of the build's JDK:
       # a module the runtime lacks shows up here.
@@ -60,6 +65,35 @@ jobs:
           "$home/bin/mysql-mcp-server" --version
           mvn -B -ntp verify -Dtest=none -Dit.test=StdioEndToEndIT \
             -Dserver.java="$home/runtime/bin/java" -Dserver.jar="$home/lib/mysql-mcp-server.jar"
+
+      # The same steps as the release's apt repository, with a throwaway key.
+      - name: apt installs the package from a signed repository
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-gen-key 'mysql-mcp-server test <test@invalid>' ed25519 sign never
+          key="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')"
+          command -v apt-ftparchive > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils; }
+          src/bundle/deb/apt-repo.sh dist "$RUNNER_TEMP/apt" "$key"
+          chmod -R a+rX "$RUNNER_TEMP"
+          sudo install -m 644 "$RUNNER_TEMP/apt/mysql-mcp-server.gpg" /usr/share/keyrings/mysql-mcp-server-test.gpg
+          echo "deb [signed-by=/usr/share/keyrings/mysql-mcp-server-test.gpg] file:$RUNNER_TEMP/apt stable main" \
+            | sudo tee /etc/apt/sources.list.d/mysql-mcp-server.list
+          sudo apt-get update -o Dir::Etc::sourcelist=/dev/null -o Dir::Etc::sourceparts=/etc/apt/sources.list.d \
+            -o APT::Get::List-Cleanup=0
+          sudo apt-get install -y mysql-mcp-server
+          [ "$(command -v mysql-mcp-server)" = /usr/bin/mysql-mcp-server ]
+          mysql-mcp-server --version
+          {
+            printf '%s\n' \
+              '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
+              '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
+              '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+            sleep 5
+          } | mysql-mcp-server --config "$RUNNER_TEMP/config.yaml" > stdio.out
+          grep -q '"name":"list_connections"' stdio.out
+          sudo apt-get remove -y mysql-mcp-server
+          [ ! -e /usr/lib/mysql-mcp-server ]
 
       - uses: actions/upload-artifact@v7
         with:

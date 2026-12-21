@@ -1,10 +1,15 @@
 name: Release
 
 # Push a tag like v0.2.0 to publish a release: the full test suite runs against all four servers and the
-# bundles for every system are built in one job and checked (bundles.yml). Then the bundles, the plain jar
-# and their SHA-256 sums go on a GitHub release, and the Homebrew formula in culinablaz/homebrew-tap moves to it.
+# bundles for every system and the Debian packages are built in one job and checked (bundles.yml). Then the
+# bundles, the packages, the plain jar and their SHA-256 sums go on a GitHub release, the Homebrew formula in
+# culinablaz/homebrew-tap moves to it, and the apt repository on GitHub Pages
+# (https://culinablaz.github.io/mysql-mcp-server/apt) is replaced with one that offers this release.
 # Updating the formula needs a HOMEBREW_TAP_TOKEN secret (a fine-grained token with Contents: read and write
 # on culinablaz/homebrew-tap); without it the release is still published and the formula step is skipped.
+# The apt repository needs an APT_SIGNING_KEY secret (the armored private key that signs it; CONTRIBUTING.md
+# says how to make one) and GitHub Pages set to deploy from GitHub Actions, with v* tags allowed to deploy
+# to the github-pages environment; without the secret the apt step is skipped.
 
 on:
   push:
@@ -79,8 +84,11 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: write
+    outputs:
+      apt: ${{ steps.apt.outputs.apt }}
     env:
       TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+      APT_KEY: ${{ secrets.APT_SIGNING_KEY }}
       VERSION: ${{ needs.test.outputs.version }}
     steps:
       - uses: actions/download-artifact@v8
@@ -97,6 +105,7 @@ jobs:
           ls -l
           [ "$(ls mysql-mcp-server-"$VERSION"-* | grep -vc sha256)" = 5 ]
           [ -f "mysql-mcp-server-$VERSION.jar" ]
+          [ -f "mysql-mcp-server_${VERSION}_amd64.deb" ] && [ -f "mysql-mcp-server_${VERSION}_arm64.deb" ]
 
       - name: Publish the GitHub release
         env:
@@ -126,3 +135,56 @@ jobs:
           git config user.email "114929262+culinablaz@users.noreply.github.com"
           git commit -am "mysql-mcp-server $VERSION"
           git push
+
+      - name: Is there a key for the apt repository
+        id: apt
+        run: |
+          if [ -n "$APT_KEY" ]; then
+            echo "apt=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No APT_SIGNING_KEY secret, so the apt repository stays as it was."
+          fi
+
+  apt:
+    name: Apt repository
+    needs: publish
+    if: ${{ needs.publish.outputs.apt == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}apt
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundles
+          path: dist
+
+      # Pages holds only this release's packages: each deploy replaces the whole site.
+      - name: Write and sign the repository
+        env:
+          APT_SIGNING_KEY: ${{ secrets.APT_SIGNING_KEY }}
+        run: |
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$APT_SIGNING_KEY" | gpg --batch --import
+          key="$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/ {print $10; exit}')"
+          command -v apt-ftparchive > /dev/null || { sudo apt-get update -qq && sudo apt-get install -y -qq apt-utils; }
+          src/bundle/deb/apt-repo.sh dist site/apt "$key"
+          rm -rf "$GNUPGHOME"
+          ls -lR site
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@v5

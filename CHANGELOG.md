@@ -3,6 +3,14 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## Unreleased
+
+### Added
+
+- Install with apt on Ubuntu, Debian and their relatives (x64 and arm64): add the repository once, as the
+  README shows, and `apt upgrade` brings new versions. Each release also carries the `.deb` packages.
+  Like the other bundles, the package brings its own Java.
+
 ## 0.4.0 - 2026-12-21
 
 ### Changed
