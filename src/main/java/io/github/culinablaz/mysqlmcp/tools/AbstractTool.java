@@ -202,24 +202,38 @@ public abstract class AbstractTool {
             }
         }
 
-        /** Resolves the {@code connection} argument. */
+        /**
+         * Resolves the {@code connection} argument against the connections the server has now. A name
+         * that is missing or unknown gets an answer that lists the current names.
+         */
         ProfileRuntime connection() throws InvalidArgumentException, ConnectionUnavailableException {
-            connectionName = requiredString("connection");
+            String name = optionalString("connection");
+            if (name == null || name.isBlank()) {
+                List<String> names = context.registry().all().stream().map(ProfileRuntime::name).toList();
+                if (names.isEmpty()) {
+                    context.registry().get(null); // Says there are no connections yet and what to do.
+                }
+                throw new InvalidArgumentException("'connection' is required. Available connections: "
+                        + String.join(", ", names) + ".");
+            }
+            connectionName = name;
             runtime = context.registry().get(connectionName);
             return runtime;
         }
 
         /**
-         * Resolves {@code connection} for a read tool: when it is left out and the tool offers a single
-         * connection, that one. Write and DDL tools always need it named.
+         * Resolves {@code connection} for a read tool: when it is left out and there is a single
+         * connection at the time of the call, that one. Write and DDL tools always need it named.
          */
-        ProfileRuntime readConnection(List<String> connections)
-                throws InvalidArgumentException, ConnectionUnavailableException {
+        ProfileRuntime readConnection() throws InvalidArgumentException, ConnectionUnavailableException {
             String name = optionalString("connection");
-            if ((name == null || name.isBlank()) && connections.size() == 1) {
-                connectionName = connections.get(0);
-                runtime = context.registry().get(connectionName);
-                return runtime;
+            if (name == null || name.isBlank()) {
+                List<ProfileRuntime> all = List.copyOf(context.registry().all());
+                if (all.size() == 1) {
+                    runtime = all.get(0);
+                    connectionName = runtime.name();
+                    return runtime;
+                }
             }
             return connection();
         }

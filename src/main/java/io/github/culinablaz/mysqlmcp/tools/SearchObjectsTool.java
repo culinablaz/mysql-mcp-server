@@ -29,25 +29,21 @@ public final class SearchObjectsTool extends AbstractTool {
 
     public static final String NAME = "search_objects";
 
-    private final List<String> connections;
-
-    public SearchObjectsTool(ToolContext context, List<String> connections) {
+    public SearchObjectsTool(ToolContext context) {
         super(context);
-        this.connections = connections;
     }
 
     @Override
     public McpSchema.Tool definition() {
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props(
-                        "connection", Schemas.enumOf(null, connections),
+                        "connection", Schemas.readConnection(),
                         "type", Schemas.enumOf("Default table", "schema", "table", "view", "column", "index", "routine"),
                         "pattern", Schemas.string("Name pattern, SQL LIKE (% and _); without % it matches anywhere. "
                                 + "Default %"),
                         "query", Schemas.string("Same as pattern"),
                         "schema", Schemas.string("Only search this schema"),
                         "detail", Schemas.enumOf("names (default) or summary", "names", "summary"),
-                        "limit", Schemas.integer("Default 100", 1, 1000)),
-                        Schemas.readRequired(connections)))
+                        "limit", Schemas.integer("Default 100", 1, 1000))))
                 .title("Search database objects")
                 .description("Find database schemas, tables, views, columns, indexes or routines by name. Start with "
                         + "detail=names; describe_table gives a table's full structure.")
@@ -58,7 +54,7 @@ public final class SearchObjectsTool extends AbstractTool {
     @Override
     protected CallToolResult execute(Invocation call)
             throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException {
-        ProfileRuntime runtime = call.readConnection(connections);
+        ProfileRuntime runtime = call.readConnection();
         String type = Objects.requireNonNullElse(call.optionalString("type"), "table");
         String pattern = call.optionalString("pattern");
         if (pattern == null) {

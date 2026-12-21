@@ -34,8 +34,9 @@ import io.modelcontextprotocol.spec.McpSchema;
 /**
  * Keeps the running server in step with the config file, so a connection saved in the setup page
  * (or in a text editor) can be used without restarting the client: the registry gets the new
- * connections, the tools get new {@code connection} lists, and the client is told the tool list
- * changed. The file may be edited by anyone with file access, the agent included, so:
+ * connections, which the tools look up by name when they are called. The tool list itself does not
+ * depend on the connections ({@link Tools}), since many clients never reread it; when it does change
+ * ({@code propose_connection} turned on or off), the client is told. The file may be edited by anyone with file access, the agent included, so:
  * <ul>
  * <li>a config the user confirmed in the setup page applies as it is; in any other, a change that
  * gives the agent more waits for that confirmation ({@link ConfigGuard});

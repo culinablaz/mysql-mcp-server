@@ -12,11 +12,11 @@ or the file given with `--config`. Keep it outside your repositories and readabl
 
 A running server checks the file twice a second and applies a change once the file has stayed the
 same for one more check, so a half-written file is never applied. New connections can be used at
-once, changed ones get a new pool (calls already running finish on the old one), and the tool list is
-updated. A file that does not load, or a missing or empty file, is ignored: the server keeps the last
-good config, and `list_connections` tells the agent (without details). Audit settings still need a
-restart. Clients that do not handle `tools/list_changed` keep showing the old tool list until they
-reconnect, though calls with the new connection names already work.
+once, and changed ones get a new pool (calls already running finish on the old one). The editor's
+tool list does not need to change for that: the tools take any connection name and check it when they
+are called ([tools.md](tools.md#which-tools-appear)). A file that does not load, or a missing or empty
+file, is ignored: the server keeps the last good config, and `list_connections` tells the agent
+(without details). Audit settings still need a restart.
 
 ### Edits made outside the setup page
 

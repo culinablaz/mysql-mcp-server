@@ -326,19 +326,32 @@ class WritePathIT {
         }
     }
 
+    /**
+     * The write tools are always listed (clients that never reread the list must still reach a connection
+     * widened later), so the connection's access refuses at call time, before anything runs.
+     */
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
-    void writeToolsOnlyAppearForConnectionsThatAllowThem(Server server) {
+    void writeToolsRefuseConnectionsThatDoNotAllowThem(Server server) throws SQLException {
+        resetItems(server);
         ProfileRuntime ro = server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY).build(), "ro_pw");
-        try (ToolHarness readOnlyOnly = new ToolHarness(ro)) {
-            assertThat(readOnlyOnly.has("run_query")).isTrue();
-            assertThat(readOnlyOnly.has("execute_write")).isFalse();
-            assertThat(readOnlyOnly.has("execute_ddl")).isFalse();
+        try (ToolHarness tools = new ToolHarness(ro, readWrite(server, 10))) {
+            assertThat(tools.has("execute_write")).isTrue();
+            assertThat(tools.has("execute_ddl")).isTrue();
+            CallToolResult write = tools.call("execute_write", "connection", "ro", "sql",
+                    "UPDATE w_items SET v = 0 WHERE id = 1");
+            assertThat(write.isError()).isTrue();
+            assertThat(text(write)).contains("'ro' is read-only");
+            CallToolResult dryRun = tools.call("execute_write", "connection", "ro", "sql",
+                    "UPDATE w_items SET v = 0 WHERE id = 1", "dry_run", true);
+            assertThat(text(dryRun)).contains("'ro' is read-only");
+            CallToolResult ddl = tools.call("execute_ddl", "connection", "rw", "sql", "CREATE TABLE ddl_refused (id INT)");
+            assertThat(ddl.isError()).isTrue();
+            assertThat(text(ddl)).contains("does not allow DDL");
         }
-        try (ToolHarness mixed = new ToolHarness(readWrite(server, 10))) {
-            assertThat(mixed.has("execute_write")).isTrue();
-            assertThat(mixed.has("execute_ddl")).isFalse();
-        }
+        assertThat(count(server, "SELECT COUNT(*) FROM app.w_items WHERE v = 0")).isZero();
+        assertThat(count(server, "SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = 'app' "
+                + "AND TABLE_NAME = 'ddl_refused'")).isZero();
     }
 
     private static ProfileRuntime readWrite(Server server, int maxAffectedRows) {
