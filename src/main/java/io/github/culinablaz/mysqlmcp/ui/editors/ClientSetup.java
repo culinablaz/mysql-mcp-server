@@ -319,7 +319,8 @@ public final class ClientSetup {
     /**
      * Adds this server to the tool, or replaces an older entry of it. Another server of the same name is
      * replaced only with {@code replaceOther}. For Claude Code, {@code allowReadTools} also lets it run
-     * the read tools without asking and keeps its file tools out of the password folder.
+     * the read tools without asking (and the write tools while every connection asks first, see
+     * {@link #allowWriteTools}) and keeps its file tools out of the password folder.
      */
     public void add(String id, boolean replaceOther, boolean allowReadTools, Path secretsDir) throws IOException {
         Client c = client(id);
