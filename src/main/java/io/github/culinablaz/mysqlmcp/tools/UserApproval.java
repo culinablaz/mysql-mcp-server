@@ -5,19 +5,43 @@ import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.time.Duration;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import io.modelcontextprotocol.spec.McpSchema;
 
 /**
- * Asks the user to approve a change on a connection with {@code confirmChanges}: in the setup page,
- * which shows what the change would do; failing that, in the editor's own dialog (an MCP form
- * elicitation); failing both, the change is refused. With {@code setup.approveIn: editor} the editor's
- * dialog comes first and the page is the fallback. The agent cannot answer the page: its link never
- * reaches it. The editor shows its dialog to the user, though an editor can be set to answer it itself
- * (hooks, autopilot modes), which is why the page is the default.
+ * Asks the user to approve a change on a connection with {@code confirmChanges}: in the editor's own
+ * dialog (an MCP form elicitation) first, and in the setup page whenever the editor gives no answer a
+ * person could have given; failing both, the change is refused. With {@code setup.approveIn: window}
+ * the page comes first and the editor's dialog is the fallback.
+ *
+ * <p>An editor can say it shows dialogs and then answer them itself (a run nobody watches, an approval
+ * policy that declines, a hook), or show nothing at all. The server cannot see which, so it goes by
+ * time: an answer that comes back within {@link #TOO_FAST} was not read by anyone and does not count,
+ * and after {@link #QUIET} without an answer the page opens as well and the first answer wins. The
+ * agent cannot answer the page: its link never reaches it. Only the page proves that a person answered,
+ * which is what {@code approveIn: window} is for.
  */
 final class UserApproval {
+
+    /** An answer from the editor sooner than this was not given by a person who read the question. */
+    static final Duration TOO_FAST = Duration.ofSeconds(1);
+
+    /** How long the editor has the question to itself before the setup page opens too. */
+    static final Duration QUIET = Duration.ofSeconds(30);
+
+    private static final Logger LOG = LoggerFactory.getLogger(UserApproval.class);
 
     /**
      * The outcome.
@@ -30,6 +54,17 @@ final class UserApproval {
         boolean approved() {
             return status == ChangeStatus.APPROVED;
         }
+
+        /** Whether this settles the question; otherwise the other place to ask is worth waiting for. */
+        private boolean answer() {
+            return status != ChangeStatus.UNAVAILABLE && status != ChangeStatus.BUSY;
+        }
+    }
+
+    /** The editor's dialog: {@code null} when the client cannot show one. */
+    @FunctionalInterface
+    interface Editor {
+        McpSchema.ElicitResult ask(String message, Map<String, Object> schema, Duration wait) throws TimeoutException;
     }
 
     private static final Map<String, Object> NOTE_SCHEMA = Map.of("type", "object", "properties", Map.of("note",
@@ -39,35 +74,82 @@ final class UserApproval {
     }
 
     static Outcome ask(ToolContext context, AbstractTool.Invocation call, SetupHost.Change change) {
-        SetupHost setup = context.setup();
-        if (setup.approvesInEditor()) {
-            Outcome o = askInEditor(call, change);
-            if (o.status() != ChangeStatus.UNAVAILABLE) {
-                return unlessWithdrawn(setup, call, o);
+        return ask(context.setup(), call::askInEditor, call::progress, change, TOO_FAST, QUIET);
+    }
+
+    static Outcome ask(SetupHost setup, Editor editor, Consumer<String> progress, SetupHost.Change change,
+            Duration tooFast, Duration quiet) {
+        Outcome o = setup.approvesInEditor() ? editorFirst(setup, editor, progress, change, tooFast, quiet)
+                : windowFirst(setup, editor, progress, change, tooFast);
+        // Accepted after the client stopped waiting for the call: nobody would see the result, so it does not run.
+        return o.approved() && setup.withdrawn(change.callKey()) ? new Outcome(ChangeStatus.EXPIRED, null) : o;
+    }
+
+    private static Outcome windowFirst(SetupHost setup, Editor editor, Consumer<String> progress,
+            SetupHost.Change change, Duration tooFast) {
+        Outcome o = askInWindow(setup, change, progress);
+        return o.status() == ChangeStatus.UNAVAILABLE ? askInEditor(editor, change, tooFast) : o;
+    }
+
+    private static Outcome editorFirst(SetupHost setup, Editor editor, Consumer<String> progress,
+            SetupHost.Change change, Duration tooFast, Duration quiet) {
+        try (ExecutorService threads = Executors.newVirtualThreadPerTaskExecutor()) {
+            CompletionService<Outcome> done = new ExecutorCompletionService<>(threads);
+            Future<Outcome> inEditor = done.submit(() -> askInEditor(editor, change, tooFast));
+            try {
+                Future<Outcome> first = done.poll(quiet.toNanos(), TimeUnit.NANOSECONDS);
+                Outcome o = first == null ? null : first.get();
+                if (o != null && o.answer()) {
+                    return o;
+                }
+                if (o == null) {
+                    LOG.info("The editor has not answered in {} seconds; asking in the setup page as well.",
+                            quiet.toSeconds());
+                }
+                Future<Outcome> inWindow = done.submit(() -> askInWindow(setup, change, progress));
+                Outcome next = done.take().get();
+                if (o == null && !next.answer()) {
+                    // The editor is still silent and the page could not ask (or is busy): one of them is left.
+                    Outcome last = done.take().get();
+                    return last.answer() ? last : next;
+                }
+                return next;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return new Outcome(ChangeStatus.EXPIRED, null);
+            } catch (ExecutionException e) {
+                throw new IllegalStateException(e.getCause());
+            } finally {
+                // Whoever was not first stops asking; the page withdraws its question when interrupted.
+                threads.shutdownNow();
             }
         }
+    }
+
+    private static Outcome askInWindow(SetupHost setup, SetupHost.Change change, Consumer<String> progress) {
         try {
-            SetupHost.Approval a = setup.confirmChange(change, call::progress);
+            SetupHost.Approval a = setup.confirmChange(change, progress);
             return new Outcome(a.status(), a.note());
         } catch (SetupHost.UnavailableException e) {
-            return setup.approvesInEditor() ? new Outcome(ChangeStatus.UNAVAILABLE, null)
-                    : unlessWithdrawn(setup, call, askInEditor(call, change));
+            return new Outcome(ChangeStatus.UNAVAILABLE, null);
         }
     }
 
-    /** Accepted after the client stopped waiting for the call: nobody would see the result, so it does not run. */
-    private static Outcome unlessWithdrawn(SetupHost setup, AbstractTool.Invocation call, Outcome o) {
-        return o.approved() && setup.withdrawn(call.callKey()) ? new Outcome(ChangeStatus.EXPIRED, null) : o;
-    }
-
-    private static Outcome askInEditor(AbstractTool.Invocation call, SetupHost.Change change) {
+    private static Outcome askInEditor(Editor editor, SetupHost.Change change, Duration tooFast) {
         McpSchema.ElicitResult r;
+        long asked = System.nanoTime();
         try {
-            r = call.askInEditor(editorMessage(change), NOTE_SCHEMA, SetupHost.CHANGE_WAIT);
+            r = editor.ask(editorMessage(change), NOTE_SCHEMA, SetupHost.CHANGE_WAIT);
         } catch (TimeoutException e) {
             return new Outcome(ChangeStatus.EXPIRED, null);
         }
         if (r == null) {
+            return new Outcome(ChangeStatus.UNAVAILABLE, null);
+        }
+        long tookMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - asked);
+        if (tookMillis < tooFast.toMillis()) {
+            LOG.info("The editor answered '{}' after {} ms, sooner than a person could: the answer does not count.",
+                    r.action(), tookMillis);
             return new Outcome(ChangeStatus.UNAVAILABLE, null);
         }
         Object note = r.content() == null ? null : r.content().get("note");
@@ -118,7 +200,8 @@ final class UserApproval {
                     + "before trying again.";
             case BUSY -> "Another change is waiting for the user's approval. Wait for its answer, then send this one.";
             case UNAVAILABLE -> "Connection '" + connection + "' needs the user's approval for every change, and there is no "
-                    + "way to ask them here: no browser could be opened, and the editor cannot show a question. "
+                    + "way to ask them here: no browser could be opened, and the editor did not put the question to "
+                    + "them (it cannot show one, or it answered by itself). "
                     + "Nothing was changed. " + SqlPolicy.ONLY_THE_USER.replace("them", "this setting");
         };
     }
@@ -131,7 +214,8 @@ final class UserApproval {
             case EXPIRED, WITHDRAWN -> "the user did not answer within " + SetupHost.CHANGE_WAIT.toMinutes()
                     + " minutes.";
             case BUSY -> "another question is waiting for the user's answer.";
-            case APPROVED, DISMISSED, UNAVAILABLE -> "the question was closed without an answer.";
+            case UNAVAILABLE -> "there was no way to ask the user here.";
+            case APPROVED, DISMISSED -> "the question was closed without an answer.";
         };
         return "The statement ran past the connection's time limit and was stopped, and " + why + " Do not split it "
                 + "into smaller pieces to get around the limit: the pieces read different moments, so totals can be "

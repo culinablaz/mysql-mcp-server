@@ -19,8 +19,9 @@ import java.util.stream.Collectors;
  * <li>higher access, DROP or CALL allowed, approval of changes or the read-only grant check off;
  * <li>more databases, fewer blocked tables or masked columns, weaker TLS, public key retrieval;
  * <li>the audit log turned off, moved, or without the SQL;
- * <li>approvals asked in the editor first ({@code setup.approveIn: editor}): an editor can answer its
- * own dialog, so only the setup window proves that a person answered.
+ * <li>approvals moved from the setup window back to the editor ({@code setup.approveIn: window} removed
+ * or set to {@code editor}): an editor can answer its own dialog, so only the window proves that a
+ * person answered, and whoever chose the window keeps it until they say otherwise.
  * </ul>
  * Descriptions, limits, the default schema, {@code privacyReviewed} (it only stops a reminder) and removed
  * connections apply at once.

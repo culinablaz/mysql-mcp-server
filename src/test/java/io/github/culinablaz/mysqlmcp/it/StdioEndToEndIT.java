@@ -518,6 +518,7 @@ class StdioEndToEndIT {
                 .capabilities(McpSchema.ClientCapabilities.builder().elicitation().build())
                 .elicitation(request -> {
                     asked.add(request);
+                    readTheQuestion();
                     return new McpSchema.ElicitResult(answer.get(), answer.get() == McpSchema.ElicitResult.Action
                             .ACCEPT ? Map.of("note", "ok from the editor") : null);
                 }).build()) {
@@ -541,8 +542,8 @@ class StdioEndToEndIT {
     }
 
     /**
-     * With {@code setup.approveIn: editor}, the editor's dialog asks even when a window could open; an
-     * editor that cannot show one falls back to the setup window.
+     * By default the editor's dialog asks even when a window could open; an editor that answers by
+     * itself, or cannot show a dialog, falls back to the setup window.
      */
     @Test
     void approvalsInTheEditorComeFirstAndFallBackToTheWindow() throws Exception {
@@ -552,9 +553,9 @@ class StdioEndToEndIT {
         }
         resetChangeItems(server);
         Path config = writeConfig(server);
-        Files.writeString(config, "setup: {approveIn: editor}\n" + Files.readString(config));
         Path opened = dir.resolve("opened-editor-first.txt");
         List<McpSchema.ElicitFormRequest> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.concurrent.atomic.AtomicBoolean unseen = new java.util.concurrent.atomic.AtomicBoolean();
         ServerParameters params = ServerParameters.builder(java())
                 .args("-jar", jar.toString(), "--config", config.toString())
                 .env(Map.of("BROWSER", recordingBrowser(opened).toString()))
@@ -567,6 +568,9 @@ class StdioEndToEndIT {
                 .capabilities(McpSchema.ClientCapabilities.builder().elicitation().build())
                 .elicitation(request -> {
                     asked.add(request);
+                    if (!unseen.get()) {
+                        readTheQuestion();
+                    }
                     return new McpSchema.ElicitResult(McpSchema.ElicitResult.Action.ACCEPT, Map.of());
                 }).build()) {
             client.initialize();
@@ -574,7 +578,20 @@ class StdioEndToEndIT {
             assertThat(structured(accepted)).containsEntry("committed", true);
             assertThat(asked).hasSize(1);
             assertThat(opened).as("no window while the editor can ask").doesNotExist();
+
+            // An editor that accepts by itself, at once: nobody read it, so the window asks and the user says no.
+            unseen.set(true);
+            java.util.concurrent.CompletableFuture<McpSchema.CallToolResult> update = java.util.concurrent
+                    .CompletableFuture.supplyAsync(() -> write(client, "UPDATE e2e_items SET v = 7 WHERE id = 2"));
+            java.util.regex.Matcher link = changeLink(opened, 1);
+            String base = "http://127.0.0.1:" + link.group(1);
+            String token = post(base + "/api/session", null, Map.of("code", link.group(2))).get("token").asString();
+            post(base + "/api/changes/" + link.group(3) + "/reject", token, Map.of());
+            assertThat(text(update.get(30, TimeUnit.SECONDS))).contains("rejected");
+            assertThat(asked).hasSize(2);
+            assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 2")).isEqualTo(20);
         }
+        Files.delete(opened);
 
         try (McpSyncClient client = client(config, Map.of("BROWSER", recordingBrowser(opened).toString()))) {
             client.initialize();
@@ -586,6 +603,15 @@ class StdioEndToEndIT {
             post(base + "/api/changes/" + link.group(3) + "/approve", token, Map.of());
             assertThat(structured(update.get(30, TimeUnit.SECONDS))).containsEntry("committed", true);
             assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 2")).isEqualTo(5);
+        }
+    }
+
+    /** A person takes a moment to read a dialog; an answer that comes at once does not count as theirs. */
+    private static void readTheQuestion() {
+        try {
+            Thread.sleep(1200);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 

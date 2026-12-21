@@ -5,13 +5,18 @@ does, it says so here.
 
 ## Unreleased
 
-### Added
+### Changed
 
-- `setup.approveIn: editor` (on the setup page: *Approve changes in my editor*) asks for your approval of
-  changes and longer runs in your editor's own dialog first, with the setup window as the fallback when
-  the editor cannot ask. The window stays the default, since an editor can be set to answer its own
-  dialogs; turning this on from outside the setup page waits for your confirmation there. See
-  [docs/security.md](docs/security.md).
+- Changes and longer runs now ask for your approval in your editor's own dialog first, instead of
+  opening the setup window. The window still opens whenever the editor gives no answer you could have
+  given: it cannot show a dialog, it answers within a second (as editors do in unattended runs or with
+  an approval policy that declines), or it stays silent for 30 seconds. An answer that comes within a
+  second never counts, so on a machine without a browser an editor that answers by itself gets the
+  change refused. This applies to existing config files too.
+- To keep answering in the setup window, which is the only answer the server can be sure came from
+  you, set `setup.approveIn: window` (on the setup page, turn off *Approve changes in my editor*).
+  Moving back to the editor from outside the setup page waits for your confirmation there. See
+  [docs/security.md](docs/security.md#approving-changes).
 
 ## 0.3.0 - 2026-12-21
 
