@@ -8,6 +8,8 @@ import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 import io.github.culinablaz.mysqlmcp.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
+import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
 /**
  * Cuts the {@link ChangeShape} of a MySQL write from its tokens: for a single-table UPDATE or

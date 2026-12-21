@@ -4,6 +4,8 @@ import java.util.List;
 
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
+import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
 /** Reads MySQL names: backtick quoting, one- and two-part names. */
 final class Names {
@@ -36,11 +38,7 @@ final class Names {
     }
 
     static String unquote(Token t) {
-        if (t.is(TokenType.QUOTED_IDENT)) {
-            String body = t.text().substring(1, t.text().length() - 1);
-            return body.replace("``", "`");
-        }
-        return t.text();
+        return t.name();
     }
 
 }

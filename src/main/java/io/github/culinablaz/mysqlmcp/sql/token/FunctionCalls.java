@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
+package io.github.culinablaz.mysqlmcp.sql.token;
 
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -14,7 +14,7 @@ import io.github.culinablaz.mysqlmcp.sql.StatementKind;
  * are all reported. Names in the places where a table and its column list stand
  * ({@code INSERT INTO app.t (a, b)}, {@code CREATE TABLE app.t (...)}) are left out.
  */
-final class FunctionCalls {
+public final class FunctionCalls {
 
     private FunctionCalls() {
     }
@@ -29,7 +29,7 @@ final class FunctionCalls {
     private static final Set<String> INSERT_HEAD = Set.of("INSERT", "REPLACE", "INTO", "IGNORE", "LOW_PRIORITY",
             "DELAYED", "HIGH_PRIORITY");
 
-    static Set<FunctionCall> scan(List<Token> tokens, StatementKind kind) {
+    public static Set<FunctionCall> scan(List<Token> tokens, StatementKind kind) {
         Set<FunctionCall> calls = new LinkedHashSet<>();
         for (int i = 0; i + 1 < tokens.size(); i++) {
             if (!isName(tokens.get(i)) || !tokens.get(i + 1).is(TokenType.LPAREN)) {
@@ -49,9 +49,9 @@ final class FunctionCalls {
                 continue; // INSERT [IGNORE] [INTO] app.t (a, b): the target, wherever SELECT modifiers may not stand
             }
             boolean qualified = i > 0 && tokens.get(i - 1).is(TokenType.DOT);
-            String schema = !qualified ? null : first < i ? unquote(tokens.get(i - 2)) : "";
+            String schema = !qualified ? null : first < i ? name(tokens.get(i - 2)) : "";
             calls.add(new FunctionCall(schema == null ? null : schema.toLowerCase(Locale.ROOT),
-                    unquote(tokens.get(i)).toLowerCase(Locale.ROOT)));
+                    name(tokens.get(i)).toLowerCase(Locale.ROOT)));
         }
         return calls;
     }
@@ -71,10 +71,7 @@ final class FunctionCalls {
         return t.is(TokenType.WORD) || t.is(TokenType.QUOTED_IDENT) || t.is(TokenType.DQ_STRING);
     }
 
-    private static String unquote(Token t) {
-        if (t.is(TokenType.DQ_STRING)) {
-            return t.text().substring(1, t.text().length() - 1).replace("\"\"", "\"");
-        }
-        return Names.unquote(t);
+    private static String name(Token t) {
+        return t.name();
     }
 }

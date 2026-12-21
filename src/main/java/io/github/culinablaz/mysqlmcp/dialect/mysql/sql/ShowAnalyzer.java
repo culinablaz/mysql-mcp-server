@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
+import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
 
 /**

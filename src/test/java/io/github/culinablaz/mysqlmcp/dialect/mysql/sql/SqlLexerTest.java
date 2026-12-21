@@ -10,6 +10,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
+import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
 
 class SqlLexerTest {

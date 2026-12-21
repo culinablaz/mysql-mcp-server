@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
+package io.github.culinablaz.mysqlmcp.sql.token;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -21,7 +21,7 @@ import io.github.culinablaz.mysqlmcp.sql.TableRef;
  * table from {@code schemas} and {@code denyTables}. It may also report names that are not
  * tables, which only ever makes the policy stricter.
  */
-final class TableScan {
+public final class TableScan {
 
     /** Words that end a FROM list at the same depth. */
     private static final Set<String> FROM_LIST_END = Set.of("WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW",
@@ -37,7 +37,7 @@ final class TableScan {
      * @param tables names found in table positions
      * @param cteNames names defined by {@code WITH name AS (...)}, lower-cased
      */
-    record Result(Set<TableRef> tables, Set<String> cteNames) {
+    public record Result(Set<TableRef> tables, Set<String> cteNames) {
     }
 
     private static final class Frame {
@@ -48,7 +48,7 @@ final class TableScan {
     private TableScan() {
     }
 
-    static Result scan(List<Token> tokens) {
+    public static Result scan(List<Token> tokens) {
         Set<TableRef> tables = new LinkedHashSet<>();
         Set<String> ctes = new LinkedHashSet<>();
         Deque<Frame> frames = new ArrayDeque<>();
@@ -130,11 +130,11 @@ final class TableScan {
     private static int readName(List<Token> tokens, int i, Set<TableRef> out) {
         Token first = tokens.get(i);
         if (i + 2 < tokens.size() && tokens.get(i + 1).is(TokenType.DOT) && isName(tokens.get(i + 2))) {
-            out.add(new TableRef(unquote(first), unquote(tokens.get(i + 2))));
+            out.add(new TableRef(name(first), name(tokens.get(i + 2))));
             return i + 2;
         }
         if (!first.isWord("DUAL") && !first.isWord("LATERAL")) {
-            out.add(new TableRef(null, unquote(first)));
+            out.add(new TableRef(null, name(first)));
         }
         return i;
     }
@@ -166,15 +166,11 @@ final class TableScan {
             j--;
         }
         if (j >= 0 && isName(tokens.get(j))) {
-            out.add(unquote(tokens.get(j)).toLowerCase(Locale.ROOT));
+            out.add(name(tokens.get(j)).toLowerCase(Locale.ROOT));
         }
     }
 
-    private static String unquote(Token t) {
-        if (t.is(TokenType.DQ_STRING)) {
-            String body = t.text().substring(1, t.text().length() - 1);
-            return body.replace("\"\"", "\"");
-        }
-        return Names.unquote(t);
+    private static String name(Token t) {
+        return t.name();
     }
 }

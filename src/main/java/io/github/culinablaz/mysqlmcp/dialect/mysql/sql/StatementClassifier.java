@@ -46,6 +46,10 @@ import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 import io.github.culinablaz.mysqlmcp.sql.TableRef;
 import io.github.culinablaz.mysqlmcp.sql.Tier;
+import io.github.culinablaz.mysqlmcp.sql.token.FunctionCalls;
+import io.github.culinablaz.mysqlmcp.sql.token.TableScan;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
+import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
 
 /**

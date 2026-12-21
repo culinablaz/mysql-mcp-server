@@ -16,6 +16,8 @@ import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 import io.github.culinablaz.mysqlmcp.sql.Tier;
+import io.github.culinablaz.mysqlmcp.sql.token.FunctionCalls;
+import io.github.culinablaz.mysqlmcp.sql.token.TableScan;
 
 /**
  * {@code schemas} allowlist and {@code denyTableData}, checked against the tables a statement names, and the

@@ -19,6 +19,7 @@ import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 import io.github.culinablaz.mysqlmcp.sql.TableRef;
 import io.github.culinablaz.mysqlmcp.sql.Tier;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
 
 /**
  * The attack corpus from the build plan, plus every bypass seen in other SQL MCP servers. Each

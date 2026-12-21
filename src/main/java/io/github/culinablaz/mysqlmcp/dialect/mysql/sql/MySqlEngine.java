@@ -10,6 +10,8 @@ import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 import io.github.culinablaz.mysqlmcp.sql.SqlEngine;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
+import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
 /** MySQL and MariaDB SQL: {@link StatementClassifier}, {@link MaskedColumns}, and where these servers keep values. */
 public final class MySqlEngine implements SqlEngine {
