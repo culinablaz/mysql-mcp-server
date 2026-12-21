@@ -2,107 +2,136 @@
 
 Let your AI agent work with MySQL and MariaDB without handing it the password.
 
-mysql-mcp-server is an [MCP](https://modelcontextprotocol.io) server in a single Java jar. Your agent
-(Claude Code, Cursor, VS Code, GitHub Copilot CLI, Codex, Claude Desktop, or any MCP client) gets tools
-to find tables, read rows and, where you allow it, change data. The server keeps the logins, checks
-every statement before it runs, and asks you before anything changes.
+mysql-mcp-server is an [MCP](https://modelcontextprotocol.io) server: a small program your AI coding
+tool starts in the background. It gives the agent in Claude Code, Cursor, VS Code, GitHub Copilot CLI,
+Codex, Claude Desktop or any other MCP client tools to find tables and read rows, and, only if you allow
+it, to change data. The server keeps the logins and checks every statement before it runs.
 
 ![The setup page with two connections](docs/images/setup-connections.png)
 
 ## Why use it
 
-- **Read-only unless you say otherwise.** A connection can only read until you give it more. Every
-  statement is read twice, by a MySQL-faithful tokenizer and by a SQL parser, and anything they
-  disagree on is refused: stacked statements, `SLEEP`, `INTO OUTFILE`, comments that MySQL would run.
+- **Read only by default.** Each database you add is a *connection*, and a new connection can only
+  read. Every statement is read twice, by a MySQL-faithful tokenizer and by a SQL parser, and anything
+  they disagree on is refused: stacked statements, `SLEEP`, `INTO OUTFILE`, comments that MySQL would
+  run.
 - **The agent never sees the password.** It knows each connection by name only: no host, port, user
   or password ever reaches it. Passwords live in files only your user account can read.
-- **You approve every change.** Before a write runs, you see the rows it changes, old and new values
-  side by side, and say yes or no.
+- **Changes wait for your approval, if you want them to.** When you let a connection change data, it
+  asks you before each change by default, showing the rows it would change, old and new values side by
+  side. You can switch this off per connection, for example for a local database. See
+  [Approving changes](#approving-changes).
 - **Secrets stay out of the chat.** Block a table's rows while its structure stays visible, and mask
   columns like `password` or `api_key`. Your agent can review the schema for you (names and types
-  only, never rows) and propose what to protect; you approve.
+  only, never rows) and propose what to protect; nothing changes until you approve.
 - **Tunnels built in.** Reach a database through `kubectl port-forward`, `ssh -L` or
   `cloud-sql-proxy`; the server starts the tunnel when needed and stops it when idle.
 - **MySQL 8.0 and 8.4, MariaDB 10.11 and 11.4**, detected automatically.
 
-## You approve every change
-
-On a connection that can change data, every write and schema change waits for you. The server first
-runs the change and rolls it back, then shows you what it would do:
-
-![Approving an UPDATE: the statement, one row changed, status pending to paid](docs/images/approve-change.png)
-
-- the statement, and how many rows it changes;
-- each row's old and new values (masked columns stay `***`);
-- a box for a message to the agent.
-
-Click **Run it** or **Don't run it**. If you approve, the change runs for real, and it is rolled back if
-it now changes a different number of rows than you saw. The question appears in your editor's own
-dialog (Claude Code, Cursor, VS Code, Codex, Copilot CLI) or in this window. Nothing changes without
-an answer, and the agent cannot give one: it never gets the window's link.
-
-For a local or development database, switch off *Ask me before each change* on that connection, and
-changes run at once. Read-only connections refuse every change. See
-[docs/security.md](docs/security.md#approving-changes).
-
 ## Quick start
 
-1. **Install it.** It brings its own Java, so there is nothing else to install. With
-   [Homebrew](https://brew.sh) (macOS and Linux):
+You need a MySQL or MariaDB database and an account to log in with. It is safest to give the agent its
+own account with only the grants it needs.
+
+1. **Install it.** It brings its own Java, so there is nothing else to install.
+
+   With [Homebrew](https://brew.sh) (macOS and Linux):
 
    ```bash
    brew install culinablaz/tap/mysql-mcp-server
    ```
 
    Without Homebrew, or on Windows, download the bundle for your system from the
-   [latest release](https://github.com/culinablaz/mysql-mcp-server/releases/latest)
-   (`mysql-mcp-server-<version>-macos-arm64.tar.gz`, `-macos-x64`, `-linux-x64`, `-linux-arm64`, or
-   `-windows-x64.zip`) and unpack it somewhere it can stay, such as `~/tools`, since your editors will
-   start it from there. The command is `bin/mysql-mcp-server` in the unpacked folder
-   (`bin\mysql-mcp-server.cmd` on Windows). If macOS refuses to run a bundle you downloaded with a
-   browser, clear the download mark with `xattr -dr com.apple.quarantine <unpacked folder>`.
+   [latest release](https://github.com/culinablaz/mysql-mcp-server/releases/latest):
+
+   | System | File |
+   | --- | --- |
+   | macOS, Apple silicon | `mysql-mcp-server-<version>-macos-arm64.tar.gz` |
+   | macOS, Intel | `mysql-mcp-server-<version>-macos-x64.tar.gz` |
+   | Linux, x64 | `mysql-mcp-server-<version>-linux-x64.tar.gz` |
+   | Linux, arm64 | `mysql-mcp-server-<version>-linux-arm64.tar.gz` |
+   | Windows, x64 | `mysql-mcp-server-<version>-windows-x64.zip` |
+
+   Unpack it somewhere it can stay, such as `~/tools`: your editors will start it from there. The
+   command is `bin/mysql-mcp-server` inside the unpacked folder (`bin\mysql-mcp-server.cmd` on Windows).
+   If macOS refuses to run it, clear the download mark with
+   `xattr -dr com.apple.quarantine <unpacked folder>`.
 
    If you would rather use your own Java (25 or newer), the release also has the plain
    `mysql-mcp-server-<version>.jar`. To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-2. **Open the setup page:**
+2. **Open the setup page.** In a terminal, run:
 
    ```bash
    mysql-mcp-server
    ```
 
-   With an unpacked bundle, run it by its path, for example
-   `~/tools/mysql-mcp-server-<version>-macos-arm64/bin/mysql-mcp-server`. A small window opens, and
-   the command ends when you close it.
-   (Run in a terminal, the command opens the setup page; editors run `mysql-mcp-server serve`, the MCP
-   server itself. `mysql-mcp-server setup` opens the page from a script too.)
-   Click **Add connection**, fill in the host, user and password, click **Test**, then follow the steps
-   and **Save**.
+   With a downloaded bundle, run it by its full path, for example
+   `~/tools/mysql-mcp-server-<version>-macos-arm64/bin/mysql-mcp-server`. A small window opens; the
+   command ends when you close it.
 
-3. **Add it to your editor.** Under **Editors**, click **Add** next to your tool, then restart the
+3. **Add a connection.** Click **Add connection** and go through the four steps:
+   - **Connect:** host, port, user and password. Click **Test** to check that it works.
+   - **Databases:** which databases the agent may see.
+   - **Access:** what the agent may do. Keep **Read only** unless the agent needs to change data.
+   - **Review:** check and **Save**.
+
+4. **Add it to your editor.** Under **Editors**, click **Add** next to your tool, then restart the
    tool or reload its MCP servers.
 
    ![The Editors section](docs/images/setup-editors.png)
 
-4. **Ask your agent** something like *"What tables are in the shop database?"* While nothing on a
+5. **Ask your agent** something like *"What tables are in the shop database?"* While nothing on a
    connection is masked or blocked, the agent offers to review its schema for columns that may hold
    secrets, and proposes what to protect.
+
+Running `mysql-mcp-server` in a terminal opens the setup page. Your editors run
+`mysql-mcp-server serve`, which is the MCP server itself; you never need to run that yourself.
+
+## Approving changes
+
+What the agent may do is set per connection, under **Access**:
+
+| Access | What the agent can do |
+| --- | --- |
+| **Read only** (the default) | Read. Every change is refused, and nobody is asked. |
+| **Read and write** | Also `INSERT`, `UPDATE` and `DELETE`. |
+| **Change the schema** | Also `CREATE`, `ALTER` and `RENAME`. Best for local databases only. |
+
+A connection that can change data also has the switch **Ask me before each change**. It is **on** by
+default:
+
+- **On:** each write and schema change waits for your answer. For a write, the server first runs it and
+  rolls it back, then shows you the statement, how many rows it changes, and each row's old and new
+  values (masked columns stay `***`). A statement that would change no rows runs without asking.
+
+  ![Approving an UPDATE: the statement, one row changed, status pending to paid](docs/images/approve-change.png)
+
+  Click **Run it** or **Don't run it**, and if you like, add a message for the agent. If you approve,
+  the change runs for real, and is rolled back if it now changes a different number of rows than you
+  saw. The question appears in your editor's own dialog (Claude Code, Cursor, VS Code, Codex, Copilot
+  CLI) or in the setup window. Nothing changes without your answer, and the agent cannot answer for
+  you: it never gets the window's link.
+- **Off:** changes run at once, without asking. They still run in a transaction and are limited by
+  **Max rows a write may change**. Use this for local and development databases.
+
+The server also asks you when a read runs past its time limit, before running it once more with a
+longer one. Details in [docs/security.md](docs/security.md#approving-changes).
 
 ## Coming back later
 
 - **Add or change a connection:** ask your agent to *open the MySQL setup*, or run
-  `mysql-mcp-server` again (hover *this command* at the bottom of the sidebar to see
-  it). Saved changes reach your editors within seconds: no restart, and nothing to set up in the
-  editor again.
+  `mysql-mcp-server` again (the exact command is shown when you hover *this command* at the bottom of
+  the setup page's sidebar). Saved changes reach your editors within seconds, with no restart.
 - **Use another editor:** open the setup page and click **Add** next to it. All your editors share
-  the same jar and the same connections.
-- **Or let the agent fill in the form:** tell it what you know ("add staging through kubectl, ns
-  db-proxy, user dev-user-1"). It suggests the connection, tunnel included; the page opens with that
-  suggestion, and nothing is saved until you check it, type the password and save. To turn this off,
-  switch off *Connection proposals* under **Settings**.
-- **Upgrading.** With Homebrew, `brew upgrade mysql-mcp-server` is all it takes: editors run the
-  `mysql-mcp-server` command, whose path stays the same. With a jar you replaced or moved, open the setup
-  page from the new jar; the Editors section marks your editors "update it"; click **Update**.
+  the same connections.
+- **Let the agent fill in the form:** tell it what you know ("add staging through kubectl, ns
+  db-proxy, user dev-user-1"). It suggests the connection, tunnel included, and the setup page opens
+  with that suggestion. Nothing is saved until you check it, type the password and click **Save**. To
+  turn this off, switch off *Connection proposals* under **Settings**.
+- **Upgrading:** with Homebrew, run `brew upgrade mysql-mcp-server`; your editors keep working because
+  the command's path stays the same. With a downloaded bundle or jar, unpack the new version, open its
+  setup page, and click **Update** next to each editor under **Editors**.
 
 ## What the agent gets
 
@@ -113,8 +142,8 @@ changes run at once. Read-only connections refuse every change. See
 | `describe_table` | Columns, keys, indexes and foreign keys of one table |
 | `run_query` | Runs one `SELECT`, `SHOW`, `DESCRIBE` or `EXPLAIN`, always rolled back |
 | `explain_query` | The query plan |
-| `execute_write` | `INSERT`, `UPDATE`, `DELETE`, only on connections that allow writes; you approve each change |
-| `execute_ddl` | Schema changes, only on connections that allow them |
+| `execute_write` | `INSERT`, `UPDATE`, `DELETE`, only on connections that allow writes; asks you first when *Ask me before each change* is on |
+| `execute_ddl` | Schema changes, only on connections that allow them; asks you first when *Ask me before each change* is on |
 | `open_setup` | Opens the setup page on your screen (the agent never gets its link) |
 | `propose_connection` | Suggests a connection, blocked tables or masks, for you to approve |
 
@@ -126,8 +155,8 @@ proposes masks. Details in [docs/tools.md](docs/tools.md).
 The MySQL account is the real boundary: give the agent an account with only the grants it needs. On
 top of it the server forces safe driver settings, allows one statement per call whose type must match
 the tool, runs reads in read-only transactions that always roll back, resets every pooled connection,
-limits time, rows and response size, blocks the tables and columns you choose, asks you before every
-change, and logs every call.
+limits time, rows and response size, blocks the tables and columns you choose, asks you before each
+change (unless you switched that off for the connection), and logs every call.
 
 It does not stop an agent that can read your files or run shell commands as you: such an agent can
 read the config and password files directly. [docs/security.md](docs/security.md) explains each layer,
