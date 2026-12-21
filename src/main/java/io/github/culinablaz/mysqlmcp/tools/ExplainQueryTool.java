@@ -8,7 +8,6 @@ import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Classification;
 import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 import io.modelcontextprotocol.spec.McpSchema;
@@ -22,21 +21,18 @@ public final class ExplainQueryTool extends AbstractTool {
 
     public static final String NAME = "explain_query";
 
-    private final List<String> connections;
-
-    public ExplainQueryTool(ToolContext context, List<String> connections) {
+    public ExplainQueryTool(ToolContext context) {
         super(context);
-        this.connections = connections;
     }
 
     @Override
     public McpSchema.Tool definition() {
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props(
-                        "connection", Schemas.enumOf(null, connections),
+                        "connection", Schemas.readConnection(),
                         "sql", Schemas.string("The statement, without EXPLAIN"),
                         "format", Schemas.enumOf("Default tree", "tree", "json"),
                         "analyze", Schemas.bool("Run a SELECT and report actual times and rows")),
-                        Schemas.readRequired(connections, "sql")))
+                        "sql"))
                 .title("Explain query")
                 .description("Show the execution plan for a statement. Use before heavy joins. On MariaDB, tree "
                         + "gives the classic EXPLAIN table.")
@@ -47,7 +43,7 @@ public final class ExplainQueryTool extends AbstractTool {
     @Override
     protected CallToolResult execute(Invocation call)
             throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException {
-        ProfileRuntime runtime = call.readConnection(connections);
+        ProfileRuntime runtime = call.readConnection();
         String sql = call.requiredString("sql");
         call.recordSql(sql);
         String format = call.optionalString("format");

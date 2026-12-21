@@ -23,20 +23,17 @@ public final class DescribeTableTool extends AbstractTool {
     public static final String NAME = "describe_table";
     private static final Pattern QUALIFIED = Pattern.compile("^`?([^`.]+)`?\\.`?([^`.]+)`?$");
 
-    private final List<String> connections;
-
-    public DescribeTableTool(ToolContext context, List<String> connections) {
+    public DescribeTableTool(ToolContext context) {
         super(context);
-        this.connections = connections;
     }
 
     @Override
     public McpSchema.Tool definition() {
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props(
-                        "connection", Schemas.enumOf(null, connections),
+                        "connection", Schemas.readConnection(),
                         "table", Schemas.string("Table or view name, optionally schema.table"),
                         "schema", Schemas.string("Defaults to the connection's schema")),
-                        Schemas.readRequired(connections, "table")))
+                        "table"))
                 .title("Describe table")
                 .description("Columns, types, keys, indexes, foreign keys and row estimate of one table or view.")
                 .annotations(READ_ONLY)
@@ -46,7 +43,7 @@ public final class DescribeTableTool extends AbstractTool {
     @Override
     protected CallToolResult execute(Invocation call)
             throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException {
-        ProfileRuntime runtime = call.readConnection(connections);
+        ProfileRuntime runtime = call.readConnection();
         String table = call.requiredString("table").strip();
         String schema = call.optionalString("schema");
         Matcher qualified = QUALIFIED.matcher(table);

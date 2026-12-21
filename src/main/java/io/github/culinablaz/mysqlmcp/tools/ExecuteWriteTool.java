@@ -13,7 +13,6 @@ import io.github.culinablaz.mysqlmcp.exec.ChangePreview;
 import io.github.culinablaz.mysqlmcp.exec.WriteResult;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 import io.modelcontextprotocol.spec.McpSchema;
@@ -21,31 +20,29 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 /**
  * {@code execute_write}: one INSERT, UPDATE, DELETE or REPLACE in its own transaction, with
- * {@code sql_safe_updates=1}, rolled back if it changes too many rows. Registered only when at
- * least one connection allows writes.
+ * {@code sql_safe_updates=1}, rolled back if it changes too many rows. Runs only on connections
+ * whose access allows writes.
  */
 public final class ExecuteWriteTool extends AbstractTool {
 
     public static final String NAME = "execute_write";
 
-    private final List<String> connections;
-
-    public ExecuteWriteTool(ToolContext context, List<String> connections) {
+    public ExecuteWriteTool(ToolContext context) {
         super(context);
-        this.connections = connections;
     }
 
     @Override
     public McpSchema.Tool definition() {
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props(
-                        "connection", Schemas.enumOf(null, connections),
+                        "connection", Schemas.connection(),
                         "sql", Schemas.string("One INSERT, UPDATE, DELETE or REPLACE statement"),
                         "max_affected_rows", Schemas.integer("Roll back if more rows change (can only lower the connection's limit)",
                                 1, 10_000_000),
                         "dry_run", Schemas.bool("Run, show the rows it would change, then roll back")),
                         "connection", "sql"))
                 .title("Execute write")
-                .description("Run one INSERT, UPDATE, DELETE or REPLACE in its own transaction, committed when the call "
+                .description("Run one INSERT, UPDATE, DELETE or REPLACE, on a connection whose access allows writes "
+                        + "(list_connections), in its own transaction, committed when the call "
                         + "returns: changes that must succeed together belong in one statement. UPDATE and DELETE "
                         + "need a WHERE on a key column or a LIMIT. Rolled back if it changes more than "
                         + "max_affected_rows. Some connections ask the user to approve each change first; the call "

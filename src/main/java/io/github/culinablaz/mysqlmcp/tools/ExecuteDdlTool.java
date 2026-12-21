@@ -21,29 +21,27 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 /**
  * {@code execute_ddl}: CREATE, ALTER, DROP, TRUNCATE or RENAME of a table, view or index.
- * Registered only when at least one connection has {@code access: ddl}. DROP and TRUNCATE also
- * need {@code allowDrop: true}.
+ * Runs only on connections with {@code access: ddl}; DROP and TRUNCATE also need
+ * {@code allowDrop: true}.
  */
 public final class ExecuteDdlTool extends AbstractTool {
 
     public static final String NAME = "execute_ddl";
     static final String NOTE = "DDL commits immediately and cannot be rolled back.";
 
-    private final List<String> connections;
-
-    public ExecuteDdlTool(ToolContext context, List<String> connections) {
+    public ExecuteDdlTool(ToolContext context) {
         super(context);
-        this.connections = connections;
     }
 
     @Override
     public McpSchema.Tool definition() {
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props(
-                        "connection", Schemas.enumOf(null, connections),
+                        "connection", Schemas.connection(),
                         "sql", Schemas.string("One CREATE, ALTER, DROP, TRUNCATE or RENAME statement")),
                         "connection", "sql"))
                 .title("Execute DDL")
-                .description("Create, alter, drop, truncate or rename a table, view or index. " + NOTE
+                .description("Create, alter, drop, truncate or rename a table, view or index, on a connection whose "
+                        + "access allows schema changes (list_connections). " + NOTE
                         + " If the user expects to undo it, tell them before running it.")
                 .annotations(DESTRUCTIVE)
                 .build();
