@@ -41,7 +41,11 @@ public final class ErrorMessages {
             Pattern.compile("(value: )'.*'()$", Pattern.DOTALL),
             Pattern.compile("(Illegal \\S+ )'.*'( value found)", Pattern.DOTALL),
             Pattern.compile("(character string: )'.*'()", Pattern.DOTALL),
-            Pattern.compile("(illegal value )'.*'( when converting)", Pattern.DOTALL));
+            Pattern.compile("(illegal value )'.*'( when converting)", Pattern.DOTALL),
+            // PostgreSQL ends a message with the value in double quotes: invalid input syntax for type integer:
+            // "abc", invalid input value for enum mood: "x". Its DETAIL line, which quotes whole rows, is never sent.
+            // PgJDBC puts Hint, Position and Where on lines of their own after it.
+            Pattern.compile("(: )\".*?\"()(?=$|\\n  [A-Z][A-Za-z ]*: )", Pattern.DOTALL));
     /**
      * The errors behind those messages (duplicate entry, incorrect, truncated or illegal value, invalid
      * character string), for a server that words them another way, such as in another language.

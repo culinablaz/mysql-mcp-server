@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 MCP server (Java 25, MCP Java SDK 2.1, no framework) that gives MCP clients guarded access to MySQL 8.0/8.4
-and MariaDB 10.11/11.4, and read-only access to PostgreSQL 15+.
+and MariaDB 10.11/11.4, and PostgreSQL 15+.
 README.md is the project's front page: what it is, quick start, links. The details live in `docs/`:
 `security.md` (the layers and design choices), `configuration.md`, `setup.md` (setup page and editors) and
 `tools.md`. When a change alters behaviour a user can see, update the doc that describes it.
@@ -60,8 +60,8 @@ a deleted path.
 | `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `Catalog` (the SQL behind `describe_table`, `search_objects` and previews), `QuirkTable`, `GrantReport`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
 | `dialect.mysql` | The MySQL and MariaDB driver: JDBC URL and forced Connector/J settings, version probe, `MySqlQuirk` table, session guard, grant check, catalog, EXPLAIN syntax, the write path's engine check and `sql_safe_updates` retry, error codes |
 | `dialect.mysql.sql` | The MySQL driver's `SqlEngine` (`MySqlEngine`): MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, masked columns, preview shapes |
-| `dialect.postgres` | The PostgreSQL driver (read-only for now): forced PgJDBC settings, session reset, `PostgresQuirk`, grant check, catalog, EXPLAIN; `dialect.postgres.sql` holds its `SqlEngine` (PostgreSQL lexer, read classifier, function deny-list) |
-| `sql` | What every database shares: `SqlPolicy` (a profile's rules on top of a driver's `SqlEngine`), `Classification`, `TableRef`, `StatementKind`, `Tier`, `ChangeShape`; `sql.token` holds the token types, `TableScan` and `FunctionCalls` that both drivers' lexers feed |
+| `dialect.postgres` | The PostgreSQL driver: forced PgJDBC settings, session reset, `PostgresQuirk`, grant check, catalog, EXPLAIN, foreign-table check, generated keys; `dialect.postgres.sql` holds its `SqlEngine` (PostgreSQL lexer, classifier, function deny-list, preview shapes) |
+| `sql` | What every database shares: `SqlPolicy` (a profile's rules on top of a driver's `SqlEngine`), `Classification`, `TableRef`, `StatementKind`, `Tier`, `ChangeShape`; `sql.token` holds the token types, `TableScan`, `FunctionCalls` and `MaskedColumns` (with each driver's `MaskedColumns.Rules`) that both drivers' lexers feed |
 | `db` | Connection registry, HikariCP pools, tunnels, error scrubbing |
 | `exec` | Query executor (transaction wrappers, limits), value formatting, write previews |
 | `tools` | One class per MCP tool, with its schemas |
@@ -94,7 +94,9 @@ binds it as a `ServerDialect`, with the flags its quirk table sets for that vers
 - **Every new statement type or SQL rule comes with tests** in `StatementPolicyCorpusTest` (accepted and rejected
   cases), and in `ReadPathIT`/`WritePathIT` when it touches the database. `ServerOracleIT` runs every accepted
   read and write of that corpus, and mutants of them, on the real servers and compares the policy's reading with
-  the server's own (statement kind and digest); a lexer rule gets a probe there (`LEXER_PROBES`). Changes to `schemas`/`denyTableData`
+  the server's own (statement kind and digest); a lexer rule gets a probe there (`LEXER_PROBES`). For PostgreSQL
+  the same goes for `PostgresPolicyCorpusTest`, `PostgresReadIT`/`PostgresWriteIT` and `PostgresOracleIT` (plan,
+  tables and query identifier). Changes to `schemas`/`denyTableData`
   handling come with cases in `DataReachTest`; changes to masked columns (`MaskedColumns`) with cases in
   `StatementPolicyCorpusTest`.
 - **Table names are the union** of JSqlParser's finder and `TableScan`. Never drop the scan to make a statement

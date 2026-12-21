@@ -49,14 +49,12 @@ class PostgresDialectTest {
     }
 
     @Test
-    void connectionsAreReadOnlyAndNeedADatabaseForNow() {
+    void connectionsNeedADatabase() {
         assertThat(driver.unsupported(TestProfiles.builder("pg").type("postgres").database("app").build())).isNull();
         assertThat(driver.unsupported(TestProfiles.builder("pg").type("postgres").database(null).build()))
                 .contains("needs database");
         assertThat(driver.unsupported(TestProfiles.builder("pg").type("postgres").database("app")
-                .access(AccessLevel.READ_WRITE).build())).contains("read-only for now");
-        assertThat(driver.unsupported(TestProfiles.builder("pg").type("postgres").database("app")
-                .maskColumns("*token*").build())).contains("maskColumns");
+                .access(AccessLevel.DDL).maskColumns("*token*").build())).isNull();
     }
 
     @Test

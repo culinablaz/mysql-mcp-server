@@ -10,6 +10,7 @@ import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 import io.github.culinablaz.mysqlmcp.sql.SqlEngine;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.token.MaskedColumns;
 import io.github.culinablaz.mysqlmcp.sql.token.Token;
 import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
@@ -42,6 +43,10 @@ public final class MySqlEngine implements SqlEngine {
             "ST_GEOMETRY_COLUMNS", "ST_SPATIAL_REFERENCE_SYSTEMS", "ST_UNITS_OF_MEASURE", "GEOMETRY_COLUMNS",
             "SPATIAL_REF_SYS");
 
+    /** MySQL has no whole-row values, and RENAME always needs COLUMN to rename a column. */
+    private static final MaskedColumns.Rules MASK_RULES = new MaskedColumns.Rules(MaskedColumns.MYSQL_RESERVED, false,
+            false);
+
     private final StatementClassifier classifier = new StatementClassifier();
 
     @Override
@@ -52,7 +57,7 @@ public final class MySqlEngine implements SqlEngine {
     @Override
     public void checkMasks(Classification statement, List<GlobPattern> masks, String connection)
             throws SqlRejectedException {
-        MaskedColumns.check(statement, masks, connection);
+        MaskedColumns.check(statement, SqlLexer.tokenize(statement.sql(), true), MASK_RULES, masks, connection);
     }
 
     @Override

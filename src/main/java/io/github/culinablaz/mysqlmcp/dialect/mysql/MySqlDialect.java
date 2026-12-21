@@ -245,7 +245,7 @@ final class MySqlDialect implements ServerDialect {
      * applies, and a missing WHERE or a plain non-key condition is still refused.
      */
     @Override
-    public long executeUpdate(Statement s, Classification c) throws SQLException {
+    public long executeUpdate(Statement s, String defaultSchema, Classification c) throws SQLException {
         try {
             return s.executeLargeUpdate(c.sql(), Statement.RETURN_GENERATED_KEYS);
         } catch (SQLException e) {

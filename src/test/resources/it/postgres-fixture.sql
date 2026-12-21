@@ -21,3 +21,11 @@ GRANT SELECT ON ALL TABLES IN SCHEMA public, sales TO reader;
 CREATE ROLE writer LOGIN PASSWORD 'writer_pw';
 GRANT USAGE ON SCHEMA sales TO writer;
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public, sales TO writer;
+-- PostgresWriteIT: builder owns the work schema, where it creates, changes and drops tables.
+CREATE ROLE builder LOGIN PASSWORD 'builder_pw';
+CREATE SCHEMA work AUTHORIZATION builder;
+-- A foreign table, whose rows a rollback here may not reach.
+CREATE EXTENSION postgres_fdw;
+CREATE SERVER elsewhere FOREIGN DATA WRAPPER postgres_fdw OPTIONS (dbname 'app');
+CREATE FOREIGN TABLE work.remote_customers (id int, name text) SERVER elsewhere OPTIONS (schema_name 'public', table_name 'customers');
+GRANT SELECT, INSERT, UPDATE, DELETE ON work.remote_customers TO builder;

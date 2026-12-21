@@ -1,9 +1,10 @@
-package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
+package io.github.culinablaz.mysqlmcp.sql.token;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.sql.Classification;
@@ -11,8 +12,6 @@ import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
-import io.github.culinablaz.mysqlmcp.sql.token.Token;
-import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
 
 /**
@@ -35,11 +34,28 @@ import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
  * matches a mask is treated as one, so the check errs towards refusing. Like the rest of the data
  * reach rules it is best effort: a view or stored routine can read columns the statement does not
  * name, and a column that holds a secret under another name is only covered if a pattern says so.
+ *
+ * <p>The tokens come from the driver's own lexer, and its {@link Rules} say what of its syntax can carry a column
+ * without naming it.
  */
-final class MaskedColumns {
+public final class MaskedColumns {
 
-    /** Reserved words: never column names unless quoted, so a broad pattern cannot match the SQL itself. */
-    private static final Set<String> RESERVED = Set.of(
+    /**
+     * What a database's syntax adds to the checks.
+     *
+     * @param reserved reserved words, upper case: never column names unless quoted, so a broad pattern cannot match
+     *     the SQL itself. A word that may name a column unquoted must not be here.
+     * @param wholeRows a table name or alias on its own is the whole row as one value ({@code to_json(t)}), as is
+     *     {@code t.*} anywhere but as a select item of its own; and a table reference may rename the columns
+     *     ({@code FROM t AS x(a, b)}). PostgreSQL.
+     * @param renameWithoutColumn {@code ALTER TABLE t RENAME a TO b} renames a column, with no COLUMN word.
+     *     PostgreSQL.
+     */
+    public record Rules(Set<String> reserved, boolean wholeRows, boolean renameWithoutColumn) {
+    }
+
+    /** MySQL's and MariaDB's reserved words that the checks rely on. */
+    public static final Set<String> MYSQL_RESERVED = Set.of(
             "ADD", "ALL", "ALTER", "ANALYZE", "AND", "AS", "ASC", "BETWEEN", "BIGINT", "BINARY", "BLOB", "BOTH", "BY",
             "CALL", "CASCADE", "CASE", "CHANGE", "CHAR", "CHARACTER", "CHECK", "COLLATE", "COLUMN", "CONSTRAINT",
             "CONVERT", "CREATE", "CROSS", "CURRENT_DATE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER",
@@ -69,7 +85,9 @@ final class MaskedColumns {
     private static final Set<String> NOT_ALIAS = Set.of("WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW",
             "UNION", "INTERSECT", "EXCEPT", "FOR", "LOCK", "INTO", "RETURNING", "SET", "VALUES", "SELECT", "ON",
             "USING", "JOIN", "INNER", "LEFT", "RIGHT", "CROSS", "NATURAL", "STRAIGHT_JOIN", "OUTER", "PARTITION",
-            "USE", "FORCE", "IGNORE", "AS", "WITH", "TABLESAMPLE", "FETCH", "OFFSET");
+            "USE", "FORCE", "IGNORE", "AS", "WITH", "TABLESAMPLE", "FETCH", "OFFSET", "ALTER", "ADD", "DROP",
+            "RENAME", "OWNER", "ATTACH", "DETACH", "ENABLE", "DISABLE", "VALIDATE", "CLUSTER", "INHERIT", "NO",
+            "REPLICA", "RESTART", "CONTINUE", "RESTRICT", "CASCADE", "DO", "CONFLICT", "OVERRIDING", "DEFAULT");
     /** Select modifiers that may stand before a {@code *} select item. */
     private static final Set<String> SELECT_MODIFIERS = Set.of("SELECT", "ALL", "DISTINCT", "DISTINCTROW",
             "HIGH_PRIORITY", "STRAIGHT_JOIN", "SQL_SMALL_RESULT", "SQL_BIG_RESULT", "SQL_BUFFER_RESULT", "SQL_CACHE",
@@ -86,30 +104,45 @@ final class MaskedColumns {
     private static final Set<String> DDL_EXPRESSIONS = Set.of("SELECT", "CHECK", "AS", "GENERATED", "TABLE", "WITH",
             "VALUES");
 
+    /** Words after USING in an ALTER TABLE that name an index method or index, not an expression. */
+    private static final Set<String> INDEX_METHODS = Set.of("BTREE", "HASH", "RTREE", "GIN", "GIST", "BRIN", "SPGIST",
+            "INDEX");
+
     private MaskedColumns() {
     }
 
-    static void check(Classification c, List<GlobPattern> masks, String connection) throws SqlRejectedException {
+    /**
+     * Refuses {@code c} if it could reveal a masked column's values.
+     *
+     * @param tokens the statement's tokens, from the driver's lexer, without comments
+     */
+    public static void check(Classification c, List<Token> tokens, Rules rules, List<GlobPattern> masks,
+            String connection) throws SqlRejectedException {
         StatementKind kind = c.kind();
         if (kind == StatementKind.SHOW || kind == StatementKind.DESCRIBE || kind == StatementKind.VALUES) {
             return; // definitions only, or no table at all
         }
-        List<Token> tokens = SqlLexer.tokenize(c.sql(), true);
-        new Scan(tokens, kind, masks, connection).run();
+        new Scan(tokens, kind, rules, masks, connection).run();
     }
 
     private static final class Scan {
         private final List<Token> tokens;
         private final StatementKind kind;
+        private final Rules rules;
+        private final Set<String> reserved;
         private final List<GlobPattern> masks;
         private final String connection;
         private final int[] depth;
         /** Tokens that are not column reads: table names, aliases, CTE names, the columns a write sets. */
         private final Set<Integer> excused = new HashSet<>();
+        /** The names that stand for a table's rows in this statement: its tables' names and aliases, lower case. */
+        private final Set<String> rowNames = new HashSet<>();
 
-        Scan(List<Token> tokens, StatementKind kind, List<GlobPattern> masks, String connection) {
+        Scan(List<Token> tokens, StatementKind kind, Rules rules, List<GlobPattern> masks, String connection) {
             this.tokens = tokens;
             this.kind = kind;
+            this.rules = rules;
+            this.reserved = rules.reserved();
             this.masks = masks;
             this.connection = connection;
             this.depth = new int[tokens.size()];
@@ -140,13 +173,18 @@ final class MaskedColumns {
                 if (excused.contains(i) || !isName(t)) {
                     continue;
                 }
-                if (t.is(TokenType.WORD) && RESERVED.contains(t.upper())) {
+                if (t.is(TokenType.WORD) && reserved.contains(t.upper())) {
                     continue;
                 }
                 if (next(i, TokenType.DOT) || next(i, TokenType.LPAREN)) {
                     continue; // a qualifier (schema, table or alias) or a function name
                 }
                 String name = unquote(t);
+                if (rules.wholeRows() && rowNames.contains(name.toLowerCase(Locale.ROOT))) {
+                    throw new SqlRejectedException("`" + name + "` here is the whole row of a table, masked columns "
+                            + "included, and connection '" + connection + "' masks columns. Name the columns you need "
+                            + "instead (if `" + name + "` is a column, qualify it with its table).");
+                }
                 if (masked(name)) {
                     String hint = t.is(TokenType.DQ_STRING) ? " If you meant the text \"" + name + "\", use single "
                             + "quotes." : "";
@@ -197,6 +235,11 @@ final class MaskedColumns {
                                 + "on connection '" + connection + "', because masked columns could be renamed inside "
                                 + "a subquery, CTE, UNION or write. List the columns you need.");
                     }
+                    if (rules.wholeRows() && !standsAlone(i)) {
+                        throw new SqlRejectedException("* must be a select item of its own on connection '"
+                                + connection + "': in an expression it is the whole row, masked columns included. "
+                                + "List the columns you need.");
+                    }
                     star = true;
                 }
             }
@@ -216,6 +259,21 @@ final class MaskedColumns {
             }
             Token prev = tokens.get(i - 1);
             return prev.is(TokenType.DOT) || (prev.is(TokenType.WORD) && SELECT_MODIFIERS.contains(prev.upper()));
+        }
+
+        /** {@code *} or {@code t.*} as a whole select item: after SELECT or a comma, before a comma, FROM or the end. */
+        private boolean standsAlone(int star) {
+            int first = star;
+            while (first >= 2 && tokens.get(first - 1).is(TokenType.DOT) && isName(tokens.get(first - 2))) {
+                first -= 2;
+            }
+            Token before = first > 0 ? tokens.get(first - 1) : null;
+            boolean starts = before != null && (before.is(TokenType.COMMA)
+                    || (before.is(TokenType.WORD) && SELECT_MODIFIERS.contains(before.upper())));
+            Token after = star + 1 < tokens.size() ? tokens.get(star + 1) : null;
+            boolean ends = after == null || after.is(TokenType.COMMA) || after.is(TokenType.RPAREN)
+                    || after.isWord("FROM");
+            return starts && ends;
         }
 
         private boolean isQueryTable(int i) {
@@ -263,7 +321,7 @@ final class MaskedColumns {
          * the column would no longer be masked, and the next SELECT would show it.
          */
         private void checkRenames() throws SqlRejectedException {
-            if (kind != StatementKind.ALTER_TABLE) {
+            if (kind != StatementKind.ALTER_TABLE && kind != StatementKind.ALTER_VIEW) {
                 return;
             }
             for (int i = 1; i < tokens.size(); i++) {
@@ -274,8 +332,10 @@ final class MaskedColumns {
                 int j = i + 1;
                 if (j < tokens.size() && tokens.get(j).isWord("COLUMN")) {
                     j++;
-                } else if (t.isWord("RENAME")) {
-                    continue; // RENAME TO, RENAME INDEX, RENAME KEY
+                } else if (t.isWord("RENAME") && !(rules.renameWithoutColumn() && j + 1 < tokens.size()
+                        && isName(tokens.get(j)) && !tokens.get(j).isWord("TO") && !tokens.get(j).isWord("CONSTRAINT")
+                        && tokens.get(j + 1).isWord("TO"))) {
+                    continue; // RENAME TO, RENAME INDEX, RENAME KEY, RENAME CONSTRAINT
                 }
                 if (j + 1 < tokens.size() && tokens.get(j).isWord("IF") && tokens.get(j + 1).isWord("EXISTS")) {
                     j += 2;
@@ -300,7 +360,7 @@ final class MaskedColumns {
         // ------------------------------------------------------------ names that are not column reads
 
         /** Table names (with their schema) and table aliases. */
-        private void markTables() {
+        private void markTables() throws SqlRejectedException {
             boolean[] fromList = new boolean[tokens.size() + 1];
             Deque<Integer> derived = new ArrayDeque<>();
             for (int i = 0; i < tokens.size(); i++) {
@@ -317,13 +377,13 @@ final class MaskedColumns {
                 if (!tablePosition(i, fromList)) {
                     if (t.is(TokenType.RPAREN) && !derived.isEmpty() && derived.peek() == d) {
                         derived.pop();
-                        markAlias(i + 1);
+                        markAlias(i + 1, false);
                     }
                     continue;
                 }
                 int j = i;
                 while (j < tokens.size() && tokens.get(j).is(TokenType.WORD)
-                        && WRITE_MODIFIERS.contains(tokens.get(j).upper())) {
+                        && (WRITE_MODIFIERS.contains(tokens.get(j).upper()) || tokens.get(j).isWord("INTO"))) {
                     j++;
                 }
                 if (j < tokens.size() && tokens.get(j).is(TokenType.LPAREN)) {
@@ -338,7 +398,8 @@ final class MaskedColumns {
                     j += 2;
                     excused.add(j);
                 }
-                markAlias(j + 1);
+                rowNames.add(unquote(tokens.get(j)).toLowerCase(Locale.ROOT));
+                markAlias(j + 1, true);
             }
         }
 
@@ -355,11 +416,15 @@ final class MaskedColumns {
                 return false;
             }
             String w = prev.upper();
+            if (w.equals("UPDATE") && i >= 2 && tokens.get(i - 2).isWord("DO")) {
+                return false; // ON CONFLICT ... DO UPDATE SET: assignments, not a table
+            }
             if (TABLE_BEFORE.contains(w)) {
                 return true;
             }
             if (w.equals("USING")) {
-                return !tokens.get(i).is(TokenType.LPAREN); // DELETE ... USING t, not JOIN ... USING (col)
+                // DELETE ... USING t; not JOIN ... USING (col), nor ALTER COLUMN c TYPE int USING expr
+                return kind == StatementKind.DELETE && !tokens.get(i).is(TokenType.LPAREN);
             }
             if ((w.equals("INSERT") || w.equals("REPLACE") || w.equals("DELETE")) && i - 1 == firstWordIndex(w)) {
                 return true; // INSERT t VALUES ..., with or without modifiers
@@ -379,15 +444,27 @@ final class MaskedColumns {
             return -1;
         }
 
-        /** {@code [AS] alias} after a table reference. */
-        private void markAlias(int i) {
+        /**
+         * {@code [AS] alias} after a table reference. With {@link Rules#wholeRows}, a base table's alias may not rename
+         * its columns ({@code t AS x(a, b)}): {@code b} could be a masked column under a new name.
+         */
+        private void markAlias(int i, boolean baseTable) throws SqlRejectedException {
             if (i < tokens.size() && tokens.get(i).isWord("AS")) {
                 i++;
             }
-            if (i < tokens.size() && isName(tokens.get(i)) && !next(i, TokenType.DOT) && !next(i, TokenType.LPAREN)
+            if (i < tokens.size() && isName(tokens.get(i)) && !next(i, TokenType.DOT)
                     && !(tokens.get(i).is(TokenType.WORD) && (NOT_ALIAS.contains(tokens.get(i).upper())
-                            || RESERVED.contains(tokens.get(i).upper())))) {
+                            || reserved.contains(tokens.get(i).upper())))) {
+                if (next(i, TokenType.LPAREN)) {
+                    if (rules.wholeRows() && baseTable) {
+                        throw new SqlRejectedException("A table alias with a column list (t AS x(a, b)) renames the "
+                                + "table's columns, and connection '" + connection + "' masks columns. Use the "
+                                + "column names, with AS for each one you rename.");
+                    }
+                    return;
+                }
                 excused.add(i);
+                rowNames.add(unquote(tokens.get(i)).toLowerCase(Locale.ROOT));
             }
         }
 
@@ -574,6 +651,10 @@ final class MaskedColumns {
                 if (t.isWord("DEFAULT") && next(i, TokenType.LPAREN)) {
                     return false; // an expression default can read other columns
                 }
+                if (t.isWord("USING") && kind == StatementKind.ALTER_TABLE && !(i + 1 < tokens.size()
+                        && tokens.get(i + 1).is(TokenType.WORD) && INDEX_METHODS.contains(tokens.get(i + 1).upper()))) {
+                    return false; // ALTER COLUMN c TYPE int USING c::int: a failed conversion quotes the value
+                }
             }
             return true;
         }
@@ -602,6 +683,6 @@ final class MaskedColumns {
         if (t.is(TokenType.DQ_STRING)) {
             return t.text().substring(1, t.text().length() - 1).replace("\"\"", "\"");
         }
-        return Names.unquote(t);
+        return t.name();
     }
 }

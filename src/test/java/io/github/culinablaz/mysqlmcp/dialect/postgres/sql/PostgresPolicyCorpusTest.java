@@ -13,6 +13,8 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.culinablaz.mysqlmcp.TestProfiles;
+import io.github.culinablaz.mysqlmcp.config.AccessLevel;
+import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
@@ -32,6 +34,12 @@ class PostgresPolicyCorpusTest {
     private final PostgresEngine engine = new PostgresEngine();
     private final SqlPolicy readOnly = new SqlPolicy(engine, TestProfiles.builder("pg").type("postgres")
             .database("app").build(), "public");
+    private final SqlPolicy writer = new SqlPolicy(engine, TestProfiles.builder("pg-writer").type("postgres")
+            .database("app").access(AccessLevel.DDL).build(), "public");
+    private final SqlPolicy dropper = new SqlPolicy(engine, TestProfiles.builder("pg-dropper").type("postgres")
+            .database("app").access(AccessLevel.DDL).allowDrop(true).allowCall(true).build(), "public");
+    private final SqlPolicy masked = new SqlPolicy(engine, TestProfiles.builder("pg-masked").type("postgres")
+            .database("app").access(AccessLevel.DDL).maskColumns("password", "*token*").build(), "public");
     private final SqlPolicy limited = new SqlPolicy(engine, TestProfiles.builder("pg-limited").type("postgres")
             .database("app").schemas("public").denyTableData("secrets").build(), "public");
 
@@ -84,17 +92,17 @@ class PostgresPolicyCorpusTest {
                 Arguments.of("SELECT $a$ $b$ ; $a$; DROP TABLE t", "one statement per call"),
                 Arguments.of("SELECT E'\\''; DROP TABLE t; --'", "one statement per call"),
                 // writes and DDL
-                Arguments.of("DROP TABLE t", "only run reads"),
-                Arguments.of("INSERT INTO t VALUES (1)", "only run reads"),
+                Arguments.of("DROP TABLE t", "run_query only runs reads"),
+                Arguments.of("INSERT INTO t VALUES (1)", "run_query only runs reads"),
                 Arguments.of("WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x", "not allowed in a read"),
-                Arguments.of("WITH x AS (SELECT 1) UPDATE t SET a = 1", "only run reads"),
+                Arguments.of("WITH x AS (SELECT 1) UPDATE t SET a = 1", "run_query only runs reads"),
                 Arguments.of("SELECT * INTO new_table FROM t", "INTO"),
                 Arguments.of("SELECT * FROM t FOR UPDATE", "not allowed in a read"),
                 Arguments.of("SELECT * FROM t FOR SHARE", "Row locks"),
                 Arguments.of("SELECT * FROM t FOR KEY SHARE", "Row locks"),
-                Arguments.of("COPY t TO PROGRAM 'id'", "only run reads"),
-                Arguments.of("CALL p()", "only run reads"),
-                Arguments.of("MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN DELETE", "only run reads"),
+                Arguments.of("COPY t TO PROGRAM 'id'", "COPY is not allowed"),
+                Arguments.of("CALL p()", "run_query only runs reads"),
+                Arguments.of("MERGE INTO t USING u ON t.id = u.id WHEN MATCHED THEN DELETE", "MERGE is not supported"),
                 // session and server control
                 Arguments.of("SET default_transaction_read_only = off", "SET is not allowed"),
                 Arguments.of("RESET ALL", "RESET is not allowed"),
@@ -138,7 +146,7 @@ class PostgresPolicyCorpusTest {
                 Arguments.of("SELECT $x$ unterminated", "never closed"),
                 Arguments.of("SELECT \"\" FROM t", "empty quoted name"),
                 Arguments.of("SELECT FROM WHERE", "parser could not read"),
-                Arguments.of("EXPLAIN INSERT INTO t VALUES (1)", "only run reads"));
+                Arguments.of("EXPLAIN ANALYZE INSERT INTO t VALUES (1)", "EXPLAIN ANALYZE runs the statement"));
     }
 
     @ParameterizedTest
@@ -197,5 +205,191 @@ class PostgresPolicyCorpusTest {
         assertThat(readOnly.check("EXPLAIN (ANALYZE) SELECT 1", Tier.READ).analyze()).isTrue();
         assertThat(readOnly.check("EXPLAIN (ANALYZE false, COSTS) SELECT 1", Tier.READ).analyze()).isFalse();
         assertThat(readOnly.check("EXPLAIN VERBOSE SELECT 1", Tier.READ).analyze()).isFalse();
+    }
+
+    // ---------------------------------------------------------------- writes and DDL
+
+    static Stream<Arguments> acceptedChanges() {
+        return Stream.of(
+                Arguments.of("INSERT INTO orders (customer_id, total) VALUES (1, 9.5)", StatementKind.INSERT),
+                Arguments.of("insert into public.orders select * from staging", StatementKind.INSERT),
+                Arguments.of("INSERT INTO orders (id, total) VALUES (1, 2) ON CONFLICT (id) DO UPDATE SET total = "
+                        + "EXCLUDED.total", StatementKind.INSERT),
+                Arguments.of("INSERT INTO orders (id) VALUES (1) ON CONFLICT DO NOTHING", StatementKind.INSERT),
+                Arguments.of("INSERT INTO orders (id) VALUES (nextval('orders_id_seq'))", StatementKind.INSERT),
+                Arguments.of("INSERT INTO orders DEFAULT VALUES", StatementKind.INSERT),
+                Arguments.of("WITH s AS (SELECT id FROM staging) INSERT INTO orders (id) SELECT id FROM s",
+                        StatementKind.INSERT),
+                Arguments.of("UPDATE orders SET status = 'paid' WHERE id = 1", StatementKind.UPDATE),
+                Arguments.of("UPDATE ONLY orders AS o SET total = o.total * 2 WHERE o.id IN (SELECT id FROM paid)",
+                        StatementKind.UPDATE),
+                Arguments.of("UPDATE orders o SET total = 0 FROM customers c WHERE c.id = o.customer_id",
+                        StatementKind.UPDATE),
+                Arguments.of("DELETE FROM orders WHERE id = 1", StatementKind.DELETE),
+                Arguments.of("DELETE FROM orders o USING customers c WHERE c.id = o.customer_id", StatementKind.DELETE),
+                Arguments.of("UPDATE orders SET note = 'x' WHERE id IN (SELECT id FROM orders FOR UPDATE)",
+                        StatementKind.UPDATE),
+                Arguments.of("CREATE TABLE t (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL)",
+                        StatementKind.CREATE_TABLE),
+                Arguments.of("CREATE TABLE child (id int, parent_id int REFERENCES parent (id) ON DELETE CASCADE "
+                        + "ON UPDATE SET NULL)", StatementKind.CREATE_TABLE),
+                Arguments.of("CREATE UNLOGGED TABLE IF NOT EXISTS t (id int)", StatementKind.CREATE_TABLE),
+                Arguments.of("CREATE TABLE t AS SELECT id, total FROM orders", StatementKind.CREATE_TABLE),
+                Arguments.of("CREATE VIEW paid AS SELECT id FROM orders WHERE status = 'paid'", StatementKind.CREATE_VIEW),
+                Arguments.of("CREATE OR REPLACE VIEW paid AS SELECT id, total FROM orders", StatementKind.CREATE_VIEW),
+                Arguments.of("CREATE INDEX orders_status ON orders (status)", StatementKind.CREATE_INDEX),
+                Arguments.of("CREATE UNIQUE INDEX IF NOT EXISTS orders_ref ON public.orders (lower(ref))",
+                        StatementKind.CREATE_INDEX),
+                Arguments.of("ALTER TABLE orders ADD COLUMN note text", StatementKind.ALTER_TABLE),
+                Arguments.of("ALTER TABLE orders ADD COLUMN owner text", StatementKind.ALTER_TABLE),
+                Arguments.of("ALTER TABLE orders RENAME COLUMN note TO remark", StatementKind.ALTER_TABLE),
+                Arguments.of("ALTER TABLE orders ALTER COLUMN note SET DEFAULT 'none'", StatementKind.ALTER_TABLE));
+    }
+
+    @ParameterizedTest
+    @MethodSource("acceptedChanges")
+    void ordinaryChangesAreAccepted(String sql, StatementKind kind) throws Exception {
+        Classification c = writer.check(sql, kind.tier());
+        assertThat(c.kind()).as(sql).isEqualTo(kind);
+        assertThat(c.targets()).as(sql).isNotEmpty();
+    }
+
+    static Stream<Arguments> rejectedChanges() {
+        return Stream.of(
+                Arguments.of("INSERT INTO orders VALUES (1) RETURNING *", "RETURNING is not supported"),
+                Arguments.of("UPDATE orders SET total = 0 RETURNING id", "RETURNING is not supported"),
+                Arguments.of("WITH d AS (DELETE FROM secrets RETURNING *) INSERT INTO orders SELECT * FROM d",
+                        "may not stand inside another statement"),
+                Arguments.of("WITH u AS (UPDATE secrets SET v = 1 RETURNING id) UPDATE orders SET total = 0",
+                        "may not stand inside another statement"),
+                Arguments.of("INSERT INTO orders SELECT * INTO other FROM staging", "SELECT ... INTO"),
+                Arguments.of("UPDATE orders SET total = (SELECT setval('s', 1))", "setval()"),
+                Arguments.of("DELETE FROM orders WHERE pg_sleep(10) IS NULL", "pg_sleep()"),
+                Arguments.of("INSERT INTO orders SELECT * FROM dblink('x', 'SELECT 1') AS r(a int)", "dblink()"),
+                Arguments.of("MERGE INTO orders USING staging s ON s.id = orders.id WHEN MATCHED THEN DELETE",
+                        "MERGE is not supported"),
+                Arguments.of("COPY orders FROM '/etc/passwd'", "COPY is not allowed"),
+                Arguments.of("CREATE TEMP TABLE t (id int)", "Temporary tables"),
+                Arguments.of("CREATE TEMPORARY VIEW v AS SELECT 1", "Temporary tables"),
+                Arguments.of("CREATE MATERIALIZED VIEW v AS SELECT 1", "CREATE MATERIALIZED is not supported"),
+                Arguments.of("CREATE FUNCTION f() RETURNS int AS 'SELECT 1' LANGUAGE sql", "CREATE FUNCTION"),
+                Arguments.of("CREATE TRIGGER t AFTER INSERT ON orders EXECUTE FUNCTION f()", "CREATE TRIGGER"),
+                Arguments.of("CREATE SCHEMA s", "CREATE SCHEMA"),
+                Arguments.of("ALTER TABLE orders OWNER TO postgres", "OWNER is not allowed"),
+                Arguments.of("ALTER TABLE orders DISABLE TRIGGER ALL", "DISABLE is not allowed"),
+                Arguments.of("ALTER TABLE orders DISABLE ROW LEVEL SECURITY", "DISABLE is not allowed"),
+                Arguments.of("ALTER TABLE orders NO FORCE ROW LEVEL SECURITY", "FORCE is not allowed"),
+                Arguments.of("ALTER TABLE orders SET SCHEMA other", "SET SCHEMA is not allowed"),
+                Arguments.of("ALTER TABLE ALL IN TABLESPACE a SET TABLESPACE b", "ALTER TABLE ALL"),
+                Arguments.of("ALTER ROLE me SUPERUSER", "ALTER ROLE is not supported"),
+                Arguments.of("DROP SCHEMA public", "DROP SCHEMA is not supported"),
+                Arguments.of("DROP TABLE orders", "needs allowDrop"),
+                Arguments.of("TRUNCATE orders", "needs allowDrop"),
+                Arguments.of("ALTER TABLE orders DROP COLUMN note", "needs allowDrop"),
+                Arguments.of("DROP INDEX orders_status", "needs allowDrop"),
+                Arguments.of("CALL p()", "CALL is not enabled"),
+                Arguments.of("GRANT SELECT ON orders TO PUBLIC", "GRANT is not allowed"),
+                Arguments.of("UPDATE pg_catalog.pg_class SET relname = 'x'", "system schema"),
+                Arguments.of("CREATE INDEX i ON pg_catalog.pg_class (relname)", "system schema"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("rejectedChanges")
+    void dangerousChangesAreRejected(String sql, String reason) {
+        assertThatThrownBy(() -> {
+            Classification c = writer.engine().classify(sql);
+            writer.check(sql, c.kind().tier());
+        }).as(sql).isInstanceOf(SqlRejectedException.class).hasMessageContaining(reason);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"DROP TABLE orders CASCADE", "TRUNCATE orders CASCADE",
+            "ALTER TABLE orders DROP COLUMN note CASCADE", "DROP VIEW paid CASCADE"})
+    void cascadeIsRefusedEvenWithAllowDrop(String sql) {
+        assertThatThrownBy(() -> dropper.check(sql, Tier.DDL)).as(sql).hasMessageContaining("CASCADE is not allowed");
+    }
+
+    @Test
+    void dropsNameWhatTheyDrop() throws Exception {
+        assertThat(dropper.check("DROP TABLE IF EXISTS a, s.b", Tier.DDL).targets())
+                .containsExactly(new TableRef(null, "a"), new TableRef("s", "b"));
+        assertThat(dropper.check("TRUNCATE ONLY a, b RESTART IDENTITY", Tier.DDL).targets())
+                .contains(new TableRef(null, "a"), new TableRef(null, "b"));
+        assertThat(dropper.check("DROP INDEX CONCURRENTLY IF EXISTS s.i1, i2", Tier.DDL).targets())
+                .containsExactly(new TableRef("s", "i1"), new TableRef(null, "i2"));
+        assertThat(dropper.check("CALL archive_orders(30)", Tier.WRITE).kind()).isEqualTo(StatementKind.CALL);
+    }
+
+    @Test
+    void previewsCutTheRowsFromTheStatement() throws Exception {
+        assertThat(shape("UPDATE ONLY orders AS o SET total = 0 WHERE o.id = 1").rowsSql())
+                .isEqualTo("SELECT * FROM ONLY orders AS o WHERE o.id = 1");
+        assertThat(shape("WITH p AS (SELECT id FROM paid) DELETE FROM orders WHERE id IN (SELECT id FROM p)").rowsSql())
+                .isEqualTo("WITH p AS (SELECT id FROM paid) SELECT * FROM orders WHERE id IN (SELECT id FROM p)");
+        assertThat(shape("DELETE FROM orders").rowsSql()).isEqualTo("SELECT * FROM orders");
+        assertThat(shape("INSERT INTO orders (id) VALUES (1)").kind()).isEqualTo(ChangeShape.Kind.INSERT);
+        assertThat(shape("UPDATE orders o SET total = 0 FROM customers c WHERE c.id = o.customer_id"))
+                .isEqualTo(ChangeShape.OTHER);
+        assertThat(shape("DELETE FROM orders o USING customers c WHERE c.id = o.customer_id"))
+                .isEqualTo(ChangeShape.OTHER);
+        assertThat(shape("INSERT INTO orders (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET total = 0"))
+                .isEqualTo(ChangeShape.OTHER);
+    }
+
+    private ChangeShape shape(String sql) throws SqlRejectedException {
+        Classification c = writer.engine().classify(sql);
+        return engine.changeShape(writer.check(sql, c.kind().tier()));
+    }
+
+    // ---------------------------------------------------------------- masked columns
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "SELECT password FROM users",
+            "SELECT * FROM users WHERE password LIKE 'a%'",
+            "SELECT to_jsonb(u) FROM users u",
+            "SELECT row_to_json(users) FROM users",
+            "SELECT u FROM users u",
+            "SELECT u::text FROM users u",
+            "SELECT (u).password FROM users u",
+            "SELECT u.*::text FROM users u",
+            "SELECT 'x' || u.* FROM users u",
+            "SELECT to_json(u.*) FROM users u",
+            "SELECT c FROM users AS x(a, b, c)",
+            "SELECT * FROM (SELECT * FROM users) s",
+            "SELECT \"api_token\" FROM users",
+            "INSERT INTO archive SELECT * FROM users",
+            "UPDATE users SET name = password",
+            "ALTER TABLE users RENAME password TO pw",
+            "ALTER TABLE users RENAME COLUMN password TO pw",
+            "ALTER VIEW v RENAME COLUMN password TO pw",
+            "CREATE VIEW v AS SELECT * FROM users",
+            "CREATE TABLE copy AS SELECT password FROM users",
+            "SELECT * FROM users NATURAL JOIN other",
+            "SELECT * FROM users ORDER BY 3",
+            "ALTER TABLE users ALTER COLUMN password TYPE int USING password::int"})
+    void maskedColumnsAreNeverRead(String sql) {
+        assertThatThrownBy(() -> {
+            Classification c = masked.engine().classify(sql);
+            masked.check(sql, c.kind().tier());
+        }).as(sql).isInstanceOf(SqlRejectedException.class);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "SELECT * FROM users",
+            "SELECT u.* FROM users u",
+            "SELECT u.*, o.id FROM users u JOIN orders o ON o.user_id = u.id",
+            "SELECT id, name FROM users WHERE name = 'a'",
+            "SELECT key, value FROM settings",
+            "UPDATE users SET password = 'x' WHERE id = 1",
+            "INSERT INTO users (name, password) VALUES ('a', 'b')",
+            "ALTER TABLE users RENAME name TO full_name",
+            "ALTER TABLE users ADD COLUMN reset_token text",
+            "ALTER TABLE users ALTER COLUMN age TYPE bigint USING age::bigint",
+            "INSERT INTO users (id, name) VALUES (1, 'a') ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name"})
+    void maskedColumnsCanBeWrittenAndListed(String sql) throws Exception {
+        Classification c = masked.engine().classify(sql);
+        masked.check(sql, c.kind().tier());
     }
 }

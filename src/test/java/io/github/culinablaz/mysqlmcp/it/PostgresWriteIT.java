@@ -1,0 +1,250 @@
+package io.github.culinablaz.mysqlmcp.it;
+
+import static io.github.culinablaz.mysqlmcp.it.ToolHarness.structured;
+import static io.github.culinablaz.mysqlmcp.it.ToolHarness.text;
+import static org.assertj.core.api.Assertions.assertThat;
+
+import java.sql.Connection;
+import java.sql.ResultSet;
+import java.sql.SQLException;
+import java.sql.Statement;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Stream;
+
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+import org.testcontainers.junit.jupiter.Testcontainers;
+
+import io.github.culinablaz.mysqlmcp.config.AccessLevel;
+import io.github.culinablaz.mysqlmcp.config.Limits;
+import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.it.PostgresServers.Server;
+
+/**
+ * Writes and DDL on real PostgreSQL servers: what commits, what a dry run and the row limit roll back, what masked
+ * columns let through, and what is refused. Each test works on tables of its own in the {@code work} schema, which
+ * the {@code builder} account owns.
+ */
+@Testcontainers(disabledWithoutDocker = true)
+class PostgresWriteIT {
+
+    static Stream<Server> servers() {
+        return PostgresServers.all();
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void writesCommitAndReportTheirKeys(Server server) throws Exception {
+        items(server, "w_commit");
+        try (ToolHarness tools = new ToolHarness(builder(server, AccessLevel.READ_WRITE, 100).build())) {
+            CallToolResult insert = tools.call("execute_write", "connection", "pg", "sql",
+                    "INSERT INTO w_commit (grp, v) VALUES (9, 'a'), (9, 'b')");
+            assertThat(insert.isError()).as(text(insert)).isFalse();
+            assertThat(structured(insert)).containsEntry("affectedRows", 2L).containsEntry("committed", true);
+            assertThat(structured(insert).get("generatedKeys")).asList().containsExactly("4", "5");
+
+            CallToolResult upsert = tools.call("execute_write", "connection", "pg", "sql",
+                    "INSERT INTO w_commit (id, grp, v) VALUES (1, 1, 'z') ON CONFLICT (id) DO UPDATE SET v = EXCLUDED.v");
+            assertThat(structured(upsert)).as(text(upsert)).containsEntry("affectedRows", 1L);
+
+            CallToolResult update = tools.call("execute_write", "connection", "pg", "sql",
+                    "UPDATE w_commit SET v = 'x' WHERE grp = 9");
+            assertThat(structured(update)).containsEntry("affectedRows", 2L).containsEntry("committed", true);
+            assertThat(count(server, "SELECT count(*) FROM work.w_commit WHERE v IN ('x', 'z')")).isEqualTo(3);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void dryRunsShowTheRowsAndChangeNothing(Server server) throws Exception {
+        items(server, "w_dry");
+        try (ToolHarness tools = new ToolHarness(builder(server, AccessLevel.READ_WRITE, 100).build())) {
+            CallToolResult update = tools.call("execute_write", "connection", "pg", "sql",
+                    "UPDATE ONLY w_dry AS d SET v = 'new' WHERE d.grp = 1", "dry_run", true);
+            assertThat(update.isError()).as(text(update)).isFalse();
+            assertThat(structured(update)).containsEntry("affectedRows", 2L).containsEntry("dryRun", true)
+                    .containsEntry("committed", false);
+            Map<String, Object> preview = preview(update);
+            assertThat(preview).containsEntry("kind", "update").containsEntry("keyColumns", List.of("id"));
+            assertThat(text(update)).contains("\"before\"", "\"after\"", "new");
+
+            CallToolResult delete = tools.call("execute_write", "connection", "pg", "sql",
+                    "DELETE FROM w_dry WHERE grp = 2", "dry_run", true);
+            assertThat(preview(delete)).containsEntry("kind", "delete");
+            assertThat(text(delete)).contains("\"c\"");
+
+            CallToolResult insert = tools.call("execute_write", "connection", "pg", "sql",
+                    "INSERT INTO w_dry (grp, v) VALUES (3, 'd')", "dry_run", true);
+            assertThat(preview(insert)).as(text(insert)).containsEntry("kind", "insert");
+            assertThat(text(insert)).contains("\"d\"");
+
+            assertThat(count(server, "SELECT count(*) FROM work.w_dry")).isEqualTo(3);
+            assertThat(count(server, "SELECT count(*) FROM work.w_dry WHERE v = 'new'")).isZero();
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void tooManyRowsRollBack(Server server) throws Exception {
+        items(server, "w_limit");
+        try (ToolHarness tools = new ToolHarness(builder(server, AccessLevel.READ_WRITE, 1).build())) {
+            CallToolResult result = tools.call("execute_write", "connection", "pg", "sql", "DELETE FROM w_limit");
+            assertThat(result.isError()).as(text(result)).isFalse();
+            assertThat(structured(result)).containsEntry("affectedRows", 3L).containsEntry("rolledBack", true);
+            assertThat(count(server, "SELECT count(*) FROM work.w_limit")).isEqualTo(3);
+        }
+    }
+
+    private static final List<String> REFUSED_WRITES = List.of(
+            "DELETE FROM w_refused RETURNING *",
+            "WITH d AS (DELETE FROM w_refused RETURNING *) INSERT INTO w_refused SELECT * FROM d",
+            "WITH d AS (DELETE FROM w_refused RETURNING 1) SELECT * FROM d",
+            "UPDATE w_refused SET v = 'x' WHERE id = 1; DELETE FROM w_refused",
+            "INSERT INTO w_refused (grp, v) SELECT 1, pg_read_file('/etc/passwd')",
+            "UPDATE w_refused SET v = (SELECT setval('w_refused_id_seq', 1)::text)",
+            "DELETE FROM w_refused WHERE pg_sleep(30) IS NULL",
+            "MERGE INTO w_refused USING w_refused o ON o.id = w_refused.id WHEN MATCHED THEN DELETE",
+            "COPY w_refused FROM PROGRAM 'id'",
+            "TRUNCATE w_refused",
+            "CALL nothing()",
+            "SET default_transaction_read_only = on",
+            "DELETE FROM remote_customers WHERE id = 1");
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void refusedWritesChangeNothing(Server server) throws Exception {
+        items(server, "w_refused");
+        long customers = count(server, "SELECT count(*) FROM public.customers");
+        try (ToolHarness tools = new ToolHarness(builder(server, AccessLevel.READ_WRITE, 100).build())) {
+            for (String sql : REFUSED_WRITES) {
+                CallToolResult result = tools.call("execute_write", "connection", "pg", "sql", sql);
+                assertThat(result.isError()).as("%s: %s", sql, text(result)).isTrue();
+            }
+            assertThat(text(tools.call("execute_write", "connection", "pg", "sql",
+                    "UPDATE remote_customers SET name = 'x' WHERE id = 1"))).contains("foreign table");
+        }
+        assertThat(count(server, "SELECT count(*) FROM work.w_refused")).isEqualTo(3);
+        assertThat(count(server, "SELECT count(*) FROM public.customers")).isEqualTo(customers);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void maskedColumnsAreSetButNeverRead(Server server) throws Exception {
+        items(server, "w_masked");
+        ProfileRuntime runtime = builder(server, AccessLevel.DDL, 100).maskColumns("v").build();
+        try (ToolHarness tools = new ToolHarness(runtime)) {
+            assertThat(tools.call("execute_write", "connection", "pg", "sql",
+                    "UPDATE w_masked SET v = 'secret-value' WHERE id = 1").isError()).isFalse();
+            CallToolResult all = tools.call("run_query", "connection", "pg", "sql", "SELECT * FROM w_masked ORDER BY id");
+            assertThat(text(all)).contains("***").doesNotContain("secret-value");
+            CallToolResult preview = tools.call("execute_write", "connection", "pg", "sql",
+                    "UPDATE w_masked SET grp = 7 WHERE id = 1", "dry_run", true);
+            assertThat(preview.isError()).as(text(preview)).isFalse();
+            assertThat(text(preview)).contains("***").doesNotContain("secret-value");
+            for (List<String> call : List.of(
+                    List.of("run_query", "SELECT to_jsonb(w) FROM w_masked w"),
+                    List.of("run_query", "SELECT w::text FROM w_masked w"),
+                    List.of("run_query", "SELECT w.*::text FROM w_masked w"),
+                    List.of("run_query", "SELECT c FROM w_masked AS x(a, b, c)"),
+                    List.of("run_query", "SELECT id FROM w_masked WHERE v LIKE 's%'"),
+                    List.of("execute_write", "UPDATE w_masked SET grp = length(v) WHERE id = 1"),
+                    List.of("execute_ddl", "ALTER TABLE w_masked ALTER COLUMN v TYPE int USING v::int"),
+                    List.of("execute_ddl", "ALTER TABLE w_masked RENAME v TO plain"),
+                    List.of("execute_ddl", "CREATE VIEW w_open AS SELECT * FROM w_masked"))) {
+                CallToolResult refused = tools.call(call.get(0), "connection", "pg", "sql", call.get(1));
+                assertThat(refused.isError()).as(call.get(1)).isTrue();
+                assertThat(text(refused)).as(call.get(1)).doesNotContain("secret-value");
+            }
+            // A conversion that fails on the stored value: PostgreSQL quotes it, the server hides it.
+            CallToolResult cast = tools.call("execute_ddl", "connection", "pg", "sql",
+                    "ALTER TABLE w_masked ALTER COLUMN grp TYPE int USING (grp::text || 'x')::int");
+            assertThat(cast.isError()).isTrue();
+            assertThat(text(cast)).contains("'***'").doesNotContain("1x");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void ddlChangesTheSchemaWithinItsLimits(Server server) throws Exception {
+        try (Connection c = server.superuser(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS work.d_t, work.d_copy CASCADE");
+        }
+        try (ToolHarness tools = new ToolHarness(builder(server, AccessLevel.DDL, 100).build())) {
+            for (String sql : List.of(
+                    "CREATE TABLE d_t (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name text NOT NULL)",
+                    "CREATE INDEX d_t_name ON d_t (lower(name))",
+                    "ALTER TABLE d_t ADD COLUMN note text",
+                    "CREATE VIEW d_v AS SELECT id, name FROM d_t",
+                    "CREATE TABLE d_copy AS SELECT id, name FROM d_t")) {
+                CallToolResult result = tools.call("execute_ddl", "connection", "pg", "sql", sql);
+                assertThat(result.isError()).as("%s: %s", sql, text(result)).isFalse();
+            }
+            for (String sql : List.of("DROP TABLE d_copy", "TRUNCATE d_t", "ALTER TABLE d_t DROP COLUMN note",
+                    "DROP INDEX d_t_name", "ALTER TABLE d_t OWNER TO reader", "ALTER TABLE d_t DISABLE TRIGGER ALL",
+                    "CREATE TEMP TABLE x (id int)", "CREATE TABLE public.elsewhere (id int)")) {
+                CallToolResult refused = tools.call("execute_ddl", "connection", "pg", "sql", sql);
+                assertThat(refused.isError()).as(sql).isTrue();
+            }
+        }
+        try (ToolHarness tools = new ToolHarness(builder(server, AccessLevel.DDL, 100).allowDrop(true).build())) {
+            assertThat(text(tools.call("execute_ddl", "connection", "pg", "sql", "DROP TABLE d_t CASCADE")))
+                    .contains("CASCADE is not allowed");
+            for (String sql : List.of("DROP VIEW d_v", "DROP INDEX d_t_name", "TRUNCATE d_copy", "DROP TABLE d_copy")) {
+                CallToolResult result = tools.call("execute_ddl", "connection", "pg", "sql", sql);
+                assertThat(result.isError()).as("%s: %s", sql, text(result)).isFalse();
+            }
+        }
+        assertThat(count(server, "SELECT count(*) FROM pg_class WHERE relname IN ('d_v', 'd_copy', 'd_t_name')"))
+                .isZero();
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    /** The builder account on the work schema: its tables are unqualified, and public is out of reach. */
+    private static BuilderProfile builder(Server server, AccessLevel access, int maxAffectedRows) {
+        return new BuilderProfile(server, server.profile("pg", "builder", "builder_pw").access(access)
+                .schemas("work").limits(new Limits(200, 1000, 64, 15, 5, maxAffectedRows)));
+    }
+
+    private record BuilderProfile(Server server, io.github.culinablaz.mysqlmcp.TestProfiles.Builder profile) {
+        BuilderProfile maskColumns(String... patterns) {
+            profile.maskColumns(patterns);
+            return this;
+        }
+
+        BuilderProfile allowDrop(boolean allow) {
+            profile.allowDrop(allow);
+            return this;
+        }
+
+        ProfileRuntime build() {
+            return server.runtime(profile.build(), "builder_pw");
+        }
+    }
+
+    /** A fresh {@code work.<name>} with three rows in groups 1, 1 and 2, owned by builder. */
+    private static void items(Server server, String name) throws SQLException {
+        try (Connection c = server.superuser(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS work." + name);
+            s.execute("CREATE TABLE work." + name + " (id serial PRIMARY KEY, grp int, v text)");
+            s.execute("ALTER TABLE work." + name + " OWNER TO builder");
+            s.execute("INSERT INTO work." + name + " (grp, v) VALUES (1, 'a'), (1, 'b'), (2, 'c')");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> preview(CallToolResult result) {
+        assertThat(result.isError()).as(text(result)).isFalse();
+        return (Map<String, Object>) structured(result).get("preview");
+    }
+
+    private static long count(Server server, String sql) throws SQLException {
+        try (Connection c = server.superuser(); Statement s = c.createStatement(); ResultSet rs = s.executeQuery(sql)) {
+            rs.next();
+            return rs.getLong(1);
+        }
+    }
+}

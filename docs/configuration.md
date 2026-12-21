@@ -99,7 +99,7 @@ connection and check its grants.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `description` | empty | Shown by `list_connections` |
-| `type` | `mysql` | Which database: `mysql` (also MariaDB; `mariadb` means the same) or `postgres` (`postgresql` means the same; read-only for now, see [PostgreSQL](#postgresql)). The server finds out the product and version itself when it connects |
+| `type` | `mysql` | Which database: `mysql` (also MariaDB; `mariadb` means the same) or `postgres` (`postgresql` means the same, see [PostgreSQL](#postgresql)). The server finds out the product and version itself when it connects |
 | `host`, `port` | –, 3306 (5432 for `postgres`) | Server address |
 | `tunnel` | none | Instead of `host`/`port`: a command that forwards a local port to the server, with `{port}` where the local port goes (see Tunnels) |
 | `database` | none | Default schema for unqualified table names. For `postgres`: the database to connect to (required) |
@@ -176,10 +176,9 @@ Do not give it `FILE`, `PROCESS`, `SUPER` or any write privilege.
 
 ## PostgreSQL
 
-PostgreSQL 15 and later works with `type: postgres`, **read-only for now**: the server refuses to load
-a `postgres` connection with `access: read-write` or `ddl`, or with `maskColumns`. Writes, schema
-changes and masked columns come in a later version. The setup page cannot add a PostgreSQL connection
-yet either: write it into the config file, and the setup page asks you to confirm it:
+PostgreSQL 15 and later works with `type: postgres`, with the same keys and tools as MySQL. What differs
+is in [security.md](security.md#postgresql). The setup page cannot add a PostgreSQL connection yet:
+write it into the config file, and the setup page asks you to confirm it:
 
 ```yaml
 connections:

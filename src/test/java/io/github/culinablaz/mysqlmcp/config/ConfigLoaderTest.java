@@ -159,7 +159,7 @@ class ConfigLoaderTest {
     }
 
     @Test
-    void aPostgresConnectionIsReadOnlyForNow() throws Exception {
+    void aPostgresConnectionNeedsADatabase() throws Exception {
         ServerConfig config = loader.parse("""
                 connections:
                   pg:
@@ -168,6 +168,8 @@ class ConfigLoaderTest {
                     user: u
                     database: app
                     schemas: [sales, public]
+                    access: read-write
+                    maskColumns: ["*password*"]
                 """, Path.of("config.yaml"));
         assertThat(config.connections().get("pg").database()).isEqualTo("app");
         assertError("""
@@ -177,24 +179,6 @@ class ConfigLoaderTest {
                     host: db
                     user: u
                 """, "connections.pg: a postgres connection needs database");
-        assertError("""
-                connections:
-                  pg:
-                    type: postgres
-                    host: db
-                    user: u
-                    database: app
-                    access: read-write
-                """, "connections.pg: postgres connections are read-only for now");
-        assertError("""
-                connections:
-                  pg:
-                    type: postgres
-                    host: db
-                    user: u
-                    database: app
-                    maskColumns: ["*password*"]
-                """, "maskColumns is not supported on postgres connections yet");
     }
 
     @Test

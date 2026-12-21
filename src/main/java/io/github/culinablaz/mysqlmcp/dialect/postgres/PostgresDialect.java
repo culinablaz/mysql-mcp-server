@@ -27,6 +27,7 @@ import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 import io.github.culinablaz.mysqlmcp.dialect.ServerIdentity;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 import io.github.culinablaz.mysqlmcp.sql.TableRef;
 
 /** A PostgreSQL server, with the flags {@link PostgresQuirk#TABLE} sets for its version. */
@@ -233,8 +234,30 @@ final class PostgresDialect implements ServerDialect {
         }
     }
 
+    /**
+     * PgJDBC returns generated keys by adding {@code RETURNING} to the statement, with every column unless it is
+     * told which: an INSERT asks for the table's identity or serial column only, so no other value comes back.
+     */
     @Override
-    public long executeUpdate(Statement s, Classification write) throws SQLException {
-        return s.executeLargeUpdate(write.sql());
+    public long executeUpdate(Statement s, String defaultSchema, Classification write) throws SQLException {
+        String column = write.kind() == StatementKind.INSERT && write.targets().size() == 1
+                ? generatedColumn(s.getConnection(), defaultSchema, write.targets().iterator().next())
+                : null;
+        return column == null ? s.executeLargeUpdate(write.sql())
+                : s.executeLargeUpdate(write.sql(), new String[] {column});
+    }
+
+    private String generatedColumn(Connection connection, String defaultSchema, TableRef target) throws SQLException {
+        String schema = target.schemaOr(defaultSchema);
+        if (schema == null) {
+            return null;
+        }
+        try (PreparedStatement ps = connection.prepareStatement(catalog().generatedKeyColumn())) {
+            ps.setString(1, schema);
+            ps.setString(2, target.name());
+            try (ResultSet rs = ps.executeQuery()) {
+                return rs.next() ? rs.getString(1) : null;
+            }
+        }
     }
 }

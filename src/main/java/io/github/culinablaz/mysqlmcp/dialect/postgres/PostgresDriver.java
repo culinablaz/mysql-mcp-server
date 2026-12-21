@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 
-import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
@@ -23,9 +22,6 @@ import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 /**
  * PostgreSQL, through PgJDBC. {@link PostgresEngine} (a PostgreSQL-faithful lexer, JSqlParser and a deny-list of
  * functions with side effects) is its safety engine.
- *
- * <p>Connections are read-only for now: {@link #unsupported} refuses a profile that asks for writes, DDL or
- * masked columns, which come with the write path.
  *
  * <p>A profile's {@code database} is the database to connect to, and its {@code schemas} are PostgreSQL schemas.
  * Unqualified names are in the first of them, or {@code public}; the session reset pins {@code search_path} there.
@@ -79,6 +75,9 @@ public final class PostgresDriver implements DialectDriver {
         p.put("logServerErrorDetail", "false");
         p.put("logUnclosedConnections", "false");
         p.put("autosave", "never");
+        // Parameters set as strings go untyped, so the server reads them as the column's type: a preview finds rows
+        // again by key values it got back as text.
+        p.put("stringtype", "unspecified");
         // No Kerberos: GSSAPI needs a JDK module the bundles leave out, and a password login does not use it.
         p.put("gssEncMode", "disable");
         p.put("sslmode", switch (profile.sslMode()) {
@@ -105,12 +104,6 @@ public final class PostgresDriver implements DialectDriver {
     public String unsupported(ConnectionProfile profile) {
         if (profile.database() == null) {
             return "a postgres connection needs database: the database to connect to";
-        }
-        if (profile.access() != AccessLevel.READ_ONLY) {
-            return "postgres connections are read-only for now; set access: read-only";
-        }
-        if (!profile.maskColumns().isEmpty()) {
-            return "maskColumns is not supported on postgres connections yet";
         }
         return null;
     }

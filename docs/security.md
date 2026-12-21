@@ -306,16 +306,27 @@ new list instead.
 
 ## PostgreSQL
 
-A `postgres` connection runs reads only, with the same tools, limits, data reach and approvals as a
-MySQL one. What differs:
+A `postgres` connection has the same tools, limits, data reach, masked columns, dry runs and approvals
+as a MySQL one. What differs:
 
 - **Its own reading of SQL.** A PostgreSQL lexer decides comments (nested `/* */`), quotes, `E''`
   escapes and dollar-quoted strings; `U&` strings, `$1` parameters and a `;` inside a statement are
   refused. A read is `SELECT`, `WITH`, `TABLE`, `VALUES`, `SHOW` or `EXPLAIN`, and may not contain
   `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`, `INTO`, `CALL`, `LOCK`, `NOTIFY` or a locking `FOR`
-  clause.
+  clause. A write is `INSERT` (with `ON CONFLICT`), `UPDATE`, `DELETE` or `CALL`, and changes only the
+  table it names: a data-changing `WITH` clause, `RETURNING` and `MERGE` are refused. Schema changes
+  are `CREATE`, `ALTER` and `DROP` of tables, views and indexes, and `TRUNCATE`; `CASCADE`, temporary
+  tables, `OWNER TO`, `SET SCHEMA` and switching triggers or row security on or off are refused.
+- **Writes roll back.** Every table rolls back on PostgreSQL, so dry runs and the affected-row limit
+  work everywhere except on foreign tables, whose rows live on another server: writes to those are
+  refused. A dry run's preview finds rows again by primary key, as on MySQL.
+- **Masked columns** follow the same rules, plus what PostgreSQL adds: a table name or alias used as a
+  value (`to_jsonb(t)`, `t::text`) and `t.*` inside an expression are the whole row, masked columns
+  included, so they are refused; so is a table alias that renames columns (`FROM t AS x(a, b)`), and
+  `RENAME old TO new` without `COLUMN` counts as a rename. Values PostgreSQL quotes in an error
+  (`invalid input syntax for type integer: "..."`) are hidden.
 - **Functions with side effects are refused**, by name: file and large-object access (`pg_read_file`,
-  `lo_export`), `dblink`, `set_config`, sequences (`nextval`), advisory locks, signals to other
+  `lo_export`), `dblink`, `set_config`, sequences (`setval`, and `nextval` in reads), advisory locks, signals to other
   sessions, `pg_sleep` and functions that run SQL from a string (`query_to_xml`, `crosstab`). A call to
   any other user-defined function makes the statement's reach unknown, so it is refused where reach is
   limited, as on MySQL.

@@ -7,10 +7,10 @@ does, it says so here.
 
 ### Added
 
-- PostgreSQL 15 and later, read-only for now: set `type: postgres` on a connection. Reads, `EXPLAIN`,
-  `describe_table`, `search_objects` and the grant check work as for MySQL. Writes, schema changes,
-  masked columns and adding the connection on the setup page come later. See
-  [docs/configuration.md](docs/configuration.md#postgresql).
+- PostgreSQL 15 and later: set `type: postgres` on a connection. Reads, writes (with dry runs, previews,
+  the affected-row limit and approvals), schema changes, masked columns, `EXPLAIN`, `describe_table`,
+  `search_objects` and the grant check work as for MySQL. Adding the connection on the setup page comes
+  later. See [docs/configuration.md](docs/configuration.md#postgresql).
 
 ## 0.4.0 - 2026-12-21
 

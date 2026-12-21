@@ -10,6 +10,7 @@ import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 import io.github.culinablaz.mysqlmcp.sql.SqlEngine;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.token.MaskedColumns;
 
 /** PostgreSQL SQL: {@link PostgresClassifier}, and where PostgreSQL keeps values. */
 public final class PostgresEngine implements SqlEngine {
@@ -33,6 +34,23 @@ public final class PostgresEngine implements SqlEngine {
             "pg_indexes", "pg_policies", "pg_rules", "pg_settings", "pg_event_trigger", "pg_publication",
             "pg_publication_tables", "pg_sequence");
 
+    /**
+     * PostgreSQL's reserved words, which never name a column unquoted. Non-reserved keywords ({@code key},
+     * {@code name}, {@code value}) can, so they are not here.
+     */
+    static final Set<String> RESERVED = Set.of("ALL", "ANALYSE", "ANALYZE", "AND", "ANY", "ARRAY", "AS", "ASC",
+            "ASYMMETRIC", "BOTH", "CASE", "CAST", "CHECK", "COLLATE", "COLUMN", "CONSTRAINT", "CREATE",
+            "CURRENT_CATALOG", "CURRENT_DATE", "CURRENT_ROLE", "CURRENT_TIME", "CURRENT_TIMESTAMP", "CURRENT_USER",
+            "DEFAULT", "DEFERRABLE", "DESC", "DISTINCT", "DO", "ELSE", "END", "EXCEPT", "FALSE", "FETCH", "FOR",
+            "FOREIGN", "FROM", "GRANT", "GROUP", "HAVING", "IN", "INITIALLY", "INTERSECT", "INTO", "LATERAL", "LEADING",
+            "LIMIT", "LOCALTIME", "LOCALTIMESTAMP", "NOT", "NULL", "OFFSET", "ON", "ONLY", "OR", "ORDER", "PLACING",
+            "PRIMARY", "REFERENCES", "RETURNING", "SELECT", "SESSION_USER", "SOME", "SYMMETRIC", "SYSTEM_USER",
+            "TABLE", "THEN", "TO", "TRAILING", "TRUE", "UNION", "UNIQUE", "USER", "USING", "VARIADIC", "WHEN", "WHERE",
+            "WINDOW", "WITH");
+
+    /** A table name or alias alone is its whole row, and RENAME without COLUMN renames a column. */
+    private static final MaskedColumns.Rules MASK_RULES = new MaskedColumns.Rules(RESERVED, true, true);
+
     private final PostgresClassifier classifier = new PostgresClassifier();
 
     @Override
@@ -40,18 +58,15 @@ public final class PostgresEngine implements SqlEngine {
         return classifier.classify(sql);
     }
 
-    /** Masked columns come with the write path; until then a postgres profile with masks does not load. */
     @Override
     public void checkMasks(Classification statement, List<GlobPattern> masks, String connection)
             throws SqlRejectedException {
-        if (!masks.isEmpty()) {
-            throw new SqlRejectedException("Masked columns are not supported on PostgreSQL connections yet.");
-        }
+        MaskedColumns.check(statement, PostgresLexer.tokenize(statement.sql()), MASK_RULES, masks, connection);
     }
 
     @Override
     public ChangeShape changeShape(Classification write) {
-        return ChangeShape.OTHER;
+        return PostgresChangeShapes.of(write);
     }
 
     @Override

@@ -192,7 +192,7 @@ public final class QueryExecutor {
                         s.execute(c.sql());
                         affected = Math.max(0, s.getLargeUpdateCount());
                     } else {
-                        affected = dialect.executeUpdate(s, c);
+                        affected = dialect.executeUpdate(s, runtime.policy().defaultSchema(), c);
                         try (ResultSet rs = s.getGeneratedKeys()) {
                             while (rs.next() && keys.size() < profile.limits().maxRows()) {
                                 keys.add(rs.getString(1));

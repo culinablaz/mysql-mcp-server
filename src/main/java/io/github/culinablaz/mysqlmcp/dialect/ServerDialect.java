@@ -76,6 +76,8 @@ public interface ServerDialect {
     /**
      * Runs an INSERT, UPDATE, DELETE or similar inside the write's transaction and returns how many rows it
      * changed, asking for generated keys on {@code s}.
+     *
+     * @param defaultSchema the profile's default schema, for an unqualified target
      */
-    long executeUpdate(Statement s, Classification write) throws SQLException;
+    long executeUpdate(Statement s, String defaultSchema, Classification write) throws SQLException;
 }
