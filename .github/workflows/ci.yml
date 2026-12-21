@@ -21,21 +21,48 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      # A change that only touches docs (Markdown outside src, docs/, LICENSE) cannot break the build, so the
+      # job skips the rest and passes in seconds. It still runs, because main requires this check: a check
+      # that never starts would leave the pull request unmergeable. Anything else changed runs everything.
+      - name: Only docs changed?
+        id: changes
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] || ! git cat-file -e "$BASE^{commit}" 2>/dev/null; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          docs_only=true
+          for file in $(git diff --name-only "$BASE...HEAD"); do
+            case "$file" in
+              src/*) docs_only=false ;;
+              docs/*|*.md|LICENSE) ;;
+              *) docs_only=false ;;
+            esac
+          done
+          if [ "$docs_only" = true ]; then echo "Only docs changed: skipping the build and tests."; fi
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
 
       # Pulling the images takes about 20 seconds; in the background it overlaps the build and unit tests.
       - name: Pull the database images in the background
+        if: steps.changes.outputs.docs_only != 'true'
         run: |
           for image in ${IT_MYSQL_IMAGES//,/ }; do
             nohup docker pull -q "$image" > /dev/null 2>&1 &
           done
 
       - uses: actions/setup-java@v6
+        if: steps.changes.outputs.docs_only != 'true'
         with:
           distribution: temurin
           java-version: '25'
           cache: maven
 
       - name: Unit, integration and end-to-end tests
+        if: steps.changes.outputs.docs_only != 'true'
         run: mvn -B -ntp verify -Dit.mysql.images=$IT_MYSQL_IMAGES
 
       - name: Upload test reports
