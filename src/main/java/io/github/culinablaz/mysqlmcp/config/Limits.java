@@ -23,6 +23,8 @@ public record Limits(
         int maxApprovedQueryTimeoutSeconds) {
 
     public static final int DEFAULT_MAX_APPROVED_QUERY_TIMEOUT = 300;
+    /** The highest {@code queryTimeoutSeconds} and {@code maxApprovedQueryTimeoutSeconds} the config accepts. */
+    public static final int MAX_QUERY_TIMEOUT_SECONDS = 3_600;
     public static final Limits BUILT_IN = new Limits(200, 1000, 64, 15, 5, 1000);
 
     public Limits(int maxRows, int maxCellChars, int maxResponseKb, int queryTimeoutSeconds,

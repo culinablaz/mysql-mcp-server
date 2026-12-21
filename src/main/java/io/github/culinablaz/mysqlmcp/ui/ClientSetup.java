@@ -20,7 +20,9 @@ import java.util.regex.Pattern;
 
 import io.github.culinablaz.mysqlmcp.app.Main;
 import io.github.culinablaz.mysqlmcp.config.FilePermissions;
+import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.Tunnel;
+import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.json.JsonReadFeature;
 import tools.jackson.core.type.TypeReference;
@@ -445,11 +447,25 @@ final class ClientSetup {
 
     // ---------------------------------------------------------------- Codex (TOML)
 
+    /**
+     * Codex gives a server 10 seconds to start; ours probes its connections for up to a few seconds first, and a
+     * cold JVM on a slow disk adds more.
+     */
+    static final int CODEX_STARTUP_SECONDS = 30;
+
+    /**
+     * Codex stops waiting for a tool call after 60 seconds, which would cut off a change waiting for the user's
+     * approval. The server bounds every call itself: the user's answer, then the longest run the config allows.
+     */
+    static final long CODEX_TOOL_SECONDS = SetupHost.CHANGE_WAIT.toSeconds() + Limits.MAX_QUERY_TIMEOUT_SECONDS + 60;
+
     /** The {@code [mcp_servers.mysql]} table, as written to Codex's {@code config.toml}. */
     String tomlEntry() {
         StringBuilder sb = new StringBuilder("[mcp_servers.").append(SERVER_NAME).append("]\n");
         sb.append("command = ").append(toml(command)).append('\n');
         sb.append("args = [").append(String.join(", ", args().stream().map(ClientSetup::toml).toList())).append("]\n");
+        sb.append("startup_timeout_sec = ").append(CODEX_STARTUP_SECONDS).append('\n');
+        sb.append("tool_timeout_sec = ").append(CODEX_TOOL_SECONDS).append('\n');
         return sb.toString();
     }
 

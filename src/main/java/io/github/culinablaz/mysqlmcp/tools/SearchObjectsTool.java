@@ -46,7 +46,7 @@ public final class SearchObjectsTool extends AbstractTool {
                         "limit", Schemas.integer("Default 100", 1, 1000)),
                         Schemas.readRequired(connections)))
                 .title("Search database objects")
-                .description("Find schemas, tables, views, columns, indexes or routines by name. Start with "
+                .description("Find database schemas, tables, views, columns, indexes or routines by name. Start with "
                         + "detail=names; describe_table gives a table's full structure.")
                 .annotations(READ_ONLY)
                 .build();

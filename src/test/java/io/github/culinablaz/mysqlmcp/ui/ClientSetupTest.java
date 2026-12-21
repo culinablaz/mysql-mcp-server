@@ -15,6 +15,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import io.github.culinablaz.mysqlmcp.config.Limits;
+import io.github.culinablaz.mysqlmcp.tools.SetupHost;
 import io.github.culinablaz.mysqlmcp.ui.ClientSetup.Host;
 import io.github.culinablaz.mysqlmcp.ui.ClientSetup.Os;
 import io.github.culinablaz.mysqlmcp.ui.ClientSetup.Runner;
@@ -146,6 +148,15 @@ class ClientSetupTest {
         assertThat(launcher.setupCommand()).isEqualTo(brew + " setup --config " + config);
         assertThat(launcher.tomlEntry()).contains("command = \"" + brew + "\"")
                 .contains("args = [\"serve\", \"--config\", ");
+    }
+
+    @Test
+    void codexWaitsAsLongAsTheServerMayTakeForACall() {
+        // Codex's own default is 60 seconds, shorter than the wait for the user's approval.
+        assertThat(ClientSetup.CODEX_TOOL_SECONDS).isGreaterThan(SetupHost.CHANGE_WAIT.toSeconds()
+                + Limits.MAX_QUERY_TIMEOUT_SECONDS);
+        assertThat(setup().tomlEntry()).endsWith("startup_timeout_sec = 30\ntool_timeout_sec = "
+                + ClientSetup.CODEX_TOOL_SECONDS + "\n");
     }
 
     @Test

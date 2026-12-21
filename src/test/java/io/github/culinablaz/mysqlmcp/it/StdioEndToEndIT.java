@@ -86,6 +86,45 @@ class StdioEndToEndIT {
         assertThat(Files.readString(stderrFile)).contains("ready on stdio").contains("could not connect");
     }
 
+    /**
+     * Clients that speak the stateless 2026-07-28 revision (Claude Code among them) first send {@code server/discover}
+     * and fall back to {@code initialize} when it fails. A server that exits or stays silent there may not be asked
+     * the new way again for days, so it must answer with an error and carry on.
+     */
+    @Test
+    void aNewRevisionProbeGetsAnErrorAndInitializeStillWorks() throws Exception {
+        Path config = config("""
+                connections:
+                  offline: {host: 127.0.0.1, port: 1, user: u, password: "p", connectTimeoutSeconds: 1}
+                """);
+        Process process = new ProcessBuilder(java(), "-jar", jar.toString(), "--config", config.toString())
+                .redirectError(dir.resolve("stderr.log").toFile())
+                .start();
+        BufferedReader stdout = new BufferedReader(new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8));
+        try (OutputStream in = process.getOutputStream()) {
+            send(in, Map.of("jsonrpc", "2.0", "id", 1, "method", "server/discover", "params", Map.of("_meta", Map.of(
+                    "io.modelcontextprotocol/protocolVersion", "2026-07-28",
+                    "io.modelcontextprotocol/clientInfo", Map.of("name", "e2e", "version", "1")))));
+            JsonNode discover = readResponses(stdout, 1).get(0);
+            assertThat(discover.get("id").asInt()).isEqualTo(1);
+            assertThat(discover.has("error")).as(discover.toString()).isTrue();
+            assertThat(discover.get("error").get("code").asInt()).isEqualTo(-32601);
+            assertThat(process.isAlive()).as("still running after the probe").isTrue();
+
+            send(in, Map.of("jsonrpc", "2.0", "id", 2, "method", "initialize", "params", Map.of(
+                    "protocolVersion", "2025-11-25", "capabilities", Map.of(),
+                    "clientInfo", Map.of("name", "e2e", "version", "1"))));
+            JsonNode init = readResponses(stdout, 1).get(0);
+            assertThat(init.get("result").get("protocolVersion").asString()).isEqualTo("2025-11-25");
+            send(in, Map.of("jsonrpc", "2.0", "method", "notifications/initialized"));
+            send(in, Map.of("jsonrpc", "2.0", "id", 3, "method", "tools/list"));
+            JsonNode tools = readResponses(stdout, 1).get(0);
+            assertThat(tools.get("result").get("tools").size()).isPositive();
+        }
+        assertThat(process.waitFor(20, TimeUnit.SECONDS)).as("exits when stdin closes").isTrue();
+        assertThat(process.exitValue()).isZero();
+    }
+
     @Test
     void readTierToolListFitsTheTokenBudget() throws Exception {
         Path config = config("""
