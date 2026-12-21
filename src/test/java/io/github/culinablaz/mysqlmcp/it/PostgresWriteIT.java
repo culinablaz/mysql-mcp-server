@@ -130,6 +130,35 @@ class PostgresWriteIT {
         assertThat(count(server, "SELECT count(*) FROM public.customers")).isEqualTo(customers);
     }
 
+    /**
+     * The write tools are always listed, so a connection's access refuses at call time, before anything
+     * runs, as on MySQL ({@code WritePathIT.writeToolsRefuseConnectionsThatDoNotAllowThem}).
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void writeToolsRefuseConnectionsThatDoNotAllowThem(Server server) throws Exception {
+        items(server, "w_access");
+        ProfileRuntime ro = server.runtime(server.profile("ro", "builder", "builder_pw")
+                .access(AccessLevel.READ_ONLY).schemas("work").build(), "builder_pw");
+        ProfileRuntime rw = server.runtime(server.profile("rw", "builder", "builder_pw")
+                .access(AccessLevel.READ_WRITE).schemas("work").build(), "builder_pw");
+        try (ToolHarness tools = new ToolHarness(ro, rw)) {
+            assertThat(tools.has("execute_write")).isTrue();
+            assertThat(tools.has("execute_ddl")).isTrue();
+            CallToolResult write = tools.call("execute_write", "connection", "ro", "sql",
+                    "UPDATE w_access SET v = 'changed' WHERE id = 1");
+            assertThat(write.isError()).isTrue();
+            assertThat(text(write)).contains("'ro' is read-only");
+            assertThat(text(tools.call("execute_write", "connection", "ro", "sql",
+                    "UPDATE w_access SET v = 'changed' WHERE id = 1", "dry_run", true))).contains("'ro' is read-only");
+            CallToolResult ddl = tools.call("execute_ddl", "connection", "rw", "sql", "CREATE TABLE ddl_refused (id int)");
+            assertThat(ddl.isError()).isTrue();
+            assertThat(text(ddl)).contains("does not allow DDL");
+        }
+        assertThat(count(server, "SELECT count(*) FROM work.w_access WHERE v = 'changed'")).isZero();
+        assertThat(count(server, "SELECT count(*) FROM pg_class WHERE relname = 'ddl_refused'")).isZero();
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
     void maskedColumnsAreSetButNeverRead(Server server) throws Exception {

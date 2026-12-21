@@ -2,18 +2,18 @@ package io.github.culinablaz.mysqlmcp.tools;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.function.Predicate;
 
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
-import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
-import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 
 /**
- * Chooses the tools to register. {@code list_connections} and {@code open_setup} are always there,
- * the rest of the read tier once there is a connection; {@code execute_write} and
- * {@code execute_ddl} only appear when at least one connection allows them, and their
- * {@code connection} argument only lists those connections. {@code propose_connection} appears
- * when the config allows it.
+ * Chooses the tools to register. The database tools are always there, whatever the connections:
+ * many clients read the tool list once per session and ignore {@code tools/list_changed} (Cursor
+ * keeps its first list until it quits), so a tool or a connection name that appeared only once a
+ * connection allowed it would stay out of reach until the user restarted the editor. Instead the
+ * {@code connection} argument is a plain name, checked when the tool is called against the
+ * connections the server has then, and each connection's {@code access} decides there what runs
+ * ({@code SqlPolicy}). {@code open_setup} is there when the server can open the setup page, and
+ * {@code propose_connection} also when the config allows proposals.
  */
 public final class Tools {
 
@@ -21,23 +21,14 @@ public final class Tools {
     }
 
     public static List<AbstractTool> create(ToolContext context) {
-        List<String> all = names(context, p -> true);
-        List<String> writers = names(context, p -> p.access().allowsWrites());
-        List<String> ddl = names(context, p -> p.access().allowsDdl());
         List<AbstractTool> tools = new ArrayList<>();
         tools.add(new ListConnectionsTool(context));
-        if (!all.isEmpty()) {
-            tools.add(new SearchObjectsTool(context, all));
-            tools.add(new DescribeTableTool(context, all));
-            tools.add(new RunQueryTool(context, all));
-            tools.add(new ExplainQueryTool(context, all));
-        }
-        if (!writers.isEmpty()) {
-            tools.add(new ExecuteWriteTool(context, writers));
-        }
-        if (!ddl.isEmpty()) {
-            tools.add(new ExecuteDdlTool(context, ddl));
-        }
+        tools.add(new SearchObjectsTool(context));
+        tools.add(new DescribeTableTool(context));
+        tools.add(new RunQueryTool(context));
+        tools.add(new ExplainQueryTool(context));
+        tools.add(new ExecuteWriteTool(context));
+        tools.add(new ExecuteDdlTool(context));
         if (context.setup() != SetupHost.NONE) {
             tools.add(new OpenSetupTool(context));
             if (context.setup().proposalsEnabled()) {
@@ -45,13 +36,5 @@ public final class Tools {
             }
         }
         return tools;
-    }
-
-    private static List<String> names(ToolContext context, Predicate<ConnectionProfile> filter) {
-        return context.registry().all().stream()
-                .map(ProfileRuntime::profile)
-                .filter(filter)
-                .map(ConnectionProfile::name)
-                .toList();
     }
 }

@@ -611,8 +611,9 @@ class ReadPathIT {
         try (ToolHarness tools = new ToolHarness(
                 server.runtime(server.profile("ro", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY).build(), "ro_pw"),
                 server.runtime(server.profile("rw", "mcp_rw", "rw_pw", AccessLevel.READ_WRITE).build(), "rw_pw"))) {
-            assertThat(tools.required("run_query")).containsExactly("connection", "sql");
-            assertThat(text(tools.call("run_query", "sql", "SELECT 1"))).contains("'connection' is required");
+            // The schema does not know how many connections there are; the call says which to name.
+            assertThat(tools.required("run_query")).containsExactly("sql");
+            assertThat(text(tools.call("run_query", "sql", "SELECT 1"))).contains("'connection' is required", "ro, rw");
             // Only one connection can write, but a write always names it.
             assertThat(tools.required("execute_write")).contains("connection");
             assertThat(text(tools.call("execute_write", "sql", "UPDATE orders SET status = status WHERE id = 1")))

@@ -13,8 +13,20 @@ does, it says so here.
   connection's first step, and your agent can propose PostgreSQL connections. See
   [docs/configuration.md](docs/configuration.md#postgresql).
 
+### Fixed
+
+- A connection you add, or give more access, while your editor is running can now be used at once in
+  every editor. Before, the write and schema tools appeared only once a connection allowed them, and
+  the tools listed the connection names. Editors that never reread the tool list during a session,
+  such as Cursor, kept the old list, so the agent saw no write tool and only the old names until you
+  restarted the editor.
+
 ### Changed
 
+- The database tools are now always listed, and `connection` is a plain name from
+  `list_connections` instead of a fixed list. Each connection's access is checked when a tool is
+  called: a write on a read-only connection is refused before anything runs, as it was before when
+  named directly. See [docs/tools.md](docs/tools.md#which-tools-appear).
 - The `setup` command's link line is shorter: it no longer says only this computer can reach the link.
 
 ## 0.4.0 - 2026-12-21

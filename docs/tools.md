@@ -19,10 +19,11 @@ walks the agent through a review of the schema for secrets ([security.md](securi
 
 ## Which tools appear
 
-- `list_connections` and `open_setup` are always there; the other read tools appear once there is a
-  connection.
-- `execute_write` and `execute_ddl` appear only when at least one connection allows them, and their
-  `connection` argument lists only those connections.
+- The database tools are always there, whatever your connections allow, and `connection` is a plain
+  name that the agent gets from `list_connections`. Each connection's access decides when a tool is
+  called: `execute_write` on a read-only connection, or `execute_ddl` on one without schema changes,
+  is refused before anything runs. The list stays the same when you add a connection or give one more
+  access, because some editors never reread it during a session (see below).
 - With only one connection, the read tools may leave `connection` out; writes and DDL always name it.
 - `propose_connection` is there unless the config sets `setup.agentProposals: false`. It changes
   nothing by itself: you check the proposal and type the password in the setup window.
@@ -31,8 +32,11 @@ walks the agent through a review of the schema for secrets ([security.md](securi
 - Read tools are annotated `readOnlyHint` and write tools `destructiveHint`, so clients can run reads
   without asking and ask before writes.
 
-The tool list follows the config file while the server runs, and the server sends
-`notifications/tools/list_changed` when it changes.
+The only part of the list that follows the config file is `propose_connection`; when it comes or
+goes, the server sends `notifications/tools/list_changed`. Editors differ in what they do with that
+notification. Claude Code rereads the list. Cursor keeps the list it first read until it quits (a
+known issue on its forum), so a tool or a connection name that appeared later would stay out of
+reach there; that is why the database tools and their arguments do not depend on the config.
 
 ## Values
 

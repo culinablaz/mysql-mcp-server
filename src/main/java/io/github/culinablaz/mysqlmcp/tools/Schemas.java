@@ -23,17 +23,17 @@ final class Schemas {
     }
 
     /**
-     * The required arguments of a read tool: {@code connection} first, unless there is only one
-     * connection to choose, which {@link AbstractTool.Invocation#readConnection} then uses.
+     * The {@code connection} argument of the write and DDL tools: any name, checked when the tool is
+     * called. The names are not listed in the schema: connections change while the server runs, and
+     * clients that do not reread the tool list would keep offering the old names.
      */
-    static String[] readRequired(List<String> connections, String... others) {
-        if (connections.size() == 1) {
-            return others;
-        }
-        String[] out = new String[others.length + 1];
-        out[0] = "connection";
-        System.arraycopy(others, 0, out, 1, others.length);
-        return out;
+    static Map<String, Object> connection() {
+        return string("Connection name from list_connections");
+    }
+
+    /** The {@code connection} argument of a read tool, which may be left out when there is one connection. */
+    static Map<String, Object> readConnection() {
+        return string("Connection name from list_connections; optional when there is only one");
     }
 
     static Map<String, Object> props(Object... keyValues) {

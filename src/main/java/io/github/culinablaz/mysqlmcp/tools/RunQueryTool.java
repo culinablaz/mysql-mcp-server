@@ -30,21 +30,18 @@ public final class RunQueryTool extends AbstractTool {
 
     public static final String NAME = "run_query";
 
-    private final List<String> connections;
-
-    public RunQueryTool(ToolContext context, List<String> connections) {
+    public RunQueryTool(ToolContext context) {
         super(context);
-        this.connections = connections;
     }
 
     @Override
     public McpSchema.Tool definition() {
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props(
-                        "connection", Schemas.enumOf(null, connections),
+                        "connection", Schemas.readConnection(),
                         "sql", Schemas.string("One SELECT, WITH, TABLE, VALUES, SHOW, DESCRIBE or EXPLAIN statement"),
                         "max_rows", Schemas.integer("Return at most this many rows (capped by the connection)", 1,
                                 10_000)),
-                        Schemas.readRequired(connections, "sql")))
+                        "sql"))
                 .title("Run read-only query")
                 .description("Run one read-only SQL query (SELECT, SHOW, ...) on a MySQL or MariaDB database. "
                         + "Always add LIMIT. Rows come back as arrays in column order; BIGINT and DECIMAL as strings.")
@@ -55,7 +52,7 @@ public final class RunQueryTool extends AbstractTool {
     @Override
     protected CallToolResult execute(Invocation call)
             throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException {
-        ProfileRuntime runtime = call.readConnection(connections);
+        ProfileRuntime runtime = call.readConnection();
         String sql = call.requiredString("sql");
         call.recordSql(sql);
         int cap = runtime.profile().limits().maxRows();

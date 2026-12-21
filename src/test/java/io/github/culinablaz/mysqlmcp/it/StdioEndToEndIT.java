@@ -37,8 +37,14 @@ import tools.jackson.databind.json.JsonMapper;
 class StdioEndToEndIT {
 
     private static final JsonMapper JSON = JsonMapper.shared();
-    /** The plan's budget for the read tier is about 2k tokens; 4 bytes per token is a conservative estimate. */
-    private static final int READ_TIER_TOOLS_LIST_MAX_BYTES = 8_800;
+    /**
+     * The budget for the whole tool list, which every session carries, is about 2k tokens; 4 bytes per
+     * token is a conservative estimate.
+     */
+    private static final int TOOLS_LIST_MAX_BYTES = 8_800;
+    /** Every tool, whatever the config allows: the list never depends on the connections. */
+    private static final String[] ALL_TOOLS = {"list_connections", "search_objects", "describe_table", "run_query",
+        "explain_query", "execute_write", "execute_ddl", "open_setup", "propose_connection"};
 
     private static Path jar;
 
@@ -126,7 +132,7 @@ class StdioEndToEndIT {
     }
 
     @Test
-    void readTierToolListFitsTheTokenBudget() throws Exception {
+    void theToolListFitsTheTokenBudget() throws Exception {
         Path config = config("""
                 connections:
                   staging: {host: 127.0.0.1, port: 1, user: u, connectTimeoutSeconds: 1}
@@ -135,16 +141,16 @@ class StdioEndToEndIT {
             client.initialize();
             McpSchema.ListToolsResult tools = client.listTools();
             // propose_connection is there by default: it changes nothing until the user approves in the browser.
-            assertThat(tools.tools()).extracting(McpSchema.Tool::name).containsExactly("list_connections",
-                    "search_objects", "describe_table", "run_query", "explain_query", "open_setup", "propose_connection");
+            assertThat(tools.tools()).extracting(McpSchema.Tool::name).containsExactly(ALL_TOOLS);
             assertThat(tools.tools()).allSatisfy(t -> assertThat(t.outputSchema()).as(t.name()).isNull());
             int bytes = JSON.writeValueAsString(tools).getBytes(StandardCharsets.UTF_8).length;
-            System.out.printf("tools/list for the read tier: %d bytes, about %d tokens%n", bytes, bytes / 4);
-            assertThat(bytes).isLessThanOrEqualTo(READ_TIER_TOOLS_LIST_MAX_BYTES);
+            System.out.printf("tools/list: %d bytes, about %d tokens%n", bytes, bytes / 4);
+            assertThat(bytes).isLessThanOrEqualTo(TOOLS_LIST_MAX_BYTES);
             for (McpSchema.Tool tool : tools.tools()) {
-                assertThat(tool.annotations().readOnlyHint() || tool.name().equals("propose_connection"))
+                boolean writes = tool.name().startsWith("execute_");
+                assertThat(tool.annotations().readOnlyHint() || writes || tool.name().equals("propose_connection"))
                         .as(tool.name()).isTrue();
-                assertThat(tool.annotations().destructiveHint()).as(tool.name()).isNotEqualTo(Boolean.TRUE);
+                assertThat(tool.annotations().destructiveHint()).as(tool.name()).isEqualTo(writes ? Boolean.TRUE : false);
                 assertThat(tool.annotations().openWorldHint()).as(tool.name()).isFalse();
             }
             // The privacy review is a prompt the user can start from the editor.
@@ -157,23 +163,40 @@ class StdioEndToEndIT {
         }
     }
 
+    /**
+     * The tool list does not depend on the connections, so a client that never rereads it (Cursor keeps
+     * its first list) can still use a connection added or widened later. The connection's access decides
+     * at call time.
+     */
     @Test
-    void writeToolsAreAnnotatedDestructiveAndOnlyListWritableConnections() throws Exception {
+    void theToolListIsTheSameWhateverTheConnectionsAllow() throws Exception {
         Path config = config("""
                 connections:
                   ro: {host: 127.0.0.1, port: 1, user: u, connectTimeoutSeconds: 1}
                   rw: {host: 127.0.0.1, port: 1, user: u, access: read-write, connectTimeoutSeconds: 1}
-                  admin: {host: 127.0.0.1, port: 1, user: u, access: ddl, connectTimeoutSeconds: 1}
                 """);
         try (McpSyncClient client = client(config)) {
             client.initialize();
-            Map<String, McpSchema.Tool> tools = new java.util.HashMap<>();
-            client.listTools().tools().forEach(t -> tools.put(t.name(), t));
-            assertThat(tools).containsKeys("execute_write", "execute_ddl");
-            assertThat(tools.get("execute_write").annotations().destructiveHint()).isTrue();
-            assertThat(connectionEnum(tools.get("execute_write"))).containsExactly("rw", "admin");
-            assertThat(connectionEnum(tools.get("execute_ddl"))).containsExactly("admin");
-            assertThat(connectionEnum(tools.get("run_query"))).containsExactly("ro", "rw", "admin");
+            List<McpSchema.Tool> tools = client.listTools().tools();
+            assertThat(tools).extracting(McpSchema.Tool::name).containsExactly(ALL_TOOLS);
+            for (McpSchema.Tool tool : tools) {
+                assertThat(connectionEnum(tool)).as(tool.name()).isNull();
+            }
+            McpSchema.CallToolResult refused = client.callTool(McpSchema.CallToolRequest.builder("execute_write")
+                    .arguments(Map.of("connection", "ro", "sql", "DELETE FROM t WHERE id = 1")).build());
+            assertThat(refused.isError()).isTrue();
+            assertThat(text(refused)).contains("'ro' is read-only");
+            McpSchema.CallToolResult ddl = client.callTool(McpSchema.CallToolRequest.builder("execute_ddl")
+                    .arguments(Map.of("connection", "rw", "sql", "CREATE TABLE t (id INT)")).build());
+            assertThat(ddl.isError()).isTrue();
+            assertThat(text(ddl)).contains("does not allow DDL");
+            McpSchema.CallToolResult unnamed = client.callTool(McpSchema.CallToolRequest.builder("run_query")
+                    .arguments(Map.of("sql", "SELECT 1")).build());
+            assertThat(text(unnamed)).contains("'connection' is required", "ro, rw");
+        }
+        try (McpSyncClient client = client(dir.resolve("none").resolve("config.yaml"), Map.of())) {
+            client.initialize();
+            assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name).containsExactly(ALL_TOOLS);
         }
     }
 
@@ -230,7 +253,7 @@ class StdioEndToEndIT {
         try (McpSyncClient client = client(missing, Map.of())) {
             client.initialize();
             assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name)
-                    .containsExactly("list_connections", "open_setup", "propose_connection");
+                    .containsExactly(ALL_TOOLS);
             McpSchema.CallToolResult listed = client.callTool(McpSchema.CallToolRequest.builder("list_connections")
                     .arguments(Map.of()).build());
             assertThat(structured(listed).get("note").toString()).contains("open_setup");
@@ -275,7 +298,7 @@ class StdioEndToEndIT {
         try (McpSyncClient client = client(config)) {
             client.initialize();
             assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name)
-                    .containsExactly("list_connections", "open_setup", "propose_connection");
+                    .containsExactly(ALL_TOOLS);
             String note = String.valueOf(structured(listConnections(client)).get("note"));
             assertThat(note).contains("could not be loaded", "open_setup")
                     .doesNotContain("db.example.internal", "colour", "broken");
@@ -341,7 +364,7 @@ class StdioEndToEndIT {
         try (McpSyncClient client = client(config, Map.of("BROWSER", browser.toString()), changes::add)) {
             client.initialize();
             assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name)
-                    .containsExactly("list_connections", "open_setup", "propose_connection");
+                    .containsExactly(ALL_TOOLS);
 
             java.util.concurrent.CompletableFuture<McpSchema.CallToolResult> proposed =
                     java.util.concurrent.CompletableFuture.supplyAsync(() -> client.callTool(McpSchema.CallToolRequest
@@ -387,8 +410,8 @@ class StdioEndToEndIT {
             assertThat(text(answer)).doesNotContain("ro_pw", server.host() + ":");
 
             List<String> names = client.listTools().tools().stream().map(McpSchema.Tool::name).toList();
-            assertThat(names).contains("run_query", "search_objects", "open_setup");
-            assertThat(changes).as("the client was told the tool list changed").isNotEmpty();
+            assertThat(names).containsExactly(ALL_TOOLS);
+            assertThat(changes).as("the tools were there from the start; nothing needed rereading").isEmpty();
             McpSchema.CallToolResult rows = client.callTool(McpSchema.CallToolRequest.builder("run_query")
                     .arguments(Map.of("connection", "staging", "sql", "SELECT name FROM customers ORDER BY id LIMIT 1"))
                     .build());
@@ -697,7 +720,7 @@ class StdioEndToEndIT {
         List<List<McpSchema.Tool>> changes = new java.util.concurrent.CopyOnWriteArrayList<>();
         try (McpSyncClient client = client(config, Map.of(), changes::add)) {
             client.initialize();
-            assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name).doesNotContain("execute_write");
+            List<McpSchema.Tool> before = client.listTools().tools();
             // The first start records the file as the user's.
             ConfigApproval approval = new ConfigApproval(config);
             assertThat(approval.isApproved(Files.readString(config))).isTrue();
@@ -709,20 +732,17 @@ class StdioEndToEndIT {
             String note = waitForNote(client, n -> n.contains("wait for the user to confirm"));
             assertThat(note).contains("open_setup").doesNotContain("127.0.0.1", "rw");
             assertThat(accessList(listConnections(client))).contains("ro [read-only]").doesNotContain("rw [");
-            assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name).doesNotContain("execute_write");
+            assertThat(text(write(client, "DELETE FROM t WHERE id = 1"))).contains("Unknown connection 'rw'");
             assertThat(ran).doesNotExist();
 
             // Once the user confirms it (the setup page's "Apply them"), it applies.
             approval.approve(Files.readString(config));
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-            while (changes.isEmpty() && System.nanoTime() < deadline) {
-                Thread.sleep(100);
-            }
-            assertThat(changes).as("tools/list_changed after the confirmation").isNotEmpty();
-            McpSchema.Tool write = client.listTools().tools().stream().filter(t -> t.name().equals("execute_write"))
-                    .findFirst().orElseThrow();
-            assertThat(connectionEnum(write)).containsExactly("rw");
-            assertThat(accessList(listConnections(client))).contains("rw [read-write]");
+            waitFor(() -> accessList(listConnections(client)).contains("rw [read-write]"));
+            // The write reaches the connection (port 1 refuses it) through the tool list the client
+            // already had: nothing needed rereading.
+            assertThat(text(write(client, "DELETE FROM t WHERE id = 1"))).doesNotContain("Unknown connection", "read-only");
+            assertThat(client.listTools().tools()).isEqualTo(before);
+            assertThat(changes).as("no tools/list_changed: the list did not change").isEmpty();
             assertThat(String.valueOf(structured(listConnections(client)).get("note"))).doesNotContain("wait for");
 
             // An edit that gives less applies without asking.
@@ -872,7 +892,8 @@ class StdioEndToEndIT {
     @SuppressWarnings("unchecked")
     private static List<String> connectionEnum(McpSchema.Tool tool) {
         Map<String, Object> props = (Map<String, Object>) tool.inputSchema().get("properties");
-        return (List<String>) ((Map<String, Object>) props.get("connection")).get("enum");
+        Map<String, Object> connection = (Map<String, Object>) props.get("connection");
+        return connection == null ? null : (List<String>) connection.get("enum");
     }
 
     @SuppressWarnings("unchecked")

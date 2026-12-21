@@ -142,7 +142,10 @@ binds it as a `ServerDialect`, with the flags its quirk table sets for that vers
 - **One copy of every result, as JSON text.** Tools return `AbstractTool.success` (or `data`, which leads with the
   data notice) and declare no output schema. Clients show the model either the text or `structuredContent`, never
   both, so a second copy only costs size. Anything the agent must read goes in that JSON (`message`, `note`).
-- Keep tool descriptions short: `StdioEndToEndIT` caps the read-tier `tools/list` size (about 2k tokens).
+- Keep tool descriptions short: `StdioEndToEndIT` caps the `tools/list` size (about 2k tokens).
+- **The tool list does not depend on the connections.** Every database tool is always registered and
+  `connection` is a plain name checked at call time, never an enum: Cursor and others never reread the list
+  during a session, so anything that appears later stays out of reach (`Tools`).
 
 ## Git attribution
 
