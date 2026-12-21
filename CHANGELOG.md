@@ -3,6 +3,18 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## Unreleased
+
+### Changed
+
+- The approval question in your editor's dialog is easier to read, above all in Cursor, which runs
+  the text together into one paragraph. It now leads with the decision and the effect ("Run this
+  INSERT on connection 'shop'? A trial run, rolled back, added 1 row."), then the statement, then the
+  rows one sentence each, and ends with wording that fits both Accept/Decline and Submit/Cancel. The
+  note on why no rows can be shown (such as a table with no AUTO_INCREMENT column) is left out.
+- Closing the dialog without an answer (Cancel in Cursor) now tells the agent the change was not
+  approved, rather than that nobody answered.
+
 ## 0.4.1 - 2026-12-21
 
 ### Fixed

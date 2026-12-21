@@ -161,30 +161,61 @@ final class UserApproval {
         };
     }
 
-    private static String editorMessage(SetupHost.Change change) {
+    /**
+     * The question in the editor's dialog. It leads with what the user decides and what it does, and every
+     * part ends a sentence, because some editors (Cursor) run the whole text together into one paragraph.
+     * The closing line names both spellings of the buttons: Accept and Decline in most editors, Submit and
+     * Cancel in Cursor.
+     */
+    static String editorMessage(SetupHost.Change change) {
+        StringBuilder sb = new StringBuilder();
         if (change.longRead()) {
-            StringBuilder sb = new StringBuilder("Your agent's query on connection '").append(change.connection())
-                    .append("' ran too long:\n\n").append(change.sql().strip()).append("\n\n")
-                    .append(change.warning()).append('\n');
-            if (change.previewText() != null) {
-                sb.append('\n').append(change.previewText()).append('\n');
+            sb.append("Let your agent's query on connection '").append(change.connection()).append("' run again, for up to ")
+                    .append(change.runSeconds()).append(" seconds? ").append(change.warning());
+        } else {
+            sb.append("Run this ").append(change.statementType()).append(" on connection '").append(change.connection())
+                    .append("'?");
+            String effect = effect(change);
+            if (effect != null) {
+                sb.append(' ').append(effect);
             }
-            return sb.append("\nAccept runs it once more, for up to ").append(change.runSeconds())
-                    .append(" seconds; decline leaves it stopped.").toString();
+            if (change.warning() != null) {
+                sb.append(' ').append(change.warning());
+            }
         }
-        StringBuilder sb = new StringBuilder("Your agent wants to run this on connection '").append(change.connection())
-                .append("':\n\n").append(change.sql().strip()).append("\n\n");
-        if (change.affectedRows() >= 0) {
-            sb.append("A trial run, rolled back, changed ").append(change.affectedRows())
-                    .append(change.affectedRows() == 1 ? " row." : " rows.").append('\n');
+        sb.append("\n\n").append(change.sql().strip());
+        if (shows(change)) {
+            sb.append("\n\n").append(change.previewText().strip());
         }
-        if (change.warning() != null) {
-            sb.append(change.warning()).append('\n');
+        return sb.append(change.longRead() ? "\n\nAccept (or Submit) to run it again; Decline (or Cancel) leaves it stopped."
+                : "\n\nAccept (or Submit) to run it; Decline (or Cancel) changes nothing.").toString();
+    }
+
+    /** What a trial run found, in words: "A trial run, rolled back, added 2 rows." */
+    private static String effect(SetupHost.Change change) {
+        long n = change.affectedRows();
+        if (n < 0) {
+            return null;
         }
-        if (change.previewText() != null && !change.previewText().isBlank()) {
-            sb.append('\n').append(change.previewText()).append('\n');
-        }
-        return sb.append("\nAccept runs it; decline stops it.").toString();
+        String verb = switch (kind(change)) {
+            case "insert" -> "added";
+            case "delete" -> "deleted";
+            default -> "changed";
+        };
+        return "A trial run, rolled back, " + verb + " " + n + (n == 1 ? " row." : " rows.");
+    }
+
+    /**
+     * Whether the preview text is worth a place in the dialog: rows are, and so is any text for DDL and slow
+     * reads; a note on why no rows can be shown only explains the server and is left out.
+     */
+    private static boolean shows(SetupHost.Change change) {
+        return change.previewText() != null && !change.previewText().isBlank()
+                && (change.preview() == null || !"other".equals(kind(change)));
+    }
+
+    private static String kind(SetupHost.Change change) {
+        return change.preview() == null ? "" : String.valueOf(change.preview().get("kind"));
     }
 
     /** What to tell the agent when the change did not run, or {@code null} if it was approved. */
@@ -196,8 +227,8 @@ final class UserApproval {
                     + " Ask them how to go on rather than sending it again.";
             case EXPIRED, WITHDRAWN -> "The user did not answer within " + SetupHost.CHANGE_WAIT.toMinutes() + " minutes, so "
                     + "nothing was changed. Ask them before trying again.";
-            case DISMISSED -> "The question was closed without an answer, so nothing was changed. Ask the user "
-                    + "before trying again.";
+            case DISMISSED -> "The user closed the question without approving it, so nothing was changed. Ask them "
+                    + "how to go on before trying again.";
             case BUSY -> "Another change is waiting for the user's approval. Wait for its answer, then send this one.";
             case UNAVAILABLE -> "Connection '" + connection + "' needs the user's approval for every change, and there is no "
                     + "way to ask them here: no browser could be opened, and the editor did not put the question to "

@@ -144,7 +144,7 @@ class ChangeApprovalIT {
             assertThat(asked.connection()).isEqualTo("rw");
             assertThat(asked.sql()).isEqualTo("UPDATE w_items SET v = 0 WHERE grp = 1");
             assertThat(asked.affectedRows()).isEqualTo(3);
-            assertThat(asked.previewText()).contains("1  | 1 → 0", "2  | 2 → 0", "3  | 3 → 0");
+            assertThat(asked.previewText()).contains("id = 1, v = 1 → 0.", "id = 2, v = 2 → 0.", "id = 3, v = 3 → 0.");
             assertThat(asked.preview()).containsEntry("kind", "update");
         }
     }

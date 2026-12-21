@@ -197,8 +197,10 @@ changes no rows runs without asking.
 Where the question appears:
 
 1. In your editor's own dialog, through MCP elicitation, when the editor says it can show one
-   (Claude Code, Cursor, VS Code with Copilot, Copilot CLI and Codex 0.129 or later do). Accept runs
-   the change, decline stops it.
+   (Claude Code, Cursor, VS Code with Copilot, Copilot CLI and Codex 0.129 or later do). It asks "Run
+   this UPDATE on connection 'shop'?" and says how many rows a trial run (rolled back) changed, then
+   shows the statement and the rows. Accept (Submit in Cursor) runs the change; Decline or Cancel stops
+   it. The question reads the same when an editor runs it together into one paragraph, as Cursor does.
 2. In the setup window (the same pop-up as for agent proposals), whenever the editor gives no answer
    that you could have given:
    - it cannot show a dialog (Claude Desktop), or the request fails;
@@ -262,7 +264,7 @@ Only you, on this computer, can use it:
 - No response ever contains a saved password.
 - It lives as long as its window: a few seconds after you close the window (or click Close, or press
   Ctrl+C) it stops. A link that is never opened stops it after 30 minutes. A change or proposal still
-  waiting when the window closes does not run, and the agent is told nobody answered.
+  waiting when the window closes does not run, and the agent is told it was not approved.
 
 **The agent never gets the link.** When the agent opens the page (`open_setup`, or a proposal), the
 server opens the browser itself with a fresh one-time code and never logs it or returns it, so the
