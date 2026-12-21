@@ -140,6 +140,9 @@ class PostgresReadIT {
             Map<String, Object> big = structured(tools.call("describe_table", "connection", "pg", "table",
                     "sales.Big Table"));
             assertThat(big.get("table")).isEqualTo("Big Table");
+            Map<String, Object> quoted = structured(tools.call("describe_table", "connection", "pg", "table",
+                    "sales.\"Big Table\""));
+            assertThat(quoted.get("table")).isEqualTo("Big Table");
 
             assertThat(names(tools, "table", "ord")).contains("public.orders");
             assertThat(names(tools, "view", "paid")).contains("public.paid_orders");

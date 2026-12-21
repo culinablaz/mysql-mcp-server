@@ -12,6 +12,8 @@ import java.util.Objects;
 import io.github.culinablaz.mysqlmcp.config.ConfigException;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
+import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
+import io.github.culinablaz.mysqlmcp.dialect.Dialects;
 
 /**
  * Between the setup page's connection form and a connection in config.yaml: the form a saved
@@ -20,9 +22,13 @@ import io.github.culinablaz.mysqlmcp.config.SecretRef;
  */
 final class ProfileForm {
 
-    private static final int DEFAULT_PORT = 3306;
-
     private ProfileForm() {
+    }
+
+    /** The port a connection of this type uses when none is set: its driver's (3306 for MySQL, 5432 for PostgreSQL). */
+    static int defaultPort(String type) {
+        String t = type == null || type.isBlank() ? Dialects.DEFAULT_TYPE : type.strip();
+        return Dialects.find(t).map(DialectDriver::defaultPort).orElse(3306);
     }
 
     /** A saved connection as the form shows it: limits apart, the password only described. */
@@ -97,7 +103,7 @@ final class ProfileForm {
         } else {
             putText(p, HOST, form.get(HOST));
             Integer port = integer(form.get(PORT), PORT);
-            if (port != null && port != DEFAULT_PORT) {
+            if (port != null && port != defaultPort(type)) {
                 p.put(PORT, port);
             }
         }
@@ -169,13 +175,18 @@ final class ProfileForm {
         if (!formTunnel.isEmpty()) {
             return !Objects.equals(Objects.toString(saved.get(USER), ""), Objects.toString(form.get(USER), ""));
         }
+        String savedType = Objects.toString(saved.get(TYPE), Dialects.DEFAULT_TYPE).strip();
+        String formType = Objects.toString(form.get(TYPE), Dialects.DEFAULT_TYPE).strip();
+        if (!savedType.equalsIgnoreCase(formType)) {
+            return true; // another kind of server
+        }
         String savedHost = Objects.toString(saved.get(HOST), "").strip();
         String formHost = Objects.toString(form.get(HOST), "").strip();
         Integer savedPort;
         Integer formPort;
         try {
-            savedPort = Objects.requireNonNullElse(integer(saved.get(PORT), PORT), DEFAULT_PORT);
-            formPort = Objects.requireNonNullElse(integer(form.get(PORT), PORT), DEFAULT_PORT);
+            savedPort = Objects.requireNonNullElse(integer(saved.get(PORT), PORT), defaultPort(savedType));
+            formPort = Objects.requireNonNullElse(integer(form.get(PORT), PORT), defaultPort(formType));
         } catch (ApiException e) {
             return true;
         }

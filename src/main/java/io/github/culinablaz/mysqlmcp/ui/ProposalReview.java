@@ -131,6 +131,7 @@ final class ProposalReview {
     private static Object value(ConnectionProfile p, String key) {
         return switch (key) {
             case DESCRIPTION -> p.description();
+            case TYPE -> p.type();
             case HOST -> p.hasTunnel() ? null : p.host();
             case PORT -> p.hasTunnel() ? null : p.port();
             case TUNNEL -> p.tunnel();

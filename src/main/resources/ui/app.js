@@ -373,7 +373,7 @@ function row(c) {
     else if (action === 'edit') openWizard(c);
     else if (action === 'delete') deleteConnection(c);
   });
-  const reach = c.tunnel ? ['terminal', c.tunnel] : ['server', (c.host || '') + ':' + (c.port || 3306)];
+  const reach = c.tunnel ? ['terminal', c.tunnel] : ['server', (c.host || '') + ':' + (c.port || defaultPort(typeOf(c)))];
   const tr = el('tr', { class: 'clickable', tabindex: '0' },
     el('td', {}, el('div', { class: 'name' }, el('strong', { text: c.name }), c.description ? el('span', { class: 'muted', text: c.description }) : null)),
     el('td', {}, el('span', { class: 'reach' }, icon(reach[0]), el('span', { class: 'mono', text: reach[1] }))),
@@ -429,7 +429,8 @@ function renderDrawer(c) {
   $('#d-access').setAttribute('variant', variant);
   $('#d-desc').textContent = c.description || '';
   const kv = [];
-  if (c.tunnel) kv.push(['Tunnel', c.tunnel, true]); else kv.push(['Server', (c.host || '') + ':' + (c.port || 3306), true]);
+  kv.push(['Database type', typeOf(c) === 'postgres' ? 'PostgreSQL' : 'MySQL or MariaDB']);
+  if (c.tunnel) kv.push(['Tunnel', c.tunnel, true]); else kv.push(['Server', (c.host || '') + ':' + (c.port || defaultPort(typeOf(c))), true]);
   kv.push(['User', c.user || '', true], ['Password', passwordText(c.password)], ['Default database', c.database || '(whole server)', !!c.database]);
   kv.push(['Databases allowed', (c.schemas || []).length ? c.schemas.join(', ') : 'all the account can see', (c.schemas || []).length > 0]);
   const extras = [];
@@ -607,6 +608,23 @@ async function saveSettings() {
 const F = name => $('#f-' + name);
 const fval = name => String(F(name).value ?? '');
 const reachTunnel = () => F('reach').value === 'tunnel';
+/** The form's two database types; postgresql is the same as postgres, and anything else reads as MySQL. */
+const typeOf = c => /^postgres(ql)?$/i.test(String((c && c.type) || '').trim()) ? 'postgres' : 'mysql';
+const defaultPort = type => type === 'postgres' ? 5432 : 3306;
+
+/** What the form says about the database follows its type: the default port, and what "database" means. */
+function updateTypeRows() {
+  const type = F('type').value;
+  const previous = F('type').dataset.shown;
+  if (previous && previous !== type && Number(fval('port') || 0) === defaultPort(previous)) F('port').value = String(defaultPort(type));
+  F('type').dataset.shown = type;
+  const pg = type === 'postgres';
+  F('database').label = pg ? 'Database' : 'Default database';
+  F('database').hint = pg ? 'The database to connect to (required). The first schema you allow below is where table names without a schema are looked up.'
+    : 'Used for table names without a schema. Leave empty to cover the whole server.';
+  F('database').placeholder = pg ? 'app' : 'none: the agent writes schema.table';
+  F('allowPublicKeyRetrieval').hidden = pg;
+}
 const tags = name => (F(name).value || []).map(s => String(s).trim()).filter(Boolean);
 
 function connectionFromSaved(c) {
@@ -671,7 +689,9 @@ function openWizard(existing, proposal) {
   F('name').value = c.name || '';
   F('description').value = c.description || '';
   F('host').value = c.host || '';
-  F('port').value = String(c.port || 3306);
+  F('type').value = typeOf(c);
+  delete F('type').dataset.shown;
+  F('port').value = String(c.port || defaultPort(typeOf(c)));
   F('reach').value = c.tunnel ? 'tunnel' : 'direct';
   F('tunnel').value = c.tunnel || '';
   updateTunnelRows();
@@ -689,6 +709,7 @@ function openWizard(existing, proposal) {
   F('denyTableData').value = (c.denyTableData || []).slice();
   F('maskColumns').value = (c.maskColumns || []).slice();
   F('privacyReviewed').checked = !!c.privacyReviewed;
+  updateTypeRows();
   const limits = c.limits || {};
   for (const k of ['maxRows', 'queryTimeoutSeconds', 'maxAffectedRows']) {
     F('limit_' + k).value = limits[k] !== undefined ? String(limits[k]) : '';
@@ -709,9 +730,10 @@ function addressChanged() {
   if (!e) return false;
   const tunnel = reachTunnel() ? fval('tunnel').trim() : '';
   if (tunnel !== String(e.tunnel || '').trim()) return true;
+  if (F('type').value !== typeOf(e)) return true;
   if (tunnel) return fval('user') !== (e.user || '');
   return fval('host').trim().toLowerCase() !== String(e.host || '').trim().toLowerCase()
-    || Number(fval('port') || 3306) !== Number(e.port || 3306)
+    || Number(fval('port') || defaultPort(F('type').value)) !== Number(e.port || defaultPort(typeOf(e)))
     || fval('user') !== (e.user || '');
 }
 
@@ -837,7 +859,8 @@ function connectionFromForm() {
     name: fval('name').trim(),
     description: fval('description').trim(),
     host: tunnel ? '' : fval('host').trim(),
-    port: tunnel ? null : fval('port') ? Number(fval('port')) : 3306,
+    type: F('type').value,
+    port: tunnel ? null : fval('port') ? Number(fval('port')) : defaultPort(F('type').value),
     tunnel: tunnel ? fval('tunnel').trim() : '',
     sslMode: fval('sslMode'),
     allowPublicKeyRetrieval: F('allowPublicKeyRetrieval').checked,
@@ -1341,6 +1364,7 @@ function wire() {
   F('storage').addEventListener('change', updateStorageRows);
   F('access').addEventListener('change', updateAccessRows);
   F('reach').addEventListener('change', () => { updateTunnelRows(); refreshPasswordStep(); });
+  F('type').addEventListener('change', () => { updateTypeRows(); refreshPasswordStep(); });
   for (const n of ['host', 'port', 'user', 'tunnel']) F(n).addEventListener('change', refreshPasswordStep);
   F('password').addEventListener('input', () => {
     // A new password typed while "keep" is selected would be ignored on save; move to secure storage.

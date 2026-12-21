@@ -61,11 +61,11 @@ public final class ConfigKeys {
             .map(RecordComponent::getName).toList();
 
     /** The connection settings the agent may propose ({@code propose_connection}), in the order the review shows them. */
-    public static final List<String> PROPOSABLE = List.of(DESCRIPTION, HOST, PORT, TUNNEL, USER, DATABASE, ACCESS,
+    public static final List<String> PROPOSABLE = List.of(DESCRIPTION, TYPE, HOST, PORT, TUNNEL, USER, DATABASE, ACCESS,
             SCHEMAS, DENY_TABLE_DATA, MASK_COLUMNS, SSL_MODE, ALLOW_PUBLIC_KEY_RETRIEVAL, PRIVACY_REVIEWED);
 
-    /** The settings that decide where a connection's password goes. */
-    public static final Set<String> ADDRESS = Set.of(HOST, PORT, TUNNEL, USER);
+    /** The settings that decide where a connection's password goes: a server of another type is another server. */
+    public static final Set<String> ADDRESS = Set.of(TYPE, HOST, PORT, TUNNEL, USER);
 
     /** Every key a connection may have. */
     public static final Set<String> PROFILE = profile();

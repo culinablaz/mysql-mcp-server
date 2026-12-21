@@ -268,6 +268,10 @@
           <wa-input id="f-name" label="Name" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" placeholder="staging" spellcheck="false" autocomplete="off" hint="What the agent sees and asks for." class="span2"></wa-input>
           <wa-input id="f-description" label="Description" placeholder="Staging replica" autocomplete="off"></wa-input>
         </div>
+        <wa-radio-group id="f-type" value="mysql" orientation="horizontal" label="Database" class="reach">
+          <wa-radio appearance="button" value="mysql">MySQL or MariaDB</wa-radio>
+          <wa-radio appearance="button" value="postgres">PostgreSQL</wa-radio>
+        </wa-radio-group>
         <wa-radio-group id="f-reach" value="direct" orientation="horizontal" label="How to reach it" class="reach">
           <wa-radio appearance="button" value="direct"><wa-icon name="network-wired"></wa-icon> Host and port</wa-radio>
           <wa-radio appearance="button" value="tunnel"><wa-icon name="terminal"></wa-icon> Tunnel command</wa-radio>

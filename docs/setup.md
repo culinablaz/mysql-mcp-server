@@ -21,8 +21,8 @@ The page has a sidebar with three sections, plus a fourth while a change waits f
 - **Connections:** a table of your connections with what each one reaches, its access, the databases
   it may use, its protections (masked columns, blocked tables, approval of changes) and the result of
   the last test. Filter it by name or by access. Click a row for its details, **Test**, **Edit** or
-  **Delete**. **Add connection** opens a dialog with four steps: Connect (name, host and port or a
-  tunnel command, user, password, Test), Databases (after a test, pick them from a list), Access
+  **Delete**. **Add connection** opens a dialog with four steps: Connect (name, MySQL or MariaDB or
+  PostgreSQL, host and port or a tunnel command, user, password, Test), Databases (after a test, pick them from a list), Access
   (read only, read and write, or schema changes; masked columns and blocked tables) and Review.
 - **Approval:** a change your agent waits on (see [Approving changes](security.md#approving-changes)).
 - **Editors:** add the server to the AI tools on this computer, or remove it, or copy the setup.

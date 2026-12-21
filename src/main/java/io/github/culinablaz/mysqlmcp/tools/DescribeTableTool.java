@@ -23,7 +23,8 @@ import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 public final class DescribeTableTool extends AbstractTool {
 
     public static final String NAME = "describe_table";
-    private static final Pattern QUALIFIED = Pattern.compile("^`?([^`.]+)`?\\.`?([^`.]+)`?$");
+    /** {@code schema.table}, each part bare or in backticks (MySQL) or double quotes (PostgreSQL). */
+    private static final Pattern QUALIFIED = Pattern.compile("^([`\"]?)([^`\".]+)\\1\\.([`\"]?)([^`\".]+)\\3$");
 
     private final List<String> connections;
 
@@ -53,9 +54,10 @@ public final class DescribeTableTool extends AbstractTool {
         String schema = call.optionalString("schema");
         Matcher qualified = QUALIFIED.matcher(table);
         if (schema == null && qualified.matches()) {
-            schema = qualified.group(1);
-            table = qualified.group(2);
-        } else if (table.startsWith("`") && table.endsWith("`") && table.length() > 2) {
+            schema = qualified.group(2);
+            table = qualified.group(4);
+        } else if (table.length() > 2 && (table.startsWith("`") && table.endsWith("`")
+                || table.startsWith("\"") && table.endsWith("\""))) {
             table = table.substring(1, table.length() - 1);
         }
         if (schema == null) {

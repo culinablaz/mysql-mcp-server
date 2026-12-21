@@ -9,8 +9,9 @@ does, it says so here.
 
 - PostgreSQL 15 and later: set `type: postgres` on a connection. Reads, writes (with dry runs, previews,
   the affected-row limit and approvals), schema changes, masked columns, `EXPLAIN`, `describe_table`,
-  `search_objects` and the grant check work as for MySQL. Adding the connection on the setup page comes
-  later. See [docs/configuration.md](docs/configuration.md#postgresql).
+  `search_objects` and the grant check work as for MySQL. The setup page has a database type choice in a
+  connection's first step, and your agent can propose PostgreSQL connections. See
+  [docs/configuration.md](docs/configuration.md#postgresql).
 
 ## 0.4.0 - 2026-12-21
 

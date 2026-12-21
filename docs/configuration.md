@@ -177,8 +177,8 @@ Do not give it `FILE`, `PROCESS`, `SUPER` or any write privilege.
 ## PostgreSQL
 
 PostgreSQL 15 and later works with `type: postgres`, with the same keys and tools as MySQL. What differs
-is in [security.md](security.md#postgresql). The setup page cannot add a PostgreSQL connection yet:
-write it into the config file, and the setup page asks you to confirm it:
+is in [security.md](security.md#postgresql). On the setup page, pick **PostgreSQL** in a connection's
+first step; in the config file it looks like this:
 
 ```yaml
 connections:
