@@ -107,9 +107,11 @@ which stays the same when `brew upgrade` installs a newer Java. Then restart the
 **Claude Code** gets a little more when its box is ticked (on by default):
 
 - the read tools and the setup tools (`list_connections`, `search_objects`, `describe_table`,
-  `run_query`, `explain_query`, `open_setup`, `propose_connection`) may run without asking. Writes
-  still ask; on connections with `confirmChanges` you may allow them too, since the server then asks
-  you itself, with the rows before and after;
+  `run_query`, `explain_query`, `open_setup`, `propose_connection`) may run without asking;
+- the write tools (`execute_write`, `execute_ddl`) may too, while every connection that can change data
+  has *Ask me before each change* on: the server then asks you itself, with the rows before and after,
+  so Claude Code's own prompt would only ask a second time. When you turn that switch off for a
+  connection, the page takes these two rules out again, and Claude Code asks before every write;
 - a deny rule keeps Claude Code's own file tools out of the password folder (macOS and Linux).
 
 Both go into `~/.claude/settings.json` under `permissions`, and **Remove** takes out only these

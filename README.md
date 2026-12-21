@@ -25,6 +25,26 @@ every statement before it runs, and asks you before anything changes.
   `cloud-sql-proxy`; the server starts the tunnel when needed and stops it when idle.
 - **MySQL 8.0 and 8.4, MariaDB 10.11 and 11.4**, detected automatically.
 
+## You approve every change
+
+On a connection that can change data, every write and schema change waits for you. The server first
+runs the change and rolls it back, then shows you what it would do:
+
+![Approving an UPDATE: the statement, one row changed, status pending to paid](docs/images/approve-change.png)
+
+- the statement, and how many rows it changes;
+- each row's old and new values (masked columns stay `***`);
+- a box for a message to the agent.
+
+Click **Run it** or **Don't run it**. If you approve, the change runs for real, and it is rolled back if
+it now changes a different number of rows than you saw. The question appears in your editor's own
+dialog (Claude Code, Cursor, VS Code, Codex, Copilot CLI) or in this window. Nothing changes without
+an answer, and the agent cannot give one: it never gets the window's link.
+
+For a local or development database, switch off *Ask me before each change* on that connection, and
+changes run at once. Read-only connections refuse every change. See
+[docs/security.md](docs/security.md#approving-changes).
+
 ## Quick start
 
 1. **Install it.** It brings its own Java, so there is nothing else to install. With

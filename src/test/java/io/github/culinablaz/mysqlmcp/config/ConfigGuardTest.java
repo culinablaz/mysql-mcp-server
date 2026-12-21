@@ -67,6 +67,7 @@ class ConfigGuardTest {
                 Arguments.of("sslMode: required", "sslMode: preferred", "app: TLS REQUIRED -> PREFERRED"),
                 Arguments.of("sslMode: required", "sslMode: required\n    allowPublicKeyRetrieval: true",
                         "app: public key retrieval allowed"),
+                Arguments.of("maxRows: 200", "maxRows: 200\n    queryTimeoutSeconds: 60", "app: query time limit 15 s -> 60 s"),
                 Arguments.of("audit:\n", "audit:\n  enabled: false\n", "audit log: turned off"),
                 Arguments.of("audit:\n", "audit:\n  logSql: false\n", "audit log: SQL left out"),
                 Arguments.of("/var/log/mcp/audit.jsonl", "/tmp/elsewhere.jsonl", "audit log: moved to another file"));
@@ -128,6 +129,23 @@ class ConfigGuardTest {
     }
 
     @Test
+    void aHigherRowLimitWaitsWhereChangesRunWithoutAsking() throws Exception {
+        String unasked = "access: read-write\n    confirmChanges: false";
+        ServerConfig running = edited("access: read-write", unasked);
+
+        ConfigGuard.Result result = ConfigGuard.check(edited("access: read-write", unasked + "\n    maxAffectedRows: 50000"),
+                running, null);
+        assertThat(result.waiting()).containsExactly("app: row limit for writes 1000 -> 50000");
+        assertThat(result.config().connections().get("app")).isEqualTo(running.connections().get("app"));
+
+        // Raised in defaults, it reaches every connection that does not set its own.
+        assertThat(ConfigGuard.check(parse("defaults:\n  maxAffectedRows: 50000\n" + BASE.replace("access: read-write",
+                unasked)), running, null).waiting()).containsExactly("app: row limit for writes 1000 -> 50000");
+        assertThat(ConfigGuard.check(edited("access: read-write", unasked + "\n    maxAffectedRows: 10"), running, null)
+                .waiting()).isEmpty();
+    }
+
+    @Test
     void switchingTheGrantCheckOffWaitsUnlessAccessRisesToo() throws Exception {
         ServerConfig checked = edited("access: read-write", "access: read-only\n    requireReadOnlyGrants: true");
 
@@ -151,6 +169,10 @@ class ConfigGuardTest {
         return Stream.of(
                 Arguments.of("description: Shop", "description: The shop"),
                 Arguments.of("maxRows: 200", "maxRows: 5000"),
+                Arguments.of("maxRows: 200", "maxRows: 200\n    queryTimeoutSeconds: 5"),
+                Arguments.of("maxRows: 200", "maxRows: 200\n    maxApprovedQueryTimeoutSeconds: 3600"),
+                // The user sees each change's row count before it runs.
+                Arguments.of("maxRows: 200", "maxRows: 200\n    maxAffectedRows: 100000"),
                 Arguments.of("description: Shop", "privacyReviewed: true"),
                 Arguments.of("access: read-write", "access: read-only"),
                 Arguments.of("schemas: [shop, crm]", "schemas: [shop]"),

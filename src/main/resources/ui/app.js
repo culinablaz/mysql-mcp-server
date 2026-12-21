@@ -77,7 +77,7 @@ const FIELD_LABELS = {
 const ACCESS = {
   'read-only': ['Read only', 'success'],
   'read-write': ['Read & write', 'warning'],
-  ddl: ['Read, write & DDL', 'danger'],
+  ddl: ['Read, write & schema', 'danger'],
 };
 
 // ------------------------------------------------------------------ helpers
@@ -518,7 +518,7 @@ function editorCard(c, fromJar) {
   let allow = null;
   if (c.id === 'claude-code' && c.state !== 'added' && !c.cannotAdd) {
     allow = el('wa-checkbox', { checked: true, size: 's' },
-      'Let Claude Code run the read tools without asking, and keep its file tools out of the password folder');
+      'Let Claude Code run this server\'s tools without its own permission prompt (the write tools only while every connection has "Ask me before each change" on), and keep its file tools out of the password folder');
   }
   if (fromJar && !c.cannotAdd && c.state !== 'added') {
     const label = c.state === 'outdated' ? 'Update' : c.state === 'other' ? 'Replace' : 'Add';

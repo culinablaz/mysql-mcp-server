@@ -18,12 +18,15 @@ import java.util.stream.Collectors;
  * reference or tunnel command (it could send a saved password to another server, or run a command);
  * <li>higher access, DROP or CALL allowed, approval of changes or the read-only grant check off;
  * <li>more databases, fewer blocked tables or masked columns, weaker TLS, public key retrieval;
+ * <li>a longer time limit for queries (it lets a read run that would otherwise ask the user first), or a
+ * higher row limit for writes on a connection whose changes do not wait for approval (there it is the only
+ * cap on what one statement can change);
  * <li>the audit log turned off, moved, or without the SQL;
  * <li>approvals moved from the setup window back to the editor ({@code setup.approveIn: window} removed
  * or set to {@code editor}): an editor can answer its own dialog, so only the window proves that a
  * person answered, and whoever chose the window keeps it until they say otherwise.
  * </ul>
- * Descriptions, limits, the default schema, {@code privacyReviewed} (it only stops a reminder) and removed
+ * Descriptions, the other limits, the default schema, {@code privacyReviewed} (it only stops a reminder) and removed
  * connections apply at once.
  */
 public final class ConfigGuard {
@@ -174,6 +177,17 @@ public final class ConfigGuard {
         }
         if (after.allowPublicKeyRetrieval() && !before.allowPublicKeyRetrieval()) {
             out.add(new Widening(ConfigKeys.ALLOW_PUBLIC_KEY_RETRIEVAL, "public key retrieval allowed"));
+        }
+        Limits was = before.limits();
+        Limits now = after.limits();
+        if (now.queryTimeoutSeconds() > was.queryTimeoutSeconds()) {
+            out.add(new Widening(ConfigKeys.QUERY_TIMEOUT_SECONDS,
+                    "query time limit " + was.queryTimeoutSeconds() + " s -> " + now.queryTimeoutSeconds() + " s"));
+        }
+        // With approval on, the user sees each change's row count before it runs, so the cap adds little.
+        if (after.access().allowsWrites() && !after.confirmChanges() && now.maxAffectedRows() > was.maxAffectedRows()) {
+            out.add(new Widening(ConfigKeys.MAX_AFFECTED_ROWS,
+                    "row limit for writes " + was.maxAffectedRows() + " -> " + now.maxAffectedRows()));
         }
         return out;
     }

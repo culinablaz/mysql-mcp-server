@@ -39,6 +39,9 @@ public final class ConfigKeys {
     public static final String PRIVACY_REVIEWED = "privacyReviewed";
     public static final String POOL_SIZE = "poolSize";
     public static final String CONNECT_TIMEOUT_SECONDS = "connectTimeoutSeconds";
+    /** Two of the {@link #LIMITS} that {@code ConfigGuard} watches. */
+    public static final String QUERY_TIMEOUT_SECONDS = "queryTimeoutSeconds";
+    public static final String MAX_AFFECTED_ROWS = "maxAffectedRows";
 
     // Sections.
     public static final String DEFAULTS = "defaults";
@@ -46,7 +49,7 @@ public final class ConfigKeys {
     public static final String SETUP = "setup";
     public static final String CONNECTIONS = "connections";
     public static final String AGENT_PROPOSALS = "agentProposals";
-    /** Where approvals of changes are asked first: {@code window} (the default) or {@code editor}. */
+    /** Where approvals of changes are asked first: {@code editor} (the default) or {@code window}. */
     public static final String APPROVE_IN = "approveIn";
 
     public static final Set<String> ROOT = Set.of(DEFAULTS, AUDIT, SETUP, CONNECTIONS);
