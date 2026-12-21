@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -29,6 +30,8 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 /** The before/after preview of a write, and changes that wait for the user's approval, on every server. */
 @Testcontainers(disabledWithoutDocker = true)
+// Both classes drop and recreate app.w_items: they take turns (classes otherwise run side by side).
+@ResourceLock("app.w_items")
 class ChangeApprovalIT {
 
     static Stream<Server> servers() {
