@@ -3,7 +3,9 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
-## 0.5.0 - 2026-12-21
+## 0.5.1 - 2026-12-21
+
+The first release with these changes: 0.5.0 was tagged but never published.
 
 ### Changed
 
