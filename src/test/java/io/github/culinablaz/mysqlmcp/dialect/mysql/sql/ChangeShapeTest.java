@@ -6,6 +6,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+
 
 /** The SELECT that shows which rows a write would touch, cut from the write's own text. */
 class ChangeShapeTest {
@@ -13,7 +16,7 @@ class ChangeShapeTest {
     private final StatementClassifier classifier = new StatementClassifier();
 
     private ChangeShape shape(String sql) throws SqlRejectedException {
-        return ChangeShape.of(classifier.classify(sql));
+        return ChangeShapes.of(classifier.classify(sql));
     }
 
     @Test
@@ -87,7 +90,7 @@ class ChangeShapeTest {
         "DELETE FROM t WHERE EXISTS (SELECT 1 FROM u WHERE u.id = t.id) AND b > 0",
     })
     void whereWithASubquery(String sql) throws Exception {
-        assertThat(ChangeShape.whereHasSubquery(classifier.classify(sql))).isTrue();
+        assertThat(ChangeShapes.whereHasSubquery(classifier.classify(sql))).isTrue();
     }
 
     @ParameterizedTest
@@ -100,6 +103,6 @@ class ChangeShapeTest {
         "INSERT INTO t SELECT * FROM u WHERE id IN (SELECT id FROM v)",
     })
     void noWhereOrNoSubquery(String sql) throws Exception {
-        assertThat(ChangeShape.whereHasSubquery(classifier.classify(sql))).isFalse();
+        assertThat(ChangeShapes.whereHasSubquery(classifier.classify(sql))).isFalse();
     }
 }

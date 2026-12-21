@@ -5,22 +5,19 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import io.github.culinablaz.mysqlmcp.sql.FunctionCall;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 
 /**
- * A name a statement may call as a function: any name directly before {@code (}, read from the
- * tokens, so quoting and comments cannot hide one. A stored function can read tables the
- * statement does not name, so {@link SqlPolicy} refuses the ones it finds when the connection
- * limits what can be read.
- *
- * <p>The scan errs towards reporting: built-in functions, type names ({@code DECIMAL(10,2)}) and
- * keywords ({@code IN (}) are all here, and the policy only acts on a qualified name or one that
- * is a stored function on the server. Names in the places where a table and its column list
- * stand ({@code INSERT INTO app.t (a, b)}, {@code CREATE TABLE app.t (...)}) are left out.
- *
- * @param schema the qualifier before the name, lower-cased, or {@code null} for a bare name
- * @param name the name, lower-cased
+ * Finds the names a MySQL statement may call as functions: any name directly before {@code (}, read
+ * from the tokens. Built-in functions, type names ({@code DECIMAL(10,2)}) and keywords ({@code IN (})
+ * are all reported. Names in the places where a table and its column list stand
+ * ({@code INSERT INTO app.t (a, b)}, {@code CREATE TABLE app.t (...)}) are left out.
  */
-public record FunctionCall(String schema, String name) {
+final class FunctionCalls {
+
+    private FunctionCalls() {
+    }
 
     /**
      * Words after which a name and {@code (} are a table, view or CTE and its column list, in any
@@ -31,15 +28,6 @@ public record FunctionCall(String schema, String name) {
     /** What may stand between the start of an INSERT or REPLACE and its table. */
     private static final Set<String> INSERT_HEAD = Set.of("INSERT", "REPLACE", "INTO", "IGNORE", "LOW_PRIORITY",
             "DELAYED", "HIGH_PRIORITY");
-
-    public boolean qualified() {
-        return schema != null;
-    }
-
-    @Override
-    public String toString() {
-        return (schema == null ? "" : schema + ".") + name + "()";
-    }
 
     static Set<FunctionCall> scan(List<Token> tokens, StatementKind kind) {
         Set<FunctionCall> calls = new LinkedHashSet<>();
@@ -87,6 +75,6 @@ public record FunctionCall(String schema, String name) {
         if (t.is(TokenType.DQ_STRING)) {
             return t.text().substring(1, t.text().length() - 1).replace("\"\"", "\"");
         }
-        return TableRef.unquote(t);
+        return Names.unquote(t);
     }
 }

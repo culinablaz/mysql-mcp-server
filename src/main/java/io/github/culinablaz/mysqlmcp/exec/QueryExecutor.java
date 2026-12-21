@@ -8,8 +8,6 @@ import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,30 +17,25 @@ import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.ChangeShape;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Classification;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.GlobPattern;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementKind;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 
 /**
  * Runs statements that already passed the policy, inside the transaction wrapper for their tier:
  * <ul>
  *   <li>reads: read-only session, {@code START TRANSACTION READ ONLY}, always ROLLBACK;</li>
- *   <li>writes: one transaction with {@code sql_safe_updates=1} (off for a WHERE clause with a
- *       subquery, which it refuses even on a key), rolled back when too many rows
- *       change or on a dry run;</li>
+ *   <li>writes: one transaction, run by the driver ({@link ServerDialect#executeUpdate}, which keeps
+ *       MySQL's {@code sql_safe_updates}), rolled back when too many rows change or on a dry run;</li>
  *   <li>DDL: run as is (MySQL commits DDL immediately).</li>
  * </ul>
- * Every statement gets the JDBC query timeout; reads also get {@code max_execution_time}.
+ * Every statement gets the JDBC query timeout; reads also get the server's own time limit.
  */
 public final class QueryExecutor {
 
     private static final Logger LOG = LoggerFactory.getLogger(QueryExecutor.class);
-    /** ER_UPDATE_WITHOUT_KEY_IN_SAFE_MODE */
-    private static final int SAFE_UPDATES_ERROR = 1175;
-    private static final Set<String> TRANSACTIONAL_ENGINES = Set.of("innodb", "ndbcluster", "ndb");
 
     /** Work done on a connection inside a read-only transaction. */
     @FunctionalInterface
@@ -179,14 +172,16 @@ public final class QueryExecutor {
             long expectedAffected) throws SQLException, ConnectionUnavailableException, SqlRejectedException {
         ConnectionProfile profile = runtime.profile();
         try (Connection connection = runtime.borrow()) {
-            runtime.dialect().resetSession(connection, profile.limits(), false);
-            requireTransactionalTargets(connection, profile, c);
+            ServerDialect dialect = runtime.dialect();
+            dialect.resetSession(connection, profile.limits(), false);
+            dialect.requireRollback(connection, profile.database(), c);
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
                 s.execute("START TRANSACTION");
                 boolean finished = false;
                 try {
-                    PreviewCapture preview = dryRun ? new PreviewCapture(connection, profile, ChangeShape.of(c)) : null;
+                    PreviewCapture preview = dryRun ? new PreviewCapture(connection, profile,
+                            runtime.policy().engine().changeShape(c)) : null;
                     if (preview != null) {
                         preview.before();
                     }
@@ -197,7 +192,7 @@ public final class QueryExecutor {
                         s.execute(c.sql());
                         affected = Math.max(0, s.getLargeUpdateCount());
                     } else {
-                        affected = executeUpdate(s, c);
+                        affected = dialect.executeUpdate(s, c);
                         try (ResultSet rs = s.getGeneratedKeys()) {
                             while (rs.next() && keys.size() < profile.limits().maxRows()) {
                                 keys.add(rs.getString(1));
@@ -241,31 +236,6 @@ public final class QueryExecutor {
         }
     }
 
-    /**
-     * Runs an INSERT, UPDATE, DELETE or REPLACE. {@code sql_safe_updates} also refuses a WHERE
-     * clause that compares the key with a subquery ({@code WHERE id IN (SELECT ...)}); such a
-     * statement is run again with it off for that one statement. The affected-row limit still
-     * applies, and a missing WHERE or a plain non-key condition is still refused.
-     */
-    private static long executeUpdate(Statement s, Classification c) throws SQLException {
-        try {
-            return s.executeLargeUpdate(c.sql(), Statement.RETURN_GENERATED_KEYS);
-        } catch (SQLException e) {
-            if (e.getErrorCode() != SAFE_UPDATES_ERROR || !ChangeShape.whereHasSubquery(c)) {
-                throw e;
-            }
-        }
-        // A separate statement, so the generated keys of the write stay readable from s.
-        try (Statement session = s.getConnection().createStatement()) {
-            session.execute("SET SESSION sql_safe_updates = 0");
-            try {
-                return s.executeLargeUpdate(c.sql(), Statement.RETURN_GENERATED_KEYS);
-            } finally {
-                session.execute("SET SESSION sql_safe_updates = 1");
-            }
-        }
-    }
-
     /** Runs a classified DDL statement and returns the server's warnings, if any. */
     public List<String> ddl(ProfileRuntime runtime, Classification c) throws SQLException, ConnectionUnavailableException {
         ConnectionProfile profile = runtime.profile();
@@ -279,36 +249,6 @@ public final class QueryExecutor {
                     warnings.add(ErrorMessages.scrub(w.getMessage(), w.getErrorCode(), profile));
                 }
                 return warnings;
-            }
-        }
-    }
-
-    /**
-     * Writes and dry runs depend on ROLLBACK, which non-transactional engines such as MyISAM
-     * ignore. Refuse those targets instead of reporting a rollback that did not happen.
-     */
-    private static void requireTransactionalTargets(Connection connection, ConnectionProfile profile, Classification c)
-            throws SQLException, SqlRejectedException {
-        String sql = "SELECT TABLE_TYPE, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
-        for (TableRef target : c.targets()) {
-            String schema = target.schemaOr(profile.database());
-            if (schema == null) {
-                continue;
-            }
-            try (PreparedStatement ps = connection.prepareStatement(sql)) {
-                ps.setString(1, schema);
-                ps.setString(2, target.name());
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next() && "BASE TABLE".equals(rs.getString(1))) {
-                        String engine = rs.getString(2);
-                        if (engine != null && !TRANSACTIONAL_ENGINES.contains(engine.toLowerCase(Locale.ROOT))) {
-                            throw new SqlRejectedException("Table " + new TableRef(schema, target.name()) + " uses the "
-                                    + engine + " engine, which cannot roll back, so the affected-row limit and dry_run "
-                                    + "cannot be enforced. This server does not write to such tables (a rule of this server, not a MySQL "
-                                    + "permission).");
-                        }
-                    }
-                }
             }
         }
     }

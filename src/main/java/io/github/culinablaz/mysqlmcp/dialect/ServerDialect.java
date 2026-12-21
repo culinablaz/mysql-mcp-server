@@ -2,10 +2,13 @@ package io.github.culinablaz.mysqlmcp.dialect;
 
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.List;
 import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.config.Limits;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 
 /**
  * A driver bound to one server it has identified ({@link DialectDriver#attach}): everything that depends on the
@@ -52,4 +55,19 @@ public interface ServerDialect {
      * {@code describe_table} and {@code search_objects}.
      */
     String indexColumnExpression();
+
+    /**
+     * Refuses a write whose targets cannot roll back (MySQL's MyISAM and other non-transactional engines):
+     * dry runs and the affected-row limit depend on ROLLBACK. Runs on the write's connection, before it starts.
+     *
+     * @param defaultSchema the profile's default schema, for unqualified targets
+     */
+    void requireRollback(Connection connection, String defaultSchema, Classification write)
+            throws SQLException, SqlRejectedException;
+
+    /**
+     * Runs an INSERT, UPDATE, DELETE or similar inside the write's transaction and returns how many rows it
+     * changed, asking for generated keys on {@code s}.
+     */
+    long executeUpdate(Statement s, Classification write) throws SQLException;
 }

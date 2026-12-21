@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
+
 
 /**
  * Finds table names from the tokens alone: the name after {@code FROM} (in a SELECT or DELETE),
@@ -173,6 +175,6 @@ final class TableScan {
             String body = t.text().substring(1, t.text().length() - 1);
             return body.replace("\"\"", "\"");
         }
-        return TableRef.unquote(t);
+        return Names.unquote(t);
     }
 }

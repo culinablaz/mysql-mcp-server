@@ -12,6 +12,10 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.culinablaz.mysqlmcp.TestProfiles;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.Tier;
 
 /**
  * {@code schemas} allowlist and {@code denyTableData}, checked against the tables a statement names, and the
@@ -20,7 +24,8 @@ import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 class DataReachTest {
 
     private final StatementClassifier classifier = new StatementClassifier();
-    private final SqlPolicy policy = new SqlPolicy(classifier, TestProfiles.builder("staging")
+    private final MySqlEngine engine = new MySqlEngine();
+    private final SqlPolicy policy = new SqlPolicy(engine, TestProfiles.builder("staging")
             .database("app")
             .access(AccessLevel.READ_WRITE)
             .schemas("app", "catalog")
@@ -120,7 +125,7 @@ class DataReachTest {
 
     @Test
     void cteNamesNeedNoSchemaWhenThereIsNoDefault() throws Exception {
-        SqlPolicy noDefault = new SqlPolicy(classifier, TestProfiles.builder("nodb").database(null).schemas("app").build());
+        SqlPolicy noDefault = new SqlPolicy(engine, TestProfiles.builder("nodb").database(null).schemas("app").build());
         assertThat(noDefault.check("WITH recent AS (SELECT * FROM app.orders) SELECT * FROM recent", Tier.READ))
                 .isNotNull();
         assertThatThrownBy(() -> noDefault.check(
@@ -130,13 +135,13 @@ class DataReachTest {
 
     @Test
     void unqualifiedTablesNeedADefaultSchemaWhenSchemasAreRestricted() {
-        SqlPolicy noDefault = new SqlPolicy(classifier, TestProfiles.builder("nodb").database(null).schemas("app").build());
+        SqlPolicy noDefault = new SqlPolicy(engine, TestProfiles.builder("nodb").database(null).schemas("app").build());
         assertThatThrownBy(() -> noDefault.check("SELECT * FROM orders", Tier.READ))
                 .hasMessageContaining("Qualify");
     }
 
     /** Tables whose structure stays visible while statements that use their rows are refused. */
-    private final SqlPolicy dataHidden = new SqlPolicy(classifier, TestProfiles.builder("structure")
+    private final SqlPolicy dataHidden = new SqlPolicy(engine, TestProfiles.builder("structure")
             .database("app")
             .access(AccessLevel.DDL)
             .denyTableData("*.payment_methods", "app.secret_*")
@@ -233,9 +238,9 @@ class DataReachTest {
     })
     void limitedReachRefusesPlacesThatHoldValues(String sql) {
         for (SqlPolicy limited : List.of(policy, dataHidden,
-                new SqlPolicy(classifier, TestProfiles.builder("deny").denyTableData("secrets").build()),
-                new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*token*").build()),
-                new SqlPolicy(classifier, TestProfiles.builder("allow").schemas("app", "mysql", "sys").build()))) {
+                new SqlPolicy(engine, TestProfiles.builder("deny").denyTableData("secrets").build()),
+                new SqlPolicy(engine, TestProfiles.builder("masked").maskColumns("*token*").build()),
+                new SqlPolicy(engine, TestProfiles.builder("allow").schemas("app", "mysql", "sys").build()))) {
             assertThatThrownBy(() -> limited.check(sql, Tier.READ)).as(sql)
                     .isInstanceOf(SqlRejectedException.class)
                     .hasMessageContaining(limited.connection());
@@ -257,8 +262,8 @@ class DataReachTest {
     })
     void limitedReachKeepsStructureTables(String sql) throws Exception {
         for (SqlPolicy limited : List.of(
-                new SqlPolicy(classifier, TestProfiles.builder("deny").denyTableData("secrets").build()),
-                new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*token*").build()))) {
+                new SqlPolicy(engine, TestProfiles.builder("deny").denyTableData("secrets").build()),
+                new SqlPolicy(engine, TestProfiles.builder("masked").maskColumns("*token*").build()))) {
             assertThat(limited.check(sql, Tier.READ)).as(sql).isNotNull();
         }
     }
@@ -280,7 +285,7 @@ class DataReachTest {
         "SHOW VARIABLES LIKE 'version%'",
     })
     void masksAloneKeepStructureShowForms(String sql) throws Exception {
-        SqlPolicy masked = new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*token*").build());
+        SqlPolicy masked = new SqlPolicy(engine, TestProfiles.builder("masked").maskColumns("*token*").build());
         assertThat(masked.check(sql, Tier.READ)).as(sql).isNotNull();
     }
 
@@ -293,7 +298,7 @@ class DataReachTest {
         "SHOW BINLOG EVENTS",
     })
     void masksRefuseShowFormsThatPrintValues(String sql) {
-        SqlPolicy masked = new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*token*").build());
+        SqlPolicy masked = new SqlPolicy(engine, TestProfiles.builder("masked").maskColumns("*token*").build());
         assertThatThrownBy(() -> masked.check(sql, Tier.READ)).as(sql)
                 .isInstanceOf(SqlRejectedException.class).hasMessageContaining("connection 'masked'");
     }
@@ -303,10 +308,10 @@ class DataReachTest {
     /** Every profile that limits reach, with {@code secret_of} and {@code fmt_price} as the server's stored functions. */
     private List<SqlPolicy> limitedWithFunctions() {
         List<SqlPolicy> limited = List.of(
-                new SqlPolicy(classifier, TestProfiles.builder("allow").access(AccessLevel.DDL).schemas("app").build()),
-                new SqlPolicy(classifier, TestProfiles.builder("deny").access(AccessLevel.DDL)
+                new SqlPolicy(engine, TestProfiles.builder("allow").access(AccessLevel.DDL).schemas("app").build()),
+                new SqlPolicy(engine, TestProfiles.builder("deny").access(AccessLevel.DDL)
                         .denyTableData("secrets").build()),
-                new SqlPolicy(classifier, TestProfiles.builder("masked").access(AccessLevel.DDL)
+                new SqlPolicy(engine, TestProfiles.builder("masked").access(AccessLevel.DDL)
                         .maskColumns("*token*").build()));
         limited.forEach(p -> p.storedFunctions(() -> Set.of("secret_of", "fmt_price")));
         return limited;
@@ -356,7 +361,7 @@ class DataReachTest {
                     .isInstanceOf(SqlRejectedException.class);
         }
         StatementKind kind = sql.startsWith("INSERT") ? StatementKind.INSERT : StatementKind.SELECT;
-        assertThat(FunctionCall.scan(SqlLexer.tokenize(sql, true), kind)).as(sql)
+        assertThat(FunctionCalls.scan(SqlLexer.tokenize(sql, true), kind)).as(sql)
                 .anyMatch(call -> call.name().equals("secret_of"));
     }
 
@@ -422,7 +427,7 @@ class DataReachTest {
     /** Without schemas, denyTableData or masks nothing is limited, so stored functions stay callable. */
     @Test
     void unlimitedProfilesCallStoredFunctions() throws Exception {
-        SqlPolicy open = new SqlPolicy(classifier, TestProfiles.readOnly("open"));
+        SqlPolicy open = new SqlPolicy(engine, TestProfiles.readOnly("open"));
         open.storedFunctions(() -> {
             throw new AssertionError("an unlimited profile does not need the function list");
         });
@@ -432,7 +437,7 @@ class DataReachTest {
     /** The list is only read for a statement with a call that could be a stored function. */
     @Test
     void anUnreadableFunctionListRefusesCallsOnly() throws Exception {
-        SqlPolicy masked = new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*token*").build());
+        SqlPolicy masked = new SqlPolicy(engine, TestProfiles.builder("masked").maskColumns("*token*").build());
         masked.storedFunctions(() -> {
             throw new SqlRejectedException("could not be read");
         });

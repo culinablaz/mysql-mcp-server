@@ -18,6 +18,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.stream.Stream;
 
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -27,11 +28,10 @@ import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Classification;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementKind;
 import io.github.culinablaz.mysqlmcp.exec.QueryExecutor;
 import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
-import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 
 /** The read path against real MySQL 8.0 and 8.4 servers. */
 @Testcontainers(disabledWithoutDocker = true)

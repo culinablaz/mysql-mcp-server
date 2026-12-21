@@ -1,17 +1,5 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
-import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
-import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
-import io.github.culinablaz.mysqlmcp.approval.SetupHost;
-import io.github.culinablaz.mysqlmcp.config.Limits;
-import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
-import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
-import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Classification;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementKind;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Tier;
-import io.github.culinablaz.mysqlmcp.exec.QueryResult;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -22,8 +10,21 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
-import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema;
+
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
+import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
+import io.github.culinablaz.mysqlmcp.config.Limits;
+import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
+import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
+import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.exec.QueryResult;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.Tier;
 
 /**
  * {@code run_query}: one read statement in a read-only transaction that is always rolled back. A read

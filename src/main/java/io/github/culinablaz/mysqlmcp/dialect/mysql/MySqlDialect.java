@@ -9,6 +9,7 @@ import static io.github.culinablaz.mysqlmcp.dialect.mysql.MySqlQuirk.ROLES_NEED_
 import static io.github.culinablaz.mysqlmcp.dialect.mysql.MySqlQuirk.STATEMENT_TIME_SECONDS;
 
 import java.sql.Connection;
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
@@ -26,6 +27,10 @@ import io.github.culinablaz.mysqlmcp.dialect.Explain;
 import io.github.culinablaz.mysqlmcp.dialect.GrantReport;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 import io.github.culinablaz.mysqlmcp.dialect.ServerIdentity;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.MySqlEngine;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
 
 /** A MySQL or MariaDB server, with the flags {@link MySqlQuirk#TABLE} sets for its version. */
 final class MySqlDialect implements ServerDialect {
@@ -158,5 +163,66 @@ final class MySqlDialect implements ServerDialect {
     public String indexColumnExpression() {
         return quirks.contains(INDEX_EXPRESSIONS) ? "COALESCE(COLUMN_NAME, CONCAT('(', EXPRESSION, ')'))"
                 : "COLUMN_NAME";
+    }
+
+    /** ER_UPDATE_WITHOUT_KEY_IN_SAFE_MODE */
+    private static final int SAFE_UPDATES_ERROR = 1175;
+    private static final Set<String> TRANSACTIONAL_ENGINES = Set.of("innodb", "ndbcluster", "ndb");
+
+    /**
+     * Writes and dry runs depend on ROLLBACK, which non-transactional engines such as MyISAM
+     * ignore. Refuse those targets instead of reporting a rollback that did not happen.
+     */
+    @Override
+    public void requireRollback(Connection connection, String defaultSchema, Classification c)
+            throws SQLException, SqlRejectedException {
+        String sql = "SELECT TABLE_TYPE, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+        for (TableRef target : c.targets()) {
+            String schema = target.schemaOr(defaultSchema);
+            if (schema == null) {
+                continue;
+            }
+            try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setString(1, schema);
+                ps.setString(2, target.name());
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (rs.next() && "BASE TABLE".equals(rs.getString(1))) {
+                        String engine = rs.getString(2);
+                        if (engine != null && !TRANSACTIONAL_ENGINES.contains(engine.toLowerCase(Locale.ROOT))) {
+                            throw new SqlRejectedException("Table " + new TableRef(schema, target.name()) + " uses the "
+                                    + engine + " engine, which cannot roll back, so the affected-row limit and dry_run "
+                                    + "cannot be enforced. This server does not write to such tables (a rule of this server, not a MySQL "
+                                    + "permission).");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Runs an INSERT, UPDATE, DELETE or REPLACE. {@code sql_safe_updates} also refuses a WHERE
+     * clause that compares the key with a subquery ({@code WHERE id IN (SELECT ...)}); such a
+     * statement is run again with it off for that one statement. The affected-row limit still
+     * applies, and a missing WHERE or a plain non-key condition is still refused.
+     */
+    @Override
+    public long executeUpdate(Statement s, Classification c) throws SQLException {
+        try {
+            return s.executeLargeUpdate(c.sql(), Statement.RETURN_GENERATED_KEYS);
+        } catch (SQLException e) {
+            if (e.getErrorCode() != SAFE_UPDATES_ERROR || !MySqlEngine.whereHasSubquery(c)) {
+                throw e;
+            }
+        }
+        // A separate statement, so the generated keys of the write stay readable from s.
+        try (Statement session = s.getConnection().createStatement()) {
+            session.execute("SET SESSION sql_safe_updates = 0");
+            try {
+                return s.executeLargeUpdate(c.sql(), Statement.RETURN_GENERATED_KEYS);
+            } finally {
+                session.execute("SET SESSION sql_safe_updates = 1");
+            }
+        }
     }
 }

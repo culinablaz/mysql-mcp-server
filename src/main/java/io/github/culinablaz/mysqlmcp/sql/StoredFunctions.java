@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
+package io.github.culinablaz.mysqlmcp.sql;
 
 import java.util.Set;
 

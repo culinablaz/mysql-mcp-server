@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
+package io.github.culinablaz.mysqlmcp.sql;
 
 import java.util.List;
 import java.util.Locale;
@@ -15,7 +15,9 @@ import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
  *
  * <p>Data reach is best effort: a view, a trigger or a procedure run with CALL can reach tables the
  * statement does not name. Stored functions are refused when the profile limits reach, since what
- * they read cannot be seen from the statement. The MySQL grants are what actually limit the account.
+ * they read cannot be seen from the statement. The account's grants are what actually limit it.
+ *
+ * <p>These rules are the same for every database; the driver's {@link SqlEngine} reads the SQL.
  */
 public final class SqlPolicy {
 
@@ -26,33 +28,7 @@ public final class SqlPolicy {
     public static final String ONLY_THE_USER = "Only the user can change them, in the setup page or the config "
             + "file; a go-ahead in chat does not.";
 
-    /** Schemas whose objects writes and DDL may never change. */
-    public static final Set<String> SYSTEM_SCHEMAS = Set.of("mysql", "sys", "information_schema", "performance_schema");
-
-    /**
-     * Schemas that can hold values copied from any table: column statistics and histograms
-     * ({@code mysql.column_stats}), recent SQL text ({@code performance_schema}) and views over both
-     * ({@code sys}). A profile that limits reach may not read them.
-     */
-    private static final Set<String> VALUE_HOLDING_SCHEMAS = Set.of("mysql", "sys", "performance_schema");
-
-    /**
-     * The {@code information_schema} tables that only describe structure. With limited reach the
-     * others are refused: some hold values (COLUMN_STATISTICS has histograms, PROCESSLIST and
-     * INNODB_TRX the SQL other sessions run, MariaDB's INNODB_LOCKS key values), and new ones appear
-     * with new server versions.
-     */
-    private static final Set<String> STRUCTURE_VIEWS = Set.of(
-            "SCHEMATA", "SCHEMATA_EXTENSIONS", "TABLES", "TABLES_EXTENSIONS", "COLUMNS", "COLUMNS_EXTENSIONS",
-            "STATISTICS", "KEY_COLUMN_USAGE", "REFERENTIAL_CONSTRAINTS", "TABLE_CONSTRAINTS",
-            "TABLE_CONSTRAINTS_EXTENSIONS", "CHECK_CONSTRAINTS", "VIEWS", "VIEW_TABLE_USAGE", "VIEW_ROUTINE_USAGE",
-            "ROUTINES", "PARAMETERS", "TRIGGERS", "EVENTS", "PARTITIONS", "ENGINES", "CHARACTER_SETS", "COLLATIONS",
-            "COLLATION_CHARACTER_SET_APPLICABILITY", "KEYWORDS", "SQL_FUNCTIONS", "PLUGINS", "TABLE_PRIVILEGES",
-            "COLUMN_PRIVILEGES", "SCHEMA_PRIVILEGES", "USER_PRIVILEGES", "ENABLED_ROLES", "APPLICABLE_ROLES",
-            "ST_GEOMETRY_COLUMNS", "ST_SPATIAL_REFERENCE_SYSTEMS", "ST_UNITS_OF_MEASURE", "GEOMETRY_COLUMNS",
-            "SPATIAL_REF_SYS");
-
-    private final StatementClassifier classifier;
+    private final SqlEngine engine;
     private final String connection;
     private final AccessLevel access;
     private final boolean allowDrop;
@@ -63,8 +39,8 @@ public final class SqlPolicy {
     private final List<GlobPattern> masks;
     private volatile StoredFunctions storedFunctions = StoredFunctions.NONE;
 
-    public SqlPolicy(StatementClassifier classifier, ConnectionProfile profile) {
-        this.classifier = classifier;
+    public SqlPolicy(SqlEngine engine, ConnectionProfile profile) {
+        this.engine = engine;
         this.connection = profile.name();
         this.access = profile.access();
         this.allowDrop = profile.allowDrop();
@@ -90,7 +66,7 @@ public final class SqlPolicy {
 
     /** Checks a statement for {@code run_query} ({@link Tier#READ}), {@code execute_write} or {@code execute_ddl}. */
     public Classification check(String sql, Tier toolTier) throws SqlRejectedException {
-        Classification c = classifier.classify(sql);
+        Classification c = engine.classify(sql);
         checkTier(c, toolTier);
         checkAccess(c);
         checkReach(c);
@@ -104,7 +80,7 @@ public final class SqlPolicy {
      * profile allows writes and {@code analyze} is off.
      */
     public Classification checkExplainable(String sql, boolean analyze) throws SqlRejectedException {
-        Classification c = classifier.classify(sql);
+        Classification c = engine.classify(sql);
         StatementKind kind = c.kind();
         if (kind == StatementKind.EXPLAIN) {
             throw new SqlRejectedException("Pass the statement without EXPLAIN; explain_query adds it.");
@@ -162,7 +138,7 @@ public final class SqlPolicy {
             return;
         }
         Classification statement = c.kind() == StatementKind.EXPLAIN && c.inner() != null ? c.inner() : c;
-        MaskedColumns.check(statement, masks, connection);
+        engine.checkMasks(statement, masks, connection);
     }
 
     /** Ends a refusal the agent can only get past by asking the user to change the connection. */
@@ -231,7 +207,7 @@ public final class SqlPolicy {
                         + connection + "' limits which schemas or tables can be used. Use search_objects or "
                         + "describe_table instead.");
             }
-            if (!masks.isEmpty() && mayShowValues(c)) {
+            if (!masks.isEmpty() && engine.mayShowValues(c)) {
                 throw new SqlRejectedException(c.label() + " is not available on connection '" + connection
                         + "': it can show values of masked columns (other sessions' SQL, lock data or replication "
                         + "errors). " + ONLY_THE_USER);
@@ -243,26 +219,10 @@ public final class SqlPolicy {
         }
         for (TableRef target : c.targets()) {
             String schema = target.schemaOr(defaultSchema);
-            if (schema != null && SYSTEM_SCHEMAS.contains(schema.toLowerCase(Locale.ROOT))) {
+            if (schema != null && engine.systemSchemas().contains(schema.toLowerCase(Locale.ROOT))) {
                 throw new SqlRejectedException("Changing objects in the system schema `" + schema + "` is not allowed.");
             }
         }
-    }
-
-    /** SHOW forms that print SQL text or row data from outside the statement; any other unknown-table statement. */
-    private static final Set<String> VALUE_SHOWING = Set.of("PROCESSLIST", "ENGINE", "REPLICA", "SLAVE", "BINLOG",
-            "RELAYLOG");
-
-    private static boolean mayShowValues(Classification c) throws SqlRejectedException {
-        if (c.kind() != StatementKind.SHOW) {
-            return true;
-        }
-        for (Token t : SqlLexer.tokenize(c.sql(), true)) {
-            if (t.is(TokenType.WORD) && VALUE_SHOWING.contains(t.upper())) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private void checkTable(TableRef table, boolean readsRows) throws SqlRejectedException {
@@ -272,7 +232,7 @@ public final class SqlPolicy {
                 throw new SqlRejectedException("Qualify " + table + " with its schema: connection '" + connection
                         + "' has no default schema.");
             }
-            if (!schemas.contains(schema) && !schema.equalsIgnoreCase("information_schema")) {
+            if (!schemas.contains(schema) && !schema.equalsIgnoreCase(engine.catalogSchema())) {
                 throw new SqlRejectedException("Schema `" + schema + "` is not available on connection '" + connection
                         + "'. Available schemas: " + String.join(", ", schemas) + ".");
             }
@@ -280,15 +240,10 @@ public final class SqlPolicy {
         if (!readsRows) {
             return;
         }
-        if (schema != null && restrictsReach()) {
-            String lower = schema.toLowerCase(Locale.ROOT);
-            if (VALUE_HOLDING_SCHEMAS.contains(lower)
-                    || (lower.equals("information_schema") && !STRUCTURE_VIEWS.contains(table.name().toUpperCase(Locale.ROOT)))) {
-                throw new SqlRejectedException(new TableRef(schema, table.name()) + " is not available on connection '"
-                        + connection + "': it can hold values from tables the connection's settings block. Use "
-                        + "search_objects, describe_table or information_schema's structure tables (TABLES, COLUMNS, "
-                        + "STATISTICS and similar).");
-            }
+        if (schema != null && restrictsReach() && engine.holdsCopiedValues(schema, table.name())) {
+            throw new SqlRejectedException(new TableRef(schema, table.name()) + " is not available on connection '"
+                    + connection + "': it can hold values from tables the connection's settings block. Use "
+                    + "search_objects, describe_table or " + engine.structureTablesHint() + ".");
         }
         for (TablePattern pattern : denyTableData) {
             if (pattern.matches(schema, table.name())) {
@@ -324,10 +279,10 @@ public final class SqlPolicy {
         return false;
     }
 
-    /** Whether a schema is outside the allowlist ({@code information_schema} is always allowed). */
+    /** Whether a schema is outside the allowlist (the catalog schema is always allowed). */
     public boolean isSchemaDenied(String schema) {
         return !schemas.isEmpty() && schema != null && !schemas.contains(schema)
-                && !schema.equalsIgnoreCase("information_schema");
+                && !schema.equalsIgnoreCase(engine.catalogSchema());
     }
 
     public List<String> schemas() {
@@ -340,5 +295,10 @@ public final class SqlPolicy {
 
     public String connection() {
         return connection;
+    }
+
+    /** The driver's SQL reader this policy applies its rules on top of. */
+    public SqlEngine engine() {
+        return engine;
     }
 }

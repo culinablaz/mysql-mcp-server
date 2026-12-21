@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.Test;
 
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+
 class ClassificationTest {
 
     private final StatementClassifier classifier = new StatementClassifier();
@@ -17,13 +19,13 @@ class ClassificationTest {
 
         Classification select = classifier.classify("SELECT * FROM app.orders");
         assertThat(select.tablesKnown()).isTrue();
-        assertThat(select.tables()).containsExactly(TableRef.parse("app.orders"));
+        assertThat(select.tables()).containsExactly(Names.parse("app.orders"));
     }
 
     @Test
     void explainNamesWhatItExplains() throws Exception {
         Classification c = classifier.classify("EXPLAIN SELECT * FROM app.orders");
-        assertThat(c.tables()).containsExactly(TableRef.parse("app.orders"));
+        assertThat(c.tables()).containsExactly(Names.parse("app.orders"));
         assertThat(classifier.classify("EXPLAIN SELECT 1").tables()).isEmpty();
     }
 }

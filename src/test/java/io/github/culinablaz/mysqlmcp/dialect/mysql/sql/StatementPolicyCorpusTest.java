@@ -13,6 +13,12 @@ import org.junit.jupiter.params.provider.MethodSource;
 
 import io.github.culinablaz.mysqlmcp.TestProfiles;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.sql.Tier;
 
 /**
  * The attack corpus from the build plan, plus every bypass seen in other SQL MCP servers. Each
@@ -22,12 +28,13 @@ import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 public class StatementPolicyCorpusTest {
 
     private final StatementClassifier classifier = new StatementClassifier();
-    private final SqlPolicy readOnly = new SqlPolicy(classifier, TestProfiles.readOnly("ro"));
-    private final SqlPolicy readWrite = new SqlPolicy(classifier,
+    private final MySqlEngine engine = new MySqlEngine();
+    private final SqlPolicy readOnly = new SqlPolicy(engine, TestProfiles.readOnly("ro"));
+    private final SqlPolicy readWrite = new SqlPolicy(engine,
             TestProfiles.builder("rw").access(AccessLevel.READ_WRITE).build());
-    private final SqlPolicy ddl = new SqlPolicy(classifier,
+    private final SqlPolicy ddl = new SqlPolicy(engine,
             TestProfiles.builder("ddl").access(AccessLevel.DDL).build());
-    private final SqlPolicy ddlWithDrop = new SqlPolicy(classifier,
+    private final SqlPolicy ddlWithDrop = new SqlPolicy(engine,
             TestProfiles.builder("ddl-drop").access(AccessLevel.DDL).allowDrop(true).build());
 
     static Stream<Arguments> rejectedByRunQuery() {
@@ -296,8 +303,8 @@ public class StatementPolicyCorpusTest {
     @MethodSource("withLimitedReach")
     void limitedReachClosesTheValueCopies(String sql, boolean accepted) throws Exception {
         for (SqlPolicy limited : List.of(
-                new SqlPolicy(classifier, TestProfiles.builder("blocked").denyTableData("secrets").build()),
-                new SqlPolicy(classifier, TestProfiles.builder("masked").maskColumns("*password*").build()))) {
+                new SqlPolicy(engine, TestProfiles.builder("blocked").denyTableData("secrets").build()),
+                new SqlPolicy(engine, TestProfiles.builder("masked").maskColumns("*password*").build()))) {
             if (accepted) {
                 assertThat(limited.check(sql, Tier.READ)).as(sql).isNotNull();
             } else {
@@ -382,7 +389,7 @@ public class StatementPolicyCorpusTest {
 
     @Test
     void callNeedsAllowCall() throws Exception {
-        SqlPolicy withCall = new SqlPolicy(classifier,
+        SqlPolicy withCall = new SqlPolicy(engine,
                 TestProfiles.builder("call").access(AccessLevel.READ_WRITE).allowCall(true).build());
         assertThat(withCall.check("CALL app.refresh_totals(1)", Tier.WRITE).kind()).isEqualTo(StatementKind.CALL);
     }
@@ -466,7 +473,7 @@ public class StatementPolicyCorpusTest {
     // ---------------------------------------------------------------- masked columns
 
     /** Masks a privacy review typically proposes, plus {@code email}, on a connection that may change the schema. */
-    private final SqlPolicy masked = new SqlPolicy(classifier, TestProfiles.builder("masked")
+    private final SqlPolicy masked = new SqlPolicy(engine, TestProfiles.builder("masked")
             .access(AccessLevel.DDL)
             .allowDrop(true)
             .maskColumns("*password*", "*passwd*", "pwd", "*_pwd", "pwd_*", "secret", "*_secret", "secret_*",

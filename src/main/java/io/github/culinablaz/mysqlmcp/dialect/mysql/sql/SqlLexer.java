@@ -7,6 +7,8 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+
 
 /**
  * A tokenizer that follows MySQL's own lexing rules for comments, quotes and escapes.

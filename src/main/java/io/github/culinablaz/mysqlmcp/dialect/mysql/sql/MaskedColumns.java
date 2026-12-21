@@ -6,6 +6,12 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+
 
 /**
  * Keeps masked column values out of reach. Results show a masked column as {@code ***}, which
@@ -594,6 +600,6 @@ final class MaskedColumns {
         if (t.is(TokenType.DQ_STRING)) {
             return t.text().substring(1, t.text().length() - 1).replace("\"\"", "\"");
         }
-        return TableRef.unquote(t);
+        return Names.unquote(t);
     }
 }

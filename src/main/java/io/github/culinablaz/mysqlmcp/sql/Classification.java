@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
+package io.github.culinablaz.mysqlmcp.sql;
 
 import java.util.Set;
 
@@ -42,13 +42,13 @@ public record Classification(
     }
 
     /** A statement that changes nothing and explains nothing, such as a SHOW or DESCRIBE. */
-    static Classification read(StatementKind kind, String sql, Set<TableRef> tables, Set<String> identifiers,
+    public static Classification read(StatementKind kind, String sql, Set<TableRef> tables, Set<String> identifiers,
             Set<FunctionCall> calls) {
         return new Classification(kind, sql, tables, Set.of(), identifiers, false, null, false, Set.of(), calls);
     }
 
     /** {@code EXPLAIN} of {@code inner}: it names what {@code inner} names. */
-    static Classification explain(Classification inner, String sql, boolean analyze) {
+    public static Classification explain(Classification inner, String sql, boolean analyze) {
         return new Classification(StatementKind.EXPLAIN, sql, inner.tables, Set.of(), inner.identifiers(), false, inner,
                 analyze, inner.cteNames(), inner.calls());
     }

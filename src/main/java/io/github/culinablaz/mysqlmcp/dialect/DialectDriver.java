@@ -7,7 +7,7 @@ import java.util.Properties;
 import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 
 /**
  * One family of databases (MySQL and MariaDB share one): how to connect, how to tell which server answered,

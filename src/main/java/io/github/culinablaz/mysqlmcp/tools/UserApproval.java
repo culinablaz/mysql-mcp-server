@@ -1,11 +1,8 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
-import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
-import io.github.culinablaz.mysqlmcp.approval.SetupHost;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
+import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
-import java.time.Duration;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
@@ -15,10 +12,14 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+
+import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import io.modelcontextprotocol.spec.McpSchema;
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 
 /**
  * Asks the user to approve a change on a connection with {@code confirmChanges}: in the editor's own

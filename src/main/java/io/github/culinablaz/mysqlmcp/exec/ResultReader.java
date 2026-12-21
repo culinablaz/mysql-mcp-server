@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.GlobPattern;
+import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 
 /**
  * Reads a result set into JSON-friendly values within the row, cell and size limits.

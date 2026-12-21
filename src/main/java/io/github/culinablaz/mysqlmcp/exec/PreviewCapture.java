@@ -18,8 +18,8 @@ import org.slf4j.LoggerFactory;
 
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.Limits;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.ChangeShape;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.GlobPattern;
+import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
+import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 
 /**
  * Collects a {@link ChangePreview} around a trial run of a write, on the write's own connection and

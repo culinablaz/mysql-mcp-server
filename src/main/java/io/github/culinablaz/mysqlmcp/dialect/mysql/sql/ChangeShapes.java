@@ -3,54 +3,50 @@ package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 import java.util.List;
 import java.util.Set;
 
+import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
 
 /**
- * Where the rows of a write are, so the user can be shown what it would change before it runs.
- *
- * <p>For a single-table UPDATE or DELETE, {@link #rowsSql} selects the rows the statement would
- * touch. It is cut from the statement's own text (its WITH clause, table reference, WHERE, ORDER BY
- * and LIMIT), not rebuilt from a parse tree, so the condition is exactly the one the server runs.
- * Multi-table forms, REPLACE, {@code INSERT ... ON DUPLICATE KEY UPDATE} and CALL get
- * {@link Kind#OTHER}: their rows are not shown, only how many change.
- *
- * @param kind what the statement does to rows
- * @param target the one table it changes, or {@code null} for {@link Kind#OTHER}
- * @param rowsSql for UPDATE and DELETE, a SELECT of the rows it would touch; otherwise {@code null}
+ * Cuts the {@link ChangeShape} of a MySQL write from its tokens: for a single-table UPDATE or
+ * DELETE, its WITH clause, table reference, WHERE, ORDER BY and LIMIT. Multi-table forms, REPLACE,
+ * {@code INSERT ... ON DUPLICATE KEY UPDATE} and CALL get {@link ChangeShape.Kind#OTHER}.
  */
-public record ChangeShape(Kind kind, TableRef target, String rowsSql) {
+final class ChangeShapes {
 
-    /** What a write does to rows, as far as a preview can show it. */
-    public enum Kind { UPDATE, DELETE, INSERT, OTHER }
+    private ChangeShapes() {
+    }
 
-    private static final ChangeShape OTHER = new ChangeShape(Kind.OTHER, null, null);
     private static final Set<String> UPDATE_MODIFIERS = Set.of("LOW_PRIORITY", "IGNORE");
     private static final Set<String> DELETE_MODIFIERS = Set.of("LOW_PRIORITY", "QUICK", "IGNORE");
     private static final Set<String> TAIL_START = Set.of("WHERE", "ORDER", "LIMIT");
     private static final Set<String> MULTI_TABLE = Set.of("JOIN", "STRAIGHT_JOIN", "USING");
 
     /** Works out the shape of a classified INSERT, REPLACE, UPDATE, DELETE or CALL. */
-    public static ChangeShape of(Classification c) {
+    static ChangeShape of(Classification c) {
         if (c.targets().size() != 1) {
-            return OTHER;
+            return ChangeShape.OTHER;
         }
         TableRef target = c.targets().iterator().next();
         List<Token> tokens;
         try {
             tokens = SqlLexer.tokenize(c.sql(), true);
         } catch (SqlRejectedException e) {
-            return OTHER;
+            return ChangeShape.OTHER;
         }
         String sql = c.sql();
         int verb = firstAtDepthZero(tokens, 0, Set.of("INSERT", "REPLACE", "UPDATE", "DELETE"));
         if (verb < 0) {
-            return OTHER;
+            return ChangeShape.OTHER;
         }
         String prefix = sql.substring(0, tokens.get(verb).start()).strip();
         return switch (c.kind()) {
-            case INSERT -> hasDuplicateKeyClause(tokens, verb) ? OTHER : new ChangeShape(Kind.INSERT, target, null);
+            case INSERT -> hasDuplicateKeyClause(tokens, verb) ? ChangeShape.OTHER : new ChangeShape(ChangeShape.Kind.INSERT, target, null);
             case UPDATE -> update(sql, tokens, verb, prefix, target);
             case DELETE -> delete(sql, tokens, verb, prefix, target);
-            default -> OTHER;
+            default -> ChangeShape.OTHER;
         };
     }
 
@@ -59,7 +55,7 @@ public record ChangeShape(Kind kind, TableRef target, String rowsSql) {
      * it, as in {@code WHERE id IN (SELECT ...)}. {@code sql_safe_updates} refuses those even when
      * the key is compared, though they cannot be the forgotten-WHERE mistake it is there to catch.
      */
-    public static boolean whereHasSubquery(Classification c) {
+    static boolean whereHasSubquery(Classification c) {
         if (c.kind() != StatementKind.UPDATE && c.kind() != StatementKind.DELETE) {
             return false;
         }
@@ -86,25 +82,25 @@ public record ChangeShape(Kind kind, TableRef target, String rowsSql) {
         int from = skipWords(tokens, verb + 1, UPDATE_MODIFIERS);
         int set = firstAtDepthZero(tokens, from, Set.of("SET"));
         if (set <= from || isMultiTable(tokens, from, set)) {
-            return OTHER;
+            return ChangeShape.OTHER;
         }
         int tail = firstAtDepthZero(tokens, set + 1, TAIL_START);
-        return new ChangeShape(Kind.UPDATE, target, select(sql, tokens, prefix, from, set, tail));
+        return new ChangeShape(ChangeShape.Kind.UPDATE, target, select(sql, tokens, prefix, from, set, tail));
     }
 
     private static ChangeShape delete(String sql, List<Token> tokens, int verb, String prefix, TableRef target) {
         int fromWord = skipWords(tokens, verb + 1, DELETE_MODIFIERS);
         if (fromWord >= tokens.size() || !tokens.get(fromWord).isWord("FROM")) {
             // DELETE t1, t2 FROM ...: the multi-table form.
-            return OTHER;
+            return ChangeShape.OTHER;
         }
         int from = fromWord + 1;
         int tail = firstAtDepthZero(tokens, from, TAIL_START);
         int tableEnd = tail >= 0 ? tail : endOfStatement(tokens, from);
         if (tableEnd <= from || isMultiTable(tokens, from, tableEnd)) {
-            return OTHER;
+            return ChangeShape.OTHER;
         }
-        return new ChangeShape(Kind.DELETE, target, select(sql, tokens, prefix, from, tableEnd, tail));
+        return new ChangeShape(ChangeShape.Kind.DELETE, target, select(sql, tokens, prefix, from, tableEnd, tail));
     }
 
     /** {@code [WITH ...] SELECT * FROM <table reference> [WHERE ...] [ORDER BY ...] [LIMIT ...]}. */
