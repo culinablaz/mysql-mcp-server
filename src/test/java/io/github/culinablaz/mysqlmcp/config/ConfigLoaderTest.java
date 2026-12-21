@@ -277,6 +277,7 @@ class ConfigLoaderTest {
         assertError("connections: {a: {host: db, user: u, denyTableData: [a.b.c]}}",
                 "connections.a.denyTableData: 'a.b.c' should look like schema.table");
         assertError("setup: {agentProposals: yes please}", "agentProposals");
+        assertError("setup: {approveIn: browser}", "approveIn");
     }
 
     @Test
@@ -288,6 +289,9 @@ class ConfigLoaderTest {
         }
         assertThat(loader.parse("setup: {agentProposals: false}", Path.of("c")).setup().agentProposals()).isFalse();
         assertThat(ServerConfig.empty(Path.of("c")).setup().agentProposals()).isTrue();
+        assertThat(ServerConfig.empty(Path.of("c")).setup().approveInEditor()).as("the window by default").isFalse();
+        assertThat(loader.parse("setup: {approveIn: editor}", Path.of("c")).setup().approveInEditor()).isTrue();
+        assertThat(loader.parse("setup: {approveIn: window}", Path.of("c")).setup().approveInEditor()).isFalse();
     }
 
     @Test

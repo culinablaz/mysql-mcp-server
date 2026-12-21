@@ -18,7 +18,9 @@ import java.util.stream.Collectors;
  * reference or tunnel command (it could send a saved password to another server, or run a command);
  * <li>higher access, DROP or CALL allowed, approval of changes or the read-only grant check off;
  * <li>more databases, fewer blocked tables or masked columns, weaker TLS, public key retrieval;
- * <li>the audit log turned off, moved, or without the SQL.
+ * <li>the audit log turned off, moved, or without the SQL;
+ * <li>approvals asked in the editor first ({@code setup.approveIn: editor}): an editor can answer its
+ * own dialog, so only the setup window proves that a person answered.
  * </ul>
  * Descriptions, limits, the default schema, {@code privacyReviewed} (it only stops a reminder) and removed
  * connections apply at once.
@@ -66,7 +68,15 @@ public final class ConfigGuard {
             waiting.add("audit log: " + (!next.audit().enabled() ? "turned off"
                     : !next.audit().logSql() ? "SQL left out" : "moved to another file"));
         }
-        ServerConfig safe = new ServerConfig(next.source(), next.defaults(), audit, next.setup(), connections);
+        SetupConfig setup = next.setup();
+        boolean editorOk = !setup.approveInEditor() || (running == null && approved == null)
+                || (running != null && running.setup().approveInEditor())
+                || (approved != null && approved.setup().approveInEditor());
+        if (!editorOk) {
+            setup = new SetupConfig(setup.agentProposals(), false);
+            waiting.add("approvals: asked in the editor first");
+        }
+        ServerConfig safe = new ServerConfig(next.source(), next.defaults(), audit, setup, connections);
         return new Result(safe, List.copyOf(waiting));
     }
 

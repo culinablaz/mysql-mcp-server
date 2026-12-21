@@ -540,6 +540,55 @@ class StdioEndToEndIT {
         }
     }
 
+    /**
+     * With {@code setup.approveIn: editor}, the editor's dialog asks even when a window could open; an
+     * editor that cannot show one falls back to the setup window.
+     */
+    @Test
+    void approvalsInTheEditorComeFirstAndFallBackToTheWindow() throws Exception {
+        MySqlServers.Server server = dockerServer();
+        if (server == null) {
+            return;
+        }
+        resetChangeItems(server);
+        Path config = writeConfig(server);
+        Files.writeString(config, "setup: {approveIn: editor}\n" + Files.readString(config));
+        Path opened = dir.resolve("opened-editor-first.txt");
+        List<McpSchema.ElicitFormRequest> asked = new java.util.concurrent.CopyOnWriteArrayList<>();
+        ServerParameters params = ServerParameters.builder(java())
+                .args("-jar", jar.toString(), "--config", config.toString())
+                .env(Map.of("BROWSER", recordingBrowser(opened).toString()))
+                .build();
+        StdioClientTransport transport = new StdioClientTransport(params, io.github.culinablaz.mysqlmcp.mcp
+                .McpServerFactory.jsonMapper());
+        transport.setStdErrorHandler(line -> { });
+        try (McpSyncClient client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(60))
+                .initializationTimeout(Duration.ofSeconds(60))
+                .capabilities(McpSchema.ClientCapabilities.builder().elicitation().build())
+                .elicitation(request -> {
+                    asked.add(request);
+                    return new McpSchema.ElicitResult(McpSchema.ElicitResult.Action.ACCEPT, Map.of());
+                }).build()) {
+            client.initialize();
+            McpSchema.CallToolResult accepted = write(client, "UPDATE e2e_items SET v = 0 WHERE id = 1");
+            assertThat(structured(accepted)).containsEntry("committed", true);
+            assertThat(asked).hasSize(1);
+            assertThat(opened).as("no window while the editor can ask").doesNotExist();
+        }
+
+        try (McpSyncClient client = client(config, Map.of("BROWSER", recordingBrowser(opened).toString()))) {
+            client.initialize();
+            java.util.concurrent.CompletableFuture<McpSchema.CallToolResult> update = java.util.concurrent
+                    .CompletableFuture.supplyAsync(() -> write(client, "UPDATE e2e_items SET v = 5 WHERE id = 2"));
+            java.util.regex.Matcher link = changeLink(opened, 1);
+            String base = "http://127.0.0.1:" + link.group(1);
+            String token = post(base + "/api/session", null, Map.of("code", link.group(2))).get("token").asString();
+            post(base + "/api/changes/" + link.group(3) + "/approve", token, Map.of());
+            assertThat(structured(update.get(30, TimeUnit.SECONDS))).containsEntry("committed", true);
+            assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 2")).isEqualTo(5);
+        }
+    }
+
     private Path writeConfig(MySqlServers.Server server) throws IOException {
         return config("""
                 connections:

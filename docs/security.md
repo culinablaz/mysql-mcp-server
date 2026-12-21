@@ -201,6 +201,18 @@ Where the question appears:
    (Claude Code does). Accept runs the change, decline stops it.
 3. Otherwise nowhere, and the change is refused. Nothing runs without an answer.
 
+To answer in your editor instead, set `setup.approveIn: editor` (on the setup page: *Approve changes in
+my editor*). The editor's dialog then asks first, and the setup window opens only when the editor cannot
+ask. Editors differ (December 2026): Claude Code, the Cursor editor, VS Code with Copilot (while the agent
+is in a turn), Copilot CLI and Codex 0.129 or later show the dialog. Claude Desktop does not, so the
+window opens. The `cursor-agent` CLI says it can but declines every dialog unseen, so each change comes
+back rejected; Codex does the same when its approval policy is `never`.
+
+The window is the default because it is the only answer the server can be sure came from you. An editor
+can be set to answer its own dialogs: Claude Code hooks can accept one, and autopilot modes may handle
+them. So turning `approveIn: editor` on counts as giving the agent more: an edit to the config file made
+outside the setup page waits for your confirmation there, and an agent proposal cannot set it.
+
 The agent never gets the window's link and cannot answer the editor's dialog, so it cannot approve
 its own change. It gets your answer and message. A change waits up to 5 minutes, and one change waits
 at a time. If the editor stops waiting first (you pressed Esc, or the editor's tool timeout ran out),

@@ -5,6 +5,14 @@ does, it says so here.
 
 ## Unreleased
 
+### Added
+
+- `setup.approveIn: editor` (on the setup page: *Approve changes in my editor*) asks for your approval of
+  changes and longer runs in your editor's own dialog first, with the setup window as the fallback when
+  the editor cannot ask. The window stays the default, since an editor can be set to answer its own
+  dialogs; turning this on from outside the setup page waits for your confirmation there. See
+  [docs/security.md](docs/security.md).
+
 ## 0.3.0 - 2026-12-21
 
 ### Security

@@ -30,6 +30,7 @@ import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
+import io.github.culinablaz.mysqlmcp.config.SetupConfig;
 import io.github.culinablaz.mysqlmcp.config.ServerConfig;
 import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup;
 
@@ -133,6 +134,8 @@ final class UiApi {
         out.put("connections", connections);
         out.put("client", client.describe());
         out.put("agentProposals", !Boolean.FALSE.equals(doc.section("setup").get("agentProposals")));
+        out.put("approveIn", SetupConfig.EDITOR.equals(doc.section("setup").get(ConfigKeys.APPROVE_IN))
+                ? SetupConfig.EDITOR : SetupConfig.WINDOW);
         Proposals.Pending p = proposals == null ? null : proposals.current();
         if (p != null) {
             Map<String, Object> proposal = new LinkedHashMap<>();
@@ -550,13 +553,25 @@ final class UiApi {
         }
         audit.put("logSql", !Boolean.FALSE.equals(auditIn.get("logSql")));
         root.put("audit", audit);
-        if (body.containsKey("agentProposals")) {
+        if (body.containsKey("agentProposals") || body.containsKey(ConfigKeys.APPROVE_IN)) {
             Map<String, Object> setup = new LinkedHashMap<>(asMap(root.get("setup")));
-            // On by default, so only "off" is written down.
-            if (Boolean.FALSE.equals(body.get("agentProposals"))) {
-                setup.put("agentProposals", false);
-            } else {
-                setup.remove("agentProposals");
+            // Only what differs from the default is written down.
+            if (body.containsKey("agentProposals")) {
+                if (Boolean.FALSE.equals(body.get("agentProposals"))) {
+                    setup.put("agentProposals", false);
+                } else {
+                    setup.remove("agentProposals");
+                }
+            }
+            if (body.containsKey(ConfigKeys.APPROVE_IN)) {
+                Object where = body.get(ConfigKeys.APPROVE_IN);
+                if (SetupConfig.EDITOR.equals(where)) {
+                    setup.put(ConfigKeys.APPROVE_IN, SetupConfig.EDITOR);
+                } else if (where == null || SetupConfig.WINDOW.equals(where)) {
+                    setup.remove(ConfigKeys.APPROVE_IN);
+                } else {
+                    throw new ApiException(400, "approveIn must be window or editor.");
+                }
             }
             if (setup.isEmpty()) {
                 root.remove("setup");

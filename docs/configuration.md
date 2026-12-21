@@ -28,7 +28,7 @@ tools. So the server only takes such an edit as it is when it gives the agent le
 - **Waits for you:** a new connection; another host, port, tunnel command, user or password reference;
   higher `access`; `allowDrop` or `allowCall` on; `confirmChanges` or `requireReadOnlyGrants` off;
   more `schemas`; fewer `denyTableData` or `maskColumns`; weaker `sslMode`;
-  `allowPublicKeyRetrieval` on; the audit log off, moved or without SQL.
+  `allowPublicKeyRetrieval` on; the audit log off, moved or without SQL; `setup.approveIn: editor`.
 
 Until you answer, the connection keeps its earlier settings (a new one is not loaded, and its `cmd:`
 password does not run). The setup page lists the waiting changes at the top, with **Apply them** and
@@ -56,6 +56,7 @@ audit:
   logSql: true
 setup:
   agentProposals: true      # the agent may propose connections for you to approve (false hides it)
+  approveIn: window         # where changes ask for your approval first: window (setup page) or editor
 connections:
   local:
     description: Local dev database (docker)

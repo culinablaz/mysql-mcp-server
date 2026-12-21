@@ -573,6 +573,7 @@ function renderSettings() {
   $('#s-logSql').checked = !!state.audit.logSql;
   $('#s-auditFile').value = state.audit.file || '';
   $('#s-agentProposals').checked = !!state.agentProposals;
+  $('#s-approveInEditor').checked = state.approveIn === 'editor';
 }
 
 async function saveSettings() {
@@ -590,6 +591,7 @@ async function saveSettings() {
       defaults,
       audit: { enabled: $('#s-auditEnabled').checked, logSql: $('#s-logSql').checked, file: $('#s-auditFile').value },
       agentProposals: $('#s-agentProposals').checked,
+      approveIn: $('#s-approveInEditor').checked ? 'editor' : 'window',
     });
     savedMessage('Settings saved.', r);
     await refresh();

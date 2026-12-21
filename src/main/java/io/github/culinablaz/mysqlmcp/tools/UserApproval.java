@@ -12,8 +12,10 @@ import io.modelcontextprotocol.spec.McpSchema;
 /**
  * Asks the user to approve a change on a connection with {@code confirmChanges}: in the setup page,
  * which shows what the change would do; failing that, in the editor's own dialog (an MCP form
- * elicitation); failing both, the change is refused. The agent cannot answer either: the page's
- * link never reaches it, and the editor shows its dialog to the user.
+ * elicitation); failing both, the change is refused. With {@code setup.approveIn: editor} the editor's
+ * dialog comes first and the page is the fallback. The agent cannot answer the page: its link never
+ * reaches it. The editor shows its dialog to the user, though an editor can be set to answer it itself
+ * (hooks, autopilot modes), which is why the page is the default.
  */
 final class UserApproval {
 
@@ -37,14 +39,25 @@ final class UserApproval {
     }
 
     static Outcome ask(ToolContext context, AbstractTool.Invocation call, SetupHost.Change change) {
+        SetupHost setup = context.setup();
+        if (setup.approvesInEditor()) {
+            Outcome o = askInEditor(call, change);
+            if (o.status() != ChangeStatus.UNAVAILABLE) {
+                return unlessWithdrawn(setup, call, o);
+            }
+        }
         try {
-            SetupHost.Approval a = context.setup().confirmChange(change, call::progress);
+            SetupHost.Approval a = setup.confirmChange(change, call::progress);
             return new Outcome(a.status(), a.note());
         } catch (SetupHost.UnavailableException e) {
-            Outcome o = askInEditor(call, change);
-            // Accepted after the client stopped waiting for the call: nobody would see the result.
-            return o.approved() && context.setup().withdrawn(call.callKey()) ? new Outcome(ChangeStatus.EXPIRED, null) : o;
+            return setup.approvesInEditor() ? new Outcome(ChangeStatus.UNAVAILABLE, null)
+                    : unlessWithdrawn(setup, call, askInEditor(call, change));
         }
+    }
+
+    /** Accepted after the client stopped waiting for the call: nobody would see the result, so it does not run. */
+    private static Outcome unlessWithdrawn(SetupHost setup, AbstractTool.Invocation call, Outcome o) {
+        return o.approved() && setup.withdrawn(call.callKey()) ? new Outcome(ChangeStatus.EXPIRED, null) : o;
     }
 
     private static Outcome askInEditor(AbstractTool.Invocation call, SetupHost.Change change) {
