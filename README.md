@@ -33,16 +33,26 @@ it, to change data. The server keeps the logins and checks every statement befor
 You need a MySQL or MariaDB database and an account to log in with. It is safest to give the agent its
 own account with only the grants it needs.
 
-1. **Install it.** It brings its own Java, so there is nothing else to install.
+1. **Install it.** Pick **one** of these three options. A and B bring their own Java, so there is
+   nothing else to install.
 
-   With [Homebrew](https://brew.sh) (macOS and Linux):
+   | Option | Use it if |
+   | --- | --- |
+   | **A. Homebrew** (recommended) | You are on macOS or Linux and have [Homebrew](https://brew.sh) |
+   | **B. Download a bundle** | You are on Windows, or on macOS or Linux without Homebrew |
+   | **C. Plain jar** | You already run Java 25 or newer and want to use it |
+
+   **Option A. Homebrew.** Run:
 
    ```bash
    brew install culinablaz/tap/mysql-mcp-server
    ```
 
-   Without Homebrew, or on Windows, download the bundle for your system from the
-   [latest release](https://github.com/culinablaz/mysql-mcp-server/releases/latest):
+   That's all; go to step 2.
+
+   **Option B. Download a bundle.** From the
+   [latest release](https://github.com/culinablaz/mysql-mcp-server/releases/latest), download the
+   one file for your system:
 
    | System | File |
    | --- | --- |
@@ -52,23 +62,25 @@ own account with only the grants it needs.
    | Linux, arm64 | `mysql-mcp-server-<version>-linux-arm64.tar.gz` |
    | Windows, x64 | `mysql-mcp-server-<version>-windows-x64.zip` |
 
-   Unpack it somewhere it can stay, such as `~/tools`: your editors will start it from there. The
-   command is `bin/mysql-mcp-server` inside the unpacked folder (`bin\mysql-mcp-server.cmd` on Windows).
-   If macOS refuses to run it, clear the download mark with
-   `xattr -dr com.apple.quarantine <unpacked folder>`.
+   Unpack it into a folder where it can stay, such as `~/tools`: your editors will start it from
+   there, so don't leave it in Downloads. On macOS, if the system refuses to run it, clear the download
+   mark with `xattr -dr com.apple.quarantine <unpacked folder>`.
 
-   If you would rather use your own Java (25 or newer), the release also has the plain
-   `mysql-mcp-server-<version>.jar`. To build from source, see [CONTRIBUTING.md](CONTRIBUTING.md).
+   **Option C. Plain jar.** From the same release, download `mysql-mcp-server-<version>.jar` and keep
+   it in a folder where it can stay. It needs Java 25 or newer on your `PATH`.
 
-2. **Open the setup page.** In a terminal, run:
+   To build from source instead, see [CONTRIBUTING.md](CONTRIBUTING.md).
 
-   ```bash
-   mysql-mcp-server
-   ```
+2. **Open the setup page.** In a terminal, run the command for the option you picked in step 1:
 
-   With a downloaded bundle, run it by its full path, for example
-   `~/tools/mysql-mcp-server-<version>-macos-arm64/bin/mysql-mcp-server`. A small window opens; the
-   command ends when you close it.
+   | You installed with | Run |
+   | --- | --- |
+   | A. Homebrew | `mysql-mcp-server` |
+   | B. Bundle, macOS or Linux | `<unpacked folder>/bin/mysql-mcp-server`, for example `~/tools/mysql-mcp-server-<version>-macos-arm64/bin/mysql-mcp-server` |
+   | B. Bundle, Windows | `<unpacked folder>\bin\mysql-mcp-server.cmd` |
+   | C. Plain jar | `java -jar <path to>/mysql-mcp-server-<version>.jar setup` |
+
+   A small window opens; the command ends when you close it.
 
 3. **Add a connection.** Click **Add connection** and go through the four steps:
    - **Connect:** host, port, user and password. Click **Test** to check that it works.
@@ -85,8 +97,8 @@ own account with only the grants it needs.
    connection is masked or blocked, the agent offers to review its schema for columns that may hold
    secrets, and proposes what to protect.
 
-Running `mysql-mcp-server` in a terminal opens the setup page. Your editors run
-`mysql-mcp-server serve`, which is the MCP server itself; you never need to run that yourself.
+The command from step 2 opens the setup page. Your editors run the same command with `serve`, which
+is the MCP server itself; step 4 sets that up, so you never need to run it yourself.
 
 ## Approving changes
 
@@ -120,8 +132,8 @@ longer one. Details in [docs/security.md](docs/security.md#approving-changes).
 
 ## Coming back later
 
-- **Add or change a connection:** ask your agent to *open the MySQL setup*, or run
-  `mysql-mcp-server` again (the exact command is shown when you hover *this command* at the bottom of
+- **Add or change a connection:** ask your agent to *open the MySQL setup*, or run the
+  command from step 2 of the quick start again (the exact command is shown when you hover *this command* at the bottom of
   the setup page's sidebar). Saved changes reach your editors within seconds, with no restart.
 - **Use another editor:** open the setup page and click **Add** next to it. All your editors share
   the same connections.
@@ -129,9 +141,12 @@ longer one. Details in [docs/security.md](docs/security.md#approving-changes).
   db-proxy, user dev-user-1"). It suggests the connection, tunnel included, and the setup page opens
   with that suggestion. Nothing is saved until you check it, type the password and click **Save**. To
   turn this off, switch off *Connection proposals* under **Settings**.
-- **Upgrading:** with Homebrew, run `brew upgrade mysql-mcp-server`; your editors keep working because
-  the command's path stays the same. With a downloaded bundle or jar, unpack the new version, open its
-  setup page, and click **Update** next to each editor under **Editors**.
+- **Upgrading:** depends on how you installed in step 1.
+  - **A. Homebrew:** run `brew upgrade mysql-mcp-server`. Nothing else: your editors keep working,
+    because the command's path stays the same.
+  - **B. Bundle** or **C. Plain jar:** download and unpack the new version, open the setup page from it
+    (step 2), and under **Editors** click **Update** next to each editor. Then you can delete the old
+    version.
 
 ## What the agent gets
 
