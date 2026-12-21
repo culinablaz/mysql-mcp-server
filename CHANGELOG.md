@@ -5,6 +5,20 @@ does, it says so here.
 
 ## Unreleased
 
+## 0.3.0 - 2026-12-21
+
+### Security
+
+- A connection that blocks tables, masks columns or limits `schemas` now refuses calls to stored
+  functions, which could read a blocked table without the statement naming it
+  (`SELECT app.get_token(42)`). Built-in functions and connections without such settings are not
+  affected.
+- On a connection with masked columns, the values MySQL and MariaDB quote in their error messages
+  (`Duplicate entry '...'`, `Incorrect integer value: '...'`) are replaced by `***`. Such a message could
+  quote a masked value after a statement that never named the column.
+- On a connection with masked columns, `ALTER TABLE ... RENAME COLUMN` and `CHANGE` are refused when the
+  column's new name is no longer masked, which would have shown its values.
+
 ### Changed
 
 - The Codex entry the setup page writes now sets `tool_timeout_sec` and `startup_timeout_sec`. Codex
@@ -13,7 +27,6 @@ does, it says so here.
 - The server instructions lead with how to find and query tables, so clients that read only their start
   (Codex reads 512 characters) get the important part. Refusals that only a connection setting can lift
   now say that the user changes it in the setup page, and a few others say what to write instead.
-
 - Connections take an optional `type` (default `mysql`; `mariadb` means the same). Nothing changes for
   existing configs. Inside, everything that differs between databases and versions now goes through one
   driver per database family and a table of version quirks, the groundwork for other databases. On MySQL
@@ -29,6 +42,13 @@ does, it says so here.
 - The setup page stops when you close its window, a few seconds later, for `--ui` and for the page the
   agent opens. Before, it ran until you clicked Close or for 30 minutes. A change or proposal still waiting
   for your answer when you close the window does not run, and the agent is told nobody answered.
+
+## 0.2.1 - 2026-12-20
+
+The first release with downloads since 0.1.0; the 0.2.0 tag was never published.
+
+### Changed
+
 - **No Java to install.** Each release now has a bundle per system (macOS and Linux on arm64 and x64,
   Windows x64) that carries its own trimmed Java runtime. The Homebrew formula installs that bundle and has
   no dependencies, where it used to pull in `openjdk@21` and 27 libraries with it. After `brew upgrade`,
@@ -46,18 +66,6 @@ does, it says so here.
 
 - `SECURITY.md` and the security design page say plainly that the database account's grants are the
   access control and the server's checks are a safeguard on top.
-
-### Security
-
-- A connection that blocks tables, masks columns or limits `schemas` now refuses calls to stored
-  functions, which could read a blocked table without the statement naming it
-  (`SELECT app.get_token(42)`). Built-in functions and connections without such settings are not
-  affected.
-- On a connection with masked columns, the values MySQL and MariaDB quote in their error messages
-  (`Duplicate entry '...'`, `Incorrect integer value: '...'`) are replaced by `***`. Such a message could
-  quote a masked value after a statement that never named the column.
-- On a connection with masked columns, `ALTER TABLE ... RENAME COLUMN` and `CHANGE` are refused when the
-  column's new name is no longer masked, which would have shown its values.
 
 ### Added
 
