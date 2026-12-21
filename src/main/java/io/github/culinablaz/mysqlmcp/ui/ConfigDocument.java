@@ -2,6 +2,7 @@ package io.github.culinablaz.mysqlmcp.ui;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -10,6 +11,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import io.github.culinablaz.mysqlmcp.config.ConfigApproval;
 import io.github.culinablaz.mysqlmcp.config.ConfigException;
@@ -73,7 +75,7 @@ final class ConfigDocument {
         } catch (IOException e) {
             text = "";
         }
-        if (!java.util.Objects.equals(text, loadedText)) {
+        if (!Objects.equals(text, loadedText)) {
             read();
         }
     }
@@ -186,7 +188,7 @@ final class ConfigDocument {
         }
         try {
             Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+        } catch (AtomicMoveNotSupportedException e) {
             Files.move(tmp, path, StandardCopyOption.REPLACE_EXISTING);
         }
     }

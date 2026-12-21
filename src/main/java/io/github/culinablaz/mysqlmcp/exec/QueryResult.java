@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Rows from a read.
@@ -68,7 +69,7 @@ public record QueryResult(List<ColumnInfo> columns, List<List<Object>> rows, boo
         return notes;
     }
 
-    private static final java.util.regex.Pattern SIMPLE_NAME = java.util.regex.Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
+    private static final Pattern SIMPLE_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_$]*");
 
     /** The result as a map shaped as {@code {columns, rows, truncated, rowCount, elapsedMs}}. */
     public Map<String, Object> toStructured() {

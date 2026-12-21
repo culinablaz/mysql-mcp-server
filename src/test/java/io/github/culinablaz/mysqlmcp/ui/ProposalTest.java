@@ -101,7 +101,7 @@ class ProposalTest {
         api.saveConnection("reporting", save);
 
         assertThat(p.decision().getNow(null))
-                .isEqualTo(new Proposals.Decision("approved", "reporting", "read-only", null));
+                .isEqualTo(new Proposals.Decision(Proposals.Decision.Status.APPROVED, "reporting", "read-only", null));
         assertThat(shownProposal()).isNull();
         assertThat(saves.get()).isEqualTo(1);
         assertThat(Files.readString(config)).contains("reporting:").contains("replica.internal");
@@ -123,7 +123,7 @@ class ProposalTest {
 
         save.put("confirmEscalation", true);
         api.saveConnection("staging", save);
-        assertThat(p.decision().getNow(null).status()).isEqualTo("approved");
+        assertThat(p.decision().getNow(null).status()).isEqualTo(Proposals.Decision.Status.APPROVED);
         assertThat(p.decision().getNow(null).access()).isEqualTo("read-write");
     }
 
@@ -281,7 +281,7 @@ class ProposalTest {
         assertThatThrownBy(() -> api.saveConnection("staging", save)).hasMessageContaining("Tick the box");
         save.put("confirmEscalation", true);
         api.saveConnection("staging", save);
-        assertThat(p.decision().getNow(null).status()).isEqualTo("approved");
+        assertThat(p.decision().getNow(null).status()).isEqualTo(Proposals.Decision.Status.APPROVED);
         String yaml = Files.readString(config);
         assertThat(yaml).contains("tunnel: \"" + K8S + "\"").doesNotContain("db.internal");
     }
@@ -354,7 +354,7 @@ class ProposalTest {
 
         api.rejectProposal(p.id());
 
-        assertThat(p.decision().getNow(null).status()).isEqualTo("rejected");
+        assertThat(p.decision().getNow(null).status()).isEqualTo(Proposals.Decision.Status.REJECTED);
         assertThat(shownProposal()).isNull();
         assertThatThrownBy(() -> api.rejectProposal(p.id())).hasMessageContaining("no longer open");
     }
@@ -364,7 +364,7 @@ class ProposalTest {
         Proposals.Pending first = api.propose("a", "why", Map.of("host", "h", "user", "u"));
         Proposals.Pending second = api.propose("b", "why", Map.of("host", "h", "user", "u"));
 
-        assertThat(first.decision().getNow(null).status()).isEqualTo("replaced");
+        assertThat(first.decision().getNow(null).status()).isEqualTo(Proposals.Decision.Status.REPLACED);
         assertThat(shownProposal()).containsEntry("id", second.id());
         Map<String, Object> save = body(form("a", "h", "u"), "none", "", null);
         save.put("proposal", first.id());
@@ -438,7 +438,7 @@ class ProposalTest {
 
         // A connection added by hand gives the agent more, so the page saves only once the user applied it.
         assertThatThrownBy(() -> api.saveConnection("other", body(form("other", "o.internal", "o"), "none", "", null)))
-                .isInstanceOf(UiApi.ApiException.class);
+                .isInstanceOf(ApiException.class);
         UiApiTest.confirmEdits(api);
         api.saveConnection("other", body(form("other", "o.internal", "o"), "none", "", null));
         assertThat(Files.readString(config)).contains("manual:", "m.internal", "other:");

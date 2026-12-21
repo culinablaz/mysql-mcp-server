@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
@@ -63,9 +64,9 @@ public final class ExecuteDdlTool extends AbstractTool {
                     call.callKey());
             approval = UserApproval.ask(context, call, change);
             if (!approval.approved()) {
-                call.statementType = c.label() + " (" + approval.status() + ")";
+                call.statementType = c.label() + " (" + approval.status().wireName() + ")";
                 String message = UserApproval.refusal(approval, runtime.name());
-                if (approval.status().equals("busy") || approval.status().equals("unavailable")) {
+                if (approval.status() == ChangeStatus.BUSY || approval.status() == ChangeStatus.UNAVAILABLE) {
                     return error(message);
                 }
                 Map<String, Object> structured = new LinkedHashMap<>();

@@ -118,11 +118,12 @@ binds it as a `ServerDialect`, with the flags its quirk table sets for that vers
 - **The agent never gets the setup page's link** (nor the launch code, nor the session token): `SetupService` hands
   it to the browser only, and never logs it. Otherwise the agent could approve its own proposals.
 - **A saved password only goes to the address it was saved for.** When host, port or user change, saving and testing
-  need the password typed again (`UiApi.addressChanged`). Do not add a way around this for proposals.
+  need the password typed again (`ProfileForm.addressChanged`). Do not add a way around this for proposals.
 - **Config edits made outside the setup page never widen access unseen.** `ConfigGuard` decides what of a file
   the user did not confirm may run; only the setup page confirms (`ConfigApproval`). A new setting that can give
-  the agent more goes into `ConfigGuard.widening`, with cases in `ConfigGuardTest`.
-- **Proposals never carry secrets or access beyond the form's fields** (`ProposeConnectionTool`, `UiApi.propose`).
+  the agent more goes into `ConfigGuard.widenings`, with cases in `ConfigGuardTest`. That one rule also flags
+  the agent's proposals (`ProposalReview`); do not write a second one. Config keys live in `ConfigKeys`.
+- **Proposals never carry secrets or access beyond the form's fields** (`ProposeConnectionTool`, `ConfigKeys.PROPOSABLE`, `UiApi.propose`).
   Changes that widen access are flagged and need the user's confirmation. A proposed tunnel must pass
   `TunnelCommand.checkSuggested`, is always flagged, and runs (Test or Save) only after the user's tick.
 - **The privacy review never reads rows.** `PrivacyReview` steps use names, types and comments only; its findings

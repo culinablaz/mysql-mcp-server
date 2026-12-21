@@ -1,6 +1,7 @@
 package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -109,12 +110,10 @@ public final class StatementClassifier {
         Set<String> identifiers = identifiers(tokens);
         Set<FunctionCall> calls = FunctionCall.scan(tokens, kind);
         if (kind == StatementKind.SHOW) {
-            return new Classification(kind, executable, ShowAnalyzer.tables(tokens), Set.of(), identifiers,
-                    false, null, false, Set.of(), calls);
+            return Classification.read(kind, executable, ShowAnalyzer.tables(tokens), identifiers, calls);
         }
         if (kind == StatementKind.DESCRIBE) {
-            return new Classification(kind, executable, describedTable(tokens), Set.of(), identifiers,
-                    false, null, false, Set.of(), calls);
+            return Classification.read(kind, executable, describedTable(tokens), identifiers, calls);
         }
         return classifyWithParser(executable, tokens, kind, identifiers, calls);
     }
@@ -587,8 +586,7 @@ public final class StatementClassifier {
             throw new SqlRejectedException("run_query can EXPLAIN SELECT, TABLE and VALUES statements. To see the plan "
                     + "of " + inner.label() + ", use explain_query.");
         }
-        return new Classification(StatementKind.EXPLAIN, executable, inner.tables(), Set.of(), inner.identifiers(),
-                false, inner, analyze, inner.cteNames(), inner.calls());
+        return Classification.explain(inner, executable, analyze);
     }
 
     // ---------------------------------------------------------------- JSqlParser
@@ -666,7 +664,7 @@ public final class StatementClassifier {
         try {
             return parse(placeholderSql(tokens));
         } catch (SqlRejectedException e) {
-            Set<Integer> quoted = new java.util.HashSet<>();
+            Set<Integer> quoted = new HashSet<>();
             for (int i = 0; i < tokens.size(); i++) {
                 if (readsAsName(tokens, i)) {
                     quoted.add(i);
@@ -848,7 +846,7 @@ public final class StatementClassifier {
         }
         Set<TableRef> all = new LinkedHashSet<>(parsed);
         for (TableRef ref : scan.tables()) {
-            if (ref.schema() == null && scan.cteNames().contains(ref.name().toLowerCase(java.util.Locale.ROOT))) {
+            if (ref.schema() == null && scan.cteNames().contains(ref.name().toLowerCase(Locale.ROOT))) {
                 continue;
             }
             all.add(ref);

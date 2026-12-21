@@ -4,7 +4,12 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -14,6 +19,7 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.PrivacyReview;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
@@ -44,7 +50,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
     private final Proposals proposals = new Proposals();
     private final ChangeApprovals changes = new ChangeApprovals();
     /** Progress tokens of recent calls the client stopped waiting for. */
-    private final java.util.Set<String> withdrawn = java.util.Collections.newSetFromMap(new java.util.LinkedHashMap<>() {
+    private final Set<String> withdrawn = Collections.newSetFromMap(new LinkedHashMap<>() {
         @Override
         protected boolean removeEldestEntry(Map.Entry<String, Boolean> eldest) {
             return size() > 64;
@@ -132,7 +138,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
             throw new UnavailableException("Proposals are turned off. Call open_setup instead.");
         }
         Proposals.Pending open = proposals.current();
-        if (open != null && open.created().plus(REOPEN_AFTER).isAfter(java.time.Instant.now())) {
+        if (open != null && open.created().plus(REOPEN_AFTER).isAfter(Instant.now())) {
             // Each proposal opens a tab; do not let a looping agent open one after another.
             throw new UnavailableException("A proposal was opened a moment ago and is waiting for the user. Wait for "
                     + "the answer before proposing again.");
@@ -140,11 +146,11 @@ public final class SetupService implements SetupHost, AutoCloseable {
         Proposals.Pending pending;
         try {
             pending = api().propose(proposal.name(), proposal.reason(), proposal.fields());
-        } catch (UiApi.ApiException e) {
+        } catch (ApiException e) {
             throw new InvalidArgumentException(e.getMessage());
         }
         if (!browser.open(launchUrl("proposal=" + pending.id()))) {
-            proposals.finish(pending.id(), Proposals.Decision.of("expired"));
+            proposals.finish(pending.id(), Proposals.Decision.of(Proposals.Decision.Status.EXPIRED));
             throw new UnavailableException(NO_BROWSER);
         }
         // Agents tend to call open_setup alongside; that must not open a second, empty window.
@@ -156,7 +162,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
         while (true) {
             long left = deadline - System.nanoTime();
             if (left <= 0) {
-                return new Answer("pending", null, "No answer yet. The proposal stays open in the user's browser for "
+                return new Answer(Answer.Status.PENDING, null, "No answer yet. The proposal stays open in the user's browser for "
                         + "up to " + Proposals.LIFETIME.toMinutes() + " minutes; call list_connections later to see "
                         + "whether '" + pending.name() + "' was added.");
             }
@@ -168,7 +174,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
                 progress.accept("Still waiting for the user");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                return new Answer("pending", null, "Stopped waiting; the proposal is still open in the browser.");
+                return new Answer(Answer.Status.PENDING, null, "Stopped waiting; the proposal is still open in the browser.");
             } catch (ExecutionException e) {
                 throw new IllegalStateException(e.getCause());
             }
@@ -177,12 +183,12 @@ public final class SetupService implements SetupHost, AutoCloseable {
 
     @Override
     public Approval confirmChange(Change change, Consumer<String> progress) throws UnavailableException {
-        ChangeApprovals.Pending pending = changes.add(change, java.time.Instant.now().plus(changeWait));
+        ChangeApprovals.Pending pending = changes.add(change, Instant.now().plus(changeWait));
         if (pending == null) {
-            return new Approval("busy", null);
+            return new Approval(ChangeStatus.BUSY, null);
         }
         if (!browser.open(launchUrl("change=" + pending.id()))) {
-            changes.finish(pending.id(), new ChangeApprovals.Decision("withdrawn", null));
+            changes.finish(pending.id(), ChangeApprovals.Decision.of(ChangeStatus.WITHDRAWN));
             throw new UnavailableException(NO_BROWSER);
         }
         markOpened();
@@ -197,18 +203,18 @@ public final class SetupService implements SetupHost, AutoCloseable {
                         : pending.decision().get(Math.min(left, PROGRESS_EVERY.toNanos()), TimeUnit.NANOSECONDS);
                 if (d == null) {
                     // Out of time; if the user answered at the last moment, their answer counts.
-                    changes.finish(pending.id(), new ChangeApprovals.Decision("expired", null));
+                    changes.finish(pending.id(), ChangeApprovals.Decision.of(ChangeStatus.EXPIRED));
                     d = pending.decision().join();
                 }
                 LOG.info("The user's answer to the {} on connection '{}': {}", change.statementType(),
                         change.connection(), d.status());
-                return new Approval(d.status().equals("withdrawn") ? "expired" : d.status(), d.note());
+                return new Approval(d.status().asToldToAgent(), d.note());
             } catch (TimeoutException e) {
                 progress.accept("Still waiting for the user to approve the change");
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                changes.finish(pending.id(), new ChangeApprovals.Decision("withdrawn", null));
-                return new Approval("expired", null);
+                changes.finish(pending.id(), ChangeApprovals.Decision.of(ChangeStatus.WITHDRAWN));
+                return new Approval(ChangeStatus.EXPIRED, null);
             } catch (ExecutionException e) {
                 throw new IllegalStateException(e.getCause());
             }
@@ -223,7 +229,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
             }
         }
         ChangeApprovals.Pending p = changes.waiting();
-        if (p != null && java.util.Objects.equals(p.change().callKey(), callKey)) {
+        if (p != null && Objects.equals(p.change().callKey(), callKey)) {
             LOG.info("The agent stopped waiting for the {} on connection '{}'; it will not run.",
                     p.change().statementType(), p.change().connection());
         }
@@ -239,27 +245,27 @@ public final class SetupService implements SetupHost, AutoCloseable {
 
     static Answer answer(Proposals.Pending pending, Proposals.Decision d) {
         return switch (d.status()) {
-            case "approved" -> {
+            case APPROVED -> {
                 String text = "The user approved and saved connection '" + d.connection() + "' (access: " + d.access()
                         + ").";
                 if (d.problem() != null) {
-                    yield new Answer("approved", d.connection(), text + " The server could not load it, though: "
+                    yield new Answer(Answer.Status.APPROVED, d.connection(), text + " The server could not load it, though: "
                             + d.problem() + ". The user can fix that in the setup page.");
                 }
                 if (pending.edit()) {
-                    yield new Answer("approved", d.connection(), text + " It is ready to use.");
+                    yield new Answer(Answer.Status.APPROVED, d.connection(), text + " It is ready to use.");
                 }
                 // A new connection masks nothing yet: what to mask comes from a look at its schema.
-                yield new Answer("approved", d.connection(), text + " It is ready to use. Nothing is masked on it "
+                yield new Answer(Answer.Status.APPROVED, d.connection(), text + " It is ready to use. Nothing is masked on it "
                         + "yet.\n\nNext, ask the user "
                         + "whether you should review it for columns and tables that hold secrets or personal data, from "
                         + "names and types only (no rows), and propose masks. If they agree:\n"
                         + PrivacyReview.steps(d.connection()));
             }
-            case "rejected" -> new Answer("rejected", null, "The user rejected the proposal for '" + pending.name()
+            case REJECTED -> new Answer(Answer.Status.REJECTED, null, "The user rejected the proposal for '" + pending.name()
                     + "'. Do not propose it again unless they ask.");
-            case "replaced" -> new Answer("rejected", null, "A newer proposal replaced this one.");
-            default -> new Answer("rejected", null, "The proposal expired without an answer.");
+            case REPLACED -> new Answer(Answer.Status.REJECTED, null, "A newer proposal replaced this one.");
+            case EXPIRED -> new Answer(Answer.Status.REJECTED, null, "The proposal expired without an answer.");
         };
     }
 
@@ -285,13 +291,13 @@ public final class SetupService implements SetupHost, AutoCloseable {
     /** The page stopped: a change or proposal still waiting has nobody to answer it. */
     private void pageStopped() {
         ChangeApprovals.Pending waiting = changes.waiting();
-        if (waiting != null && changes.finish(waiting.id(), new ChangeApprovals.Decision("dismissed", null))) {
+        if (waiting != null && changes.finish(waiting.id(), ChangeApprovals.Decision.of(ChangeStatus.DISMISSED))) {
             LOG.info("The setup window was closed before the {} on connection '{}' was answered; it will not run.",
                     waiting.change().statementType(), waiting.change().connection());
         }
         Proposals.Pending open = proposals.current();
         if (open != null) {
-            proposals.finish(open.id(), Proposals.Decision.of("expired"));
+            proposals.finish(open.id(), Proposals.Decision.of(Proposals.Decision.Status.EXPIRED));
         }
     }
 
@@ -304,7 +310,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
     public synchronized void close() {
         ChangeApprovals.Pending waiting = changes.waiting();
         if (waiting != null) {
-            changes.finish(waiting.id(), new ChangeApprovals.Decision("withdrawn", null));
+            changes.finish(waiting.id(), ChangeApprovals.Decision.of(ChangeStatus.WITHDRAWN));
         }
         if (server != null) {
             server.close();

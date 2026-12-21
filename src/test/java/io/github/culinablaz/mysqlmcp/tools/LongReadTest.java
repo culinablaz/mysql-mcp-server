@@ -2,6 +2,7 @@ package io.github.culinablaz.mysqlmcp.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import org.junit.jupiter.api.Test;
 
@@ -21,11 +22,11 @@ class LongReadTest {
 
     @Test
     void theAgentIsToldNotToSplitTheQuery() {
-        String rejected = UserApproval.longReadRefusal(new UserApproval.Outcome("rejected", "too busy today"));
+        String rejected = UserApproval.longReadRefusal(new UserApproval.Outcome(ChangeStatus.REJECTED, "too busy today"));
         assertThat(rejected).contains("chose not to let it run longer", "too busy today", "Do not split it",
                 "Ask the user");
-        assertThat(UserApproval.longReadRefusal(new UserApproval.Outcome("expired", null))).contains("did not answer");
-        assertThat(UserApproval.longReadRefusal(new UserApproval.Outcome("busy", null))).contains("another question");
+        assertThat(UserApproval.longReadRefusal(new UserApproval.Outcome(ChangeStatus.EXPIRED, null))).contains("did not answer");
+        assertThat(UserApproval.longReadRefusal(new UserApproval.Outcome(ChangeStatus.BUSY, null))).contains("another question");
     }
 
     @Test

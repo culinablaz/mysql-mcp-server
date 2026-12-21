@@ -13,12 +13,15 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Pattern;
@@ -96,7 +99,7 @@ public final class UiServer implements AutoCloseable {
     /** A link was handed out and no window has opened since, so the idle timeout applies, not the grace. */
     private volatile boolean awaitingWindow = true;
     private final Duration ping;
-    private final java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+    private final AtomicBoolean closed = new AtomicBoolean();
     private final Runnable onClose;
 
     private UiServer(HttpServer http, ExecutorService workers, UiApi api, Duration idleTimeout, Duration grace,
@@ -212,7 +215,7 @@ public final class UiServer implements AutoCloseable {
             out.set("Cross-Origin-Resource-Policy", "same-origin");
 
             String host = ex.getRequestHeaders().getFirst("Host");
-            if (host == null || !allowedHosts.contains(host.toLowerCase(java.util.Locale.ROOT))) {
+            if (host == null || !allowedHosts.contains(host.toLowerCase(Locale.ROOT))) {
                 sendText(ex, 403, "Forbidden: use http://127.0.0.1:" + port);
                 return;
             }
@@ -229,7 +232,7 @@ public final class UiServer implements AutoCloseable {
             }
             if (!method.equals("GET")) {
                 String type = ex.getRequestHeaders().getFirst("Content-Type");
-                if (type == null || !type.toLowerCase(java.util.Locale.ROOT).startsWith("application/json")) {
+                if (type == null || !type.toLowerCase(Locale.ROOT).startsWith("application/json")) {
                     sendJson(ex, 415, Map.of("error", "Send JSON."));
                     return;
                 }
@@ -295,7 +298,7 @@ public final class UiServer implements AutoCloseable {
                 return;
             }
             sendJson(ex, 200, result);
-        } catch (UiApi.ApiException e) {
+        } catch (ApiException e) {
             sendJson(ex, e.status, e.unconfirmed ? Map.of("error", e.getMessage(), "unconfirmed", true)
                     : Map.of("error", e.getMessage()));
         } catch (JacksonException e) {
@@ -336,7 +339,7 @@ public final class UiServer implements AutoCloseable {
         } catch (JacksonException e) {
             sendJson(ex, 400, Map.of("error", "The request was not valid JSON."));
             return;
-        } catch (UiApi.ApiException e) {
+        } catch (ApiException e) {
             sendJson(ex, e.status, Map.of("error", e.getMessage()));
             return;
         }
@@ -389,13 +392,13 @@ public final class UiServer implements AutoCloseable {
         send(ex, 200, bytes);
     }
 
-    private static Map<String, Object> body(HttpExchange ex) throws IOException, UiApi.ApiException {
+    private static Map<String, Object> body(HttpExchange ex) throws IOException, ApiException {
         byte[] bytes;
         try (InputStream in = ex.getRequestBody()) {
             bytes = in.readNBytes(MAX_BODY + 1);
         }
         if (bytes.length > MAX_BODY) {
-            throw new UiApi.ApiException(413, "The request is too large.");
+            throw new ApiException(413, "The request is too large.");
         }
         if (bytes.length == 0) {
             return new LinkedHashMap<>();
@@ -437,7 +440,7 @@ public final class UiServer implements AutoCloseable {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(b);
     }
 
-    private static java.util.concurrent.ThreadFactory daemon(String name) {
+    private static ThreadFactory daemon(String name) {
         AtomicInteger n = new AtomicInteger();
         return r -> {
             Thread t = new Thread(r, name + "-" + n.incrementAndGet());

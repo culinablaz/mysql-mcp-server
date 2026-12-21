@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 
 /**
@@ -22,11 +23,14 @@ final class ChangeApprovals {
     /**
      * How a change ended.
      *
-     * @param status {@code approved}, {@code rejected}, {@code expired}, {@code withdrawn} or
-     *     {@code dismissed} (the window was closed without an answer)
+     * @param status approved, rejected, expired, withdrawn or dismissed
      * @param note what the user wrote to the agent, or {@code null}
      */
-    record Decision(String status, String note) {
+    record Decision(ChangeStatus status, String note) {
+
+        static Decision of(ChangeStatus status) {
+            return new Decision(status, null);
+        }
     }
 
     /**
@@ -40,9 +44,9 @@ final class ChangeApprovals {
 
     private Pending current;
     /** How recent changes ended, so a page that was open for one can say what happened. */
-    private final Map<String, String> ended = new LinkedHashMap<>() {
+    private final Map<String, ChangeStatus> ended = new LinkedHashMap<>() {
         @Override
-        protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+        protected boolean removeEldestEntry(Map.Entry<String, ChangeStatus> eldest) {
             return size() > REMEMBERED;
         }
     };
@@ -69,7 +73,7 @@ final class ChangeApprovals {
     }
 
     /** How the change {@code id} ended, or {@code null} if it is waiting or unknown. */
-    synchronized String ended(String id) {
+    synchronized ChangeStatus ended(String id) {
         return ended.get(id);
     }
 
@@ -88,7 +92,7 @@ final class ChangeApprovals {
     /** The client stopped waiting for the tool call {@code callKey}: end its change unanswered. */
     synchronized void withdraw(String callKey) {
         if (current != null && Objects.equals(current.change().callKey(), callKey)) {
-            finish(current.id(), new Decision("withdrawn", null));
+            finish(current.id(), Decision.of(ChangeStatus.WITHDRAWN));
         }
     }
 }

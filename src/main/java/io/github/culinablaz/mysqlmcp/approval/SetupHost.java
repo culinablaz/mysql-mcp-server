@@ -1,5 +1,7 @@
 package io.github.culinablaz.mysqlmcp.approval;
 
+import java.time.Duration;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Consumer;
 
@@ -11,7 +13,7 @@ import java.util.function.Consumer;
 public interface SetupHost {
 
     /** How long a change waits for the user's approval; editors wait far longer for a tool call by default. */
-    java.time.Duration CHANGE_WAIT = java.time.Duration.ofMinutes(5);
+    Duration CHANGE_WAIT = Duration.ofMinutes(5);
 
     /** The setup page cannot be shown, for example because there is no browser. */
     final class UnavailableException extends Exception {
@@ -33,11 +35,21 @@ public interface SetupHost {
     /**
      * The user's answer.
      *
-     * @param status {@code approved}, {@code rejected} or {@code pending} (no answer yet)
+     * @param status the answer, or {@code PENDING} when there is none yet
      * @param connection the name it was saved under, when approved
      * @param message what to tell the agent
      */
-    record Answer(String status, String connection, String message) {
+    record Answer(Status status, String connection, String message) {
+
+        /** Where a proposal stands, as the agent hears it. */
+        public enum Status {
+            APPROVED, REJECTED, PENDING;
+
+            /** The spelling in tool results. */
+            public String wireName() {
+                return name().toLowerCase(Locale.ROOT);
+            }
+        }
     }
 
     /**
@@ -72,12 +84,10 @@ public interface SetupHost {
     /**
      * The user's answer to a {@link Change}.
      *
-     * @param status {@code approved}, {@code rejected}, {@code expired} (no answer in time),
-     *     {@code dismissed} (the window was closed without an answer) or {@code busy} (another change is
-     *     still waiting)
+     * @param status approved, rejected, expired, dismissed or busy
      * @param note what the user wrote to the agent, or {@code null}
      */
-    record Approval(String status, String note) {
+    record Approval(ChangeStatus status, String note) {
     }
 
     /** Opens the setup page in the user's browser and returns a message for the agent. */

@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
@@ -156,7 +157,7 @@ class SetupServiceTest {
         assertThat(m.matches()).isTrue();
         call("POST", m.group(1), "/api/proposals/" + m.group(3) + "/reject", signIn(link), Map.of());
         assertThat(s.propose(new SetupHost.Proposal("b", "why", Map.of("host", "h", "user", "u")), l -> { }).status())
-                .isEqualTo("pending");
+                .isEqualTo(SetupHost.Answer.Status.PENDING);
         assertThat(opened).hasSize(2);
     }
 
@@ -227,7 +228,7 @@ class SetupServiceTest {
         assertThat(saved).containsEntry("status", 200);
 
         SetupHost.Answer a = answer.get(10, TimeUnit.SECONDS);
-        assertThat(a.status()).isEqualTo("approved");
+        assertThat(a.status()).isEqualTo(SetupHost.Answer.Status.APPROVED);
         assertThat(a.connection()).isEqualTo("reporting");
         assertThat(a.message()).contains("ready to use").doesNotContain("typed-by-user", "replica.internal",
                 "reporter", "127.0.0.1");
@@ -244,11 +245,11 @@ class SetupServiceTest {
     void anApprovedEditIsNotFollowedByAnotherReviewOffer() {
         Proposals proposals = new Proposals();
         Proposals.Pending edit = proposals.add("shop", true, Map.of(), "Mask the API keys.", List.of(), false, false);
-        SetupHost.Answer a = SetupService.answer(edit, new Proposals.Decision("approved", "shop", "read-only", null));
+        SetupHost.Answer a = SetupService.answer(edit, new Proposals.Decision(Proposals.Decision.Status.APPROVED, "shop", "read-only", null));
         assertThat(a.message()).isEqualTo("The user approved and saved connection 'shop' (access: read-only). It is "
                 + "ready to use.");
         Proposals.Pending added = proposals.add("shop2", false, Map.of(), "why", List.of(), false, false);
-        assertThat(SetupService.answer(added, new Proposals.Decision("approved", "shop2", "read-only",
+        assertThat(SetupService.answer(added, new Proposals.Decision(Proposals.Decision.Status.APPROVED, "shop2", "read-only",
                 "unknown database 'x'")).message()).doesNotContain("review");
     }
 
@@ -271,7 +272,7 @@ class SetupServiceTest {
                 .containsEntry("status", 200);
 
         SetupHost.Answer a = answer.get(10, TimeUnit.SECONDS);
-        assertThat(a.status()).isEqualTo("rejected");
+        assertThat(a.status()).isEqualTo(SetupHost.Answer.Status.REJECTED);
         assertThat(a.message()).contains("rejected");
         assertThat(Files.exists(dir.resolve("config.yaml"))).isFalse();
     }
@@ -283,7 +284,7 @@ class SetupServiceTest {
 
         SetupHost.Answer a = s.propose(new SetupHost.Proposal("x", "why", Map.of("host", "h", "user", "u")), l -> { });
 
-        assertThat(a.status()).isEqualTo("pending");
+        assertThat(a.status()).isEqualTo(SetupHost.Answer.Status.PENDING);
         assertThat(a.message()).contains("list_connections");
         String link = opened.get(0);
         assertThat(call("GET", port(link), "/api/state", signIn(link), null).get("proposal")).isNotNull();
@@ -353,7 +354,7 @@ class SetupServiceTest {
 
         Reply approved = api("POST", link, "/api/changes/" + id + "/approve", token, Map.of("note", " Go ahead. "));
         assertThat(approved.code()).isEqualTo(200);
-        assertThat(answer.get(5, TimeUnit.SECONDS)).isEqualTo(new SetupHost.Approval("approved", "Go ahead."));
+        assertThat(answer.get(5, TimeUnit.SECONDS)).isEqualTo(new SetupHost.Approval(ChangeStatus.APPROVED, "Go ahead."));
         assertThat(api("GET", link, "/api/changes/" + id, token, null).body()).containsEntry("status", "approved");
         assertThat(api("POST", link, "/api/changes/" + id + "/reject", token, Map.of()).code()).isEqualTo(409);
         assertThat(api("GET", link, "/api/state", token, null).body()).doesNotContainKey("change");
@@ -366,14 +367,14 @@ class SetupServiceTest {
         String link = awaitLink(1);
         String token = signIn(link);
         assertThat(api("POST", link, "/api/changes/" + changeId(link) + "/reject", token, Map.of()).code()).isEqualTo(200);
-        assertThat(answer.get(5, TimeUnit.SECONDS)).isEqualTo(new SetupHost.Approval("rejected", null));
+        assertThat(answer.get(5, TimeUnit.SECONDS)).isEqualTo(new SetupHost.Approval(ChangeStatus.REJECTED, null));
     }
 
     @Test
     void anUnansweredChangeExpiresAndCannotBeApprovedLate() throws Exception {
         SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofMillis(400));
         SetupHost.Approval answer = s.confirmChange(CHANGE, line -> { });
-        assertThat(answer.status()).isEqualTo("expired");
+        assertThat(answer.status()).isEqualTo(ChangeStatus.EXPIRED);
         String link = opened.get(0);
         String token = signIn(link);
         Reply late = api("POST", link, "/api/changes/" + changeId(link) + "/approve", token, Map.of());
@@ -390,7 +391,7 @@ class SetupServiceTest {
         s.withdrawChange("other call");
         assertThat(answer).isNotDone();
         s.withdrawChange("7");
-        assertThat(answer.get(5, TimeUnit.SECONDS).status()).isEqualTo("expired");
+        assertThat(answer.get(5, TimeUnit.SECONDS).status()).isEqualTo(ChangeStatus.EXPIRED);
         assertThat(s.withdrawn("7")).isTrue();
         assertThat(api("GET", link, "/api/changes/" + changeId(link), token, null).body()).containsEntry("status", "withdrawn");
         Reply late = api("POST", link, "/api/changes/" + changeId(link) + "/approve", token, Map.of());
@@ -403,7 +404,7 @@ class SetupServiceTest {
         SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
         CompletableFuture<SetupHost.Approval> first = confirmLater(s, CHANGE);
         awaitLink(1);
-        assertThat(s.confirmChange(CHANGE, line -> { }).status()).isEqualTo("busy");
+        assertThat(s.confirmChange(CHANGE, line -> { }).status()).isEqualTo(ChangeStatus.BUSY);
         assertThat(opened).hasSize(1);
         s.withdrawChange("7");
         first.get(5, TimeUnit.SECONDS);

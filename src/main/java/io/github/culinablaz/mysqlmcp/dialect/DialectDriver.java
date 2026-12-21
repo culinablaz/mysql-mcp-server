@@ -3,6 +3,7 @@ package io.github.culinablaz.mysqlmcp.dialect;
 import java.sql.Connection;
 import java.sql.SQLException;
 import java.util.Map;
+import java.util.Properties;
 import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
@@ -46,7 +47,7 @@ public interface DialectDriver {
     Map<String, String> forcedProperties(ConnectionProfile profile);
 
     /** A connection outside any pool, with {@link #forcedProperties}; {@code properties} carries user and password. */
-    Connection connect(String url, java.util.Properties properties) throws SQLException;
+    Connection connect(String url, Properties properties) throws SQLException;
 
     /** Reads which product and version answered on {@code connection}. */
     ServerIdentity identify(Connection connection) throws SQLException;

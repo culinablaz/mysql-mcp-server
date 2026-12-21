@@ -42,7 +42,8 @@ agents and applies to people just the same. The ones most often relevant:
 - A new statement type or SQL rule comes with accepted and rejected cases in `StatementPolicyCorpusTest`.
 - When the lexer and the parser disagree, or either cannot read a statement, the statement is refused.
 - Host, port, user, password and JDBC URL never appear in tool results or error messages.
-- A setting that can give the agent more goes into `ConfigGuard.widening`, with cases in `ConfigGuardTest`.
+- A new setting starts in `ConfigKeys`. If it can give the agent more, it goes into `ConfigGuard.widenings`, with
+  cases in `ConfigGuardTest`; the same rule flags the agent's proposals in the setup page.
 - When a change alters behaviour a user can see, update the page under `docs/` that describes it, and add
   a line to [CHANGELOG.md](CHANGELOG.md) under *Unreleased*.
 

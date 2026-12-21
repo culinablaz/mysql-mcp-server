@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.app;
 
+import java.io.Console;
 import java.io.FileDescriptor;
 import java.io.FileOutputStream;
 import java.io.FilterInputStream;
@@ -73,7 +74,7 @@ public final class Main {
 
     /** Whether a person runs this in a terminal: stdin and stdout are a terminal, not an editor's pipes. */
     static boolean terminal() {
-        java.io.Console console = System.console();
+        Console console = System.console();
         return console != null && console.isTerminal();
     }
 

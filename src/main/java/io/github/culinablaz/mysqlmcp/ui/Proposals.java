@@ -20,14 +20,23 @@ final class Proposals {
     /**
      * The user's answer.
      *
-     * @param status {@code approved}, {@code rejected}, {@code replaced} or {@code expired}
+     * @param status how it ended
      * @param connection the name it was saved under, when approved
      * @param access the saved access level, when approved
      * @param problem why the running server could not load it, or {@code null}
      */
-    record Decision(String status, String connection, String access, String problem) {
+    record Decision(Status status, String connection, String access, String problem) {
 
-        static Decision of(String status) {
+        /** How a proposal ended. */
+        enum Status {
+            APPROVED, REJECTED,
+            /** A newer proposal took its place. */
+            REPLACED,
+            /** Nobody answered in time, or the page closed. */
+            EXPIRED
+        }
+
+        static Decision of(Status status) {
             return new Decision(status, null, null, null);
         }
     }
@@ -58,7 +67,7 @@ final class Proposals {
     synchronized Pending add(String name, boolean edit, Map<String, Object> connection, String reason,
             List<Map<String, Object>> changes, boolean addressChanged, boolean needsConfirmation) {
         if (current != null) {
-            current.decision().complete(Decision.of("replaced"));
+            current.decision().complete(Decision.of(Decision.Status.REPLACED));
         }
         byte[] id = new byte[12];
         new SecureRandom().nextBytes(id);
@@ -70,7 +79,7 @@ final class Proposals {
     /** The open proposal, or {@code null}. */
     synchronized Pending current() {
         if (current != null && Instant.now().isAfter(current.expires())) {
-            current.decision().complete(Decision.of("expired"));
+            current.decision().complete(Decision.of(Decision.Status.EXPIRED));
             current = null;
         }
         return current;

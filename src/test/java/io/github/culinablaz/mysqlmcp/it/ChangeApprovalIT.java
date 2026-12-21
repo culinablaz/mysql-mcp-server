@@ -19,6 +19,7 @@ import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
 import io.github.culinablaz.mysqlmcp.TestProfiles;
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.Limits;
@@ -37,7 +38,7 @@ class ChangeApprovalIT {
     /** Stands in for the user at the setup page: keeps what it was shown and answers as told. */
     static final class FakeUser implements SetupHost {
         final List<Change> shown = new ArrayList<>();
-        Approval answer = new Approval("approved", null);
+        Approval answer = new Approval(ChangeStatus.APPROVED, null);
         SqlAction meanwhile = () -> { };
 
         @Override
@@ -131,7 +132,7 @@ class ChangeApprovalIT {
     void anApprovedChangeRunsAndTheAgentReadsTheUsersNote(Server server) throws Exception {
         resetItems(server);
         FakeUser user = new FakeUser();
-        user.answer = new SetupHost.Approval("approved", "fine, it's the test data");
+        user.answer = new SetupHost.Approval(ChangeStatus.APPROVED, "fine, it's the test data");
         try (ToolHarness tools = new ToolHarness(user, runtime(server, rw(server, true)))) {
             CallToolResult result = write(tools, "UPDATE w_items SET v = 0 WHERE grp = 1");
             assertThat(result.isError()).as(text(result)).isFalse();
@@ -153,7 +154,7 @@ class ChangeApprovalIT {
     void aRejectedChangeRunsNothing(Server server) throws Exception {
         resetItems(server);
         FakeUser user = new FakeUser();
-        user.answer = new SetupHost.Approval("rejected", "not these rows");
+        user.answer = new SetupHost.Approval(ChangeStatus.REJECTED, "not these rows");
         try (ToolHarness tools = new ToolHarness(user, runtime(server, rw(server, true)))) {
             CallToolResult result = write(tools, "DELETE FROM w_items WHERE grp = 2");
             assertThat(result.isError()).isFalse();
@@ -163,12 +164,12 @@ class ChangeApprovalIT {
             assertThat(user.shown.get(0).previewText()).contains("Rows it would delete:");
             assertThat(count(server, "SELECT COUNT(*) FROM app.w_items")).isEqualTo(5);
 
-            user.answer = new SetupHost.Approval("expired", null);
+            user.answer = new SetupHost.Approval(ChangeStatus.EXPIRED, null);
             CallToolResult late = write(tools, "DELETE FROM w_items WHERE grp = 2");
             assertThat(text(late)).contains("did not answer");
             assertThat(count(server, "SELECT COUNT(*) FROM app.w_items")).isEqualTo(5);
 
-            user.answer = new SetupHost.Approval("busy", null);
+            user.answer = new SetupHost.Approval(ChangeStatus.BUSY, null);
             CallToolResult busy = write(tools, "DELETE FROM w_items WHERE grp = 2");
             assertThat(busy.isError()).isTrue();
             assertThat(text(busy)).contains("Another change is waiting");
@@ -232,7 +233,7 @@ class ChangeApprovalIT {
             s.execute("DROP TABLE IF EXISTS app.ddl_approved");
         }
         FakeUser user = new FakeUser();
-        user.answer = new SetupHost.Approval("rejected", null);
+        user.answer = new SetupHost.Approval(ChangeStatus.REJECTED, null);
         ProfileRuntime ddl = server.runtime(server.profile("ddl", "mcp_rw", "rw_pw", AccessLevel.DDL)
                 .confirmChanges(true).build(), "rw_pw");
         try (ToolHarness tools = new ToolHarness(user, ddl)) {
@@ -246,7 +247,7 @@ class ChangeApprovalIT {
             assertThat(asked.previewText()).isEqualTo("Tables it changes: app.ddl_approved (does not exist yet).");
             assertThat(asked.warning()).contains("cannot be rolled back");
 
-            user.answer = new SetupHost.Approval("approved", null);
+            user.answer = new SetupHost.Approval(ChangeStatus.APPROVED, null);
             CallToolResult approved = tools.call("execute_ddl", "connection", "ddl", "sql", create);
             assertThat(structured(approved)).as(text(approved)).containsEntry("success", true)
                     .containsEntry("approval", "approved");

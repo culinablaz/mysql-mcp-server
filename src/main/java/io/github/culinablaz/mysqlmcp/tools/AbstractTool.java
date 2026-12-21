@@ -7,10 +7,15 @@ import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
 import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -170,8 +175,8 @@ public abstract class AbstractTool {
          * Asks the user a question in the editor (an MCP form elicitation) and waits up to {@code wait}.
          * Returns {@code null} when the client cannot show one.
          */
-        McpSchema.ElicitResult askInEditor(String message, Map<String, Object> schema, java.time.Duration wait)
-                throws java.util.concurrent.TimeoutException {
+        McpSchema.ElicitResult askInEditor(String message, Map<String, Object> schema, Duration wait)
+                throws TimeoutException {
             if (exchange == null) {
                 return null;
             }
@@ -181,17 +186,17 @@ public abstract class AbstractTool {
                 return null;
             }
             McpSchema.ElicitFormRequest request = McpSchema.ElicitFormRequest.builder(message, schema).build();
-            java.util.concurrent.CompletableFuture<McpSchema.ElicitResult> answer = java.util.concurrent.CompletableFuture
+            CompletableFuture<McpSchema.ElicitResult> answer = CompletableFuture
                     .supplyAsync(() -> exchange.createElicitation(request), r -> Thread.ofVirtual().start(r));
             try {
-                return answer.get(wait.toNanos(), java.util.concurrent.TimeUnit.NANOSECONDS);
-            } catch (java.util.concurrent.ExecutionException ex) {
+                return answer.get(wait.toNanos(), TimeUnit.NANOSECONDS);
+            } catch (ExecutionException ex) {
                 LOG.debug("The client could not show a question: {}", ex.getCause().toString());
                 return null;
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
-                throw new java.util.concurrent.TimeoutException("interrupted");
-            } catch (java.util.concurrent.TimeoutException ex) {
+                throw new TimeoutException("interrupted");
+            } catch (TimeoutException ex) {
                 answer.cancel(true);
                 throw ex;
             }

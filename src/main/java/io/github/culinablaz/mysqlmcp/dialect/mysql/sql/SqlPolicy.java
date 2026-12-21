@@ -225,8 +225,7 @@ public final class SqlPolicy {
                 }
             }
         }
-        Set<TableRef> tables = c.tables();
-        if (tables == null) {
+        if (!c.tablesKnown()) {
             if (!schemas.isEmpty() || !denyTableData.isEmpty()) {
                 throw new SqlRejectedException("The tables this statement uses could not be determined, and connection '"
                         + connection + "' limits which schemas or tables can be used. Use search_objects or "
@@ -238,7 +237,7 @@ public final class SqlPolicy {
                         + "errors). " + ONLY_THE_USER);
             }
         } else {
-            for (TableRef table : tables) {
+            for (TableRef table : c.tables()) {
                 checkTable(table, readsRows);
             }
         }

@@ -2,6 +2,10 @@ package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 
 /**
@@ -185,21 +189,21 @@ public final class SqlLexer {
      * {@code SET_VAR}, {@code RESOURCE_GROUP}) are not on the list. MariaDB before 12 reads
      * {@code /*+ ... *}{@code /} as a plain comment.
      */
-    private static final java.util.Set<String> PLAN_HINTS = java.util.Set.of(
+    private static final Set<String> PLAN_HINTS = Set.of(
             "JOIN_FIXED_ORDER", "JOIN_ORDER", "JOIN_PREFIX", "JOIN_SUFFIX", "BKA", "NO_BKA", "BNL", "NO_BNL",
             "HASH_JOIN", "NO_HASH_JOIN", "MRR", "NO_MRR", "NO_ICP", "NO_RANGE_OPTIMIZATION", "SKIP_SCAN",
             "NO_SKIP_SCAN", "INDEX", "NO_INDEX", "GROUP_INDEX", "NO_GROUP_INDEX", "JOIN_INDEX", "NO_JOIN_INDEX",
             "ORDER_INDEX", "NO_ORDER_INDEX", "INDEX_MERGE", "NO_INDEX_MERGE", "MERGE", "NO_MERGE", "SEMIJOIN",
             "NO_SEMIJOIN", "SUBQUERY", "DERIVED_CONDITION_PUSHDOWN", "NO_DERIVED_CONDITION_PUSHDOWN", "QB_NAME");
-    private static final java.util.regex.Pattern HINT =
-            java.util.regex.Pattern.compile("\\s*([A-Za-z_]+)\\s*\\(([A-Za-z0-9_@$.,`\\s]*)\\)\\s*");
+    private static final Pattern HINT =
+            Pattern.compile("\\s*([A-Za-z_]+)\\s*\\(([A-Za-z0-9_@$.,`\\s]*)\\)\\s*");
 
     /** Accepts a hint comment only when every hint in it is a plan hint with plain name arguments. */
     private static void checkOptimizerHints(String body) throws SqlRejectedException {
-        java.util.regex.Matcher m = HINT.matcher(body);
+        Matcher m = HINT.matcher(body);
         int at = 0;
         while (at < body.length() && m.find(at) && m.start() == at) {
-            String name = m.group(1).toUpperCase(java.util.Locale.ROOT);
+            String name = m.group(1).toUpperCase(Locale.ROOT);
             if (!PLAN_HINTS.contains(name)) {
                 throw new SqlRejectedException("The optimizer hint " + name + " is not allowed: only hints that "
                         + "steer the plan (join order, join method, index choice) are, not ones that change time "

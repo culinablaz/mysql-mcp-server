@@ -12,7 +12,9 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 
@@ -57,7 +59,7 @@ public final class SearchObjectsTool extends AbstractTool {
     protected CallToolResult execute(Invocation call)
             throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException {
         ProfileRuntime runtime = call.readConnection(connections);
-        String type = java.util.Objects.requireNonNullElse(call.optionalString("type"), "table");
+        String type = Objects.requireNonNullElse(call.optionalString("type"), "table");
         String pattern = call.optionalString("pattern");
         if (pattern == null) {
             pattern = call.optionalString("query");
@@ -80,7 +82,7 @@ public final class SearchObjectsTool extends AbstractTool {
             throw new SqlRejectedException("Schema `" + schema + "` is not available on connection '" + runtime.name()
                     + "'. Available schemas: " + String.join(", ", policy.schemas()) + ".");
         }
-        call.statementType = "SEARCH " + type.toUpperCase(java.util.Locale.ROOT);
+        call.statementType = "SEARCH " + type.toUpperCase(Locale.ROOT);
         Query query = switch (type) {
             case "schema" -> schemaQuery(like, policy, limit);
             case "table", "view" -> tableQuery(type, like, schema, policy, limit);
