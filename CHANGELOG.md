@@ -13,6 +13,10 @@ does, it says so here.
   connection's first step, and your agent can propose PostgreSQL connections. See
   [docs/configuration.md](docs/configuration.md#postgresql).
 
+### Changed
+
+- The `setup` command's link line is shorter: it no longer says only this computer can reach the link.
+
 ## 0.4.0 - 2026-12-21
 
 ### Changed
