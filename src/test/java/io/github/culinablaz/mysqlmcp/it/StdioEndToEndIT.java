@@ -304,7 +304,9 @@ class StdioEndToEndIT {
                     .doesNotContain("db.example.internal", "colour", "broken");
 
             Files.writeString(config, broken.replace("  broken: {host: db.example.internal, user: u, colour: blue}\n", ""));
-            waitForNote(client, n -> !n.contains("could not be loaded"));
+            // writeString empties the file before it writes, and with no connections running the server
+            // may load that empty file first ("No connections yet"); the next change brings the rest.
+            waitForNote(client, n -> !n.contains("could not be loaded") && !n.contains("No connections yet"));
             // The first file that loads is the user's, as at a start with a good file: nothing waits.
             assertThat(text(listConnections(client))).contains("staging").doesNotContain("wait for the user");
             assertThat(client.listTools().tools()).extracting(McpSchema.Tool::name).contains("run_query");
