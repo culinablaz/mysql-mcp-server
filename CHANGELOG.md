@@ -17,6 +17,15 @@ does, it says so here.
   you, set `setup.approveIn: window` (on the setup page, turn off *Approve changes in my editor*).
   Moving back to the editor from outside the setup page waits for your confirmation there. See
   [docs/security.md](docs/security.md#approving-changes).
+- A write now asks you once, not twice, in Claude Code. Where its box is ticked on the setup page, Claude
+  Code also lets the write tools run without its own prompt while every connection that can change data
+  asks you before each change; the server's question, with the rows, is the one you answer. Turning
+  that off for a connection brings Claude Code's prompt back. Takes effect the next time you save on the
+  setup page.
+- A higher `queryTimeoutSeconds` edited into the config file outside the setup page now waits for your
+  confirmation (it would let a read run that long without asking you), and so does a higher
+  `maxAffectedRows` on a connection whose changes run without asking.
+- The access badge reads *Read, write & schema* instead of *Read, write & DDL*.
 
 ### Fixed
 

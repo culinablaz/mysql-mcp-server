@@ -96,6 +96,28 @@ class UiApiTest {
                 .resolve(loadConfig().connections().get(name).password(), name);
     }
 
+    // ---------------------------------------------------------------- Claude Code's prompt for writes
+
+    @Test
+    void claudeCodeAsksForWritesAgainOnceAConnectionStopsAsking() throws Exception {
+        Path settings = home.resolve(".claude/settings.json");
+        Files.createDirectories(settings.getParent());
+        Files.writeString(settings, "{\"permissions\": {\"allow\": " + JsonMapper.builder().build()
+                .writeValueAsString(ClientSetupTest.claudeReadRules()) + "}}");
+        UiApi api = api();
+        Map<String, Object> asks = connection("dev");
+        asks.put("access", "read-write");
+        asks.put("confirmChanges", true);
+        api.saveConnection("dev", body(asks, "file", PASSWORD, null));
+        assertThat(Files.readString(settings)).contains("mcp__mysql__execute_write", "mcp__mysql__execute_ddl");
+
+        Map<String, Object> runs = connection("dev");
+        runs.put("access", "read-write");
+        runs.put("confirmChanges", false);
+        api.saveConnection("dev", body(runs, "keep", null, "dev"));
+        assertThat(Files.readString(settings)).contains("mcp__mysql__run_query").doesNotContain("execute_write", "execute_ddl");
+    }
+
     // ---------------------------------------------------------------- saving passwords
 
     @Test

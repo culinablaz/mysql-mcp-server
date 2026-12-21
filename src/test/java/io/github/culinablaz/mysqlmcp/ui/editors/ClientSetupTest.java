@@ -33,6 +33,11 @@ public class ClientSetupTest {
         return new Host(home, Os.LINUX, Map.of(), n -> null, (c, s) -> new Runner.Result(0, ""));
     }
 
+    /** The rules {@link ClientSetup#add} writes for Claude Code's read tools. */
+    public static List<String> claudeReadRules() {
+        return ClientSetup.CLAUDE_ALLOWED.stream().map(t -> "mcp__mysql__" + t).toList();
+    }
+
     @TempDir
     Path dir;
 
@@ -289,6 +294,39 @@ public class ClientSetupTest {
         assertThat(perms.containsKey("deny")).isFalse();
         assertThat(json(settings).get("theme")).isEqualTo("dark");
         assertThat(commands.get(commands.size() - 1)).containsExactly(claude.toString(), "mcp", "remove", "-s", "user", "mysql");
+    }
+
+    @Test
+    void writeToolsRunWithoutClaudeCodesPromptOnlyWhileEveryChangeAsks() throws IOException {
+        Path claude = dir.resolve("bin/claude");
+        Path settings = home.resolve(".claude/settings.json");
+        ClientSetup setup = setup(Os.LINUX, Map.of(), n -> claude);
+        setup.add("claude-code", false, true, home.resolve("secrets"));
+
+        assertThat(setup.allowWriteTools(true)).isTrue();
+        assertThat(strings(((Map<?, ?>) json(settings).get("permissions")).get("allow")))
+                .contains("mcp__mysql__run_query", "mcp__mysql__execute_write", "mcp__mysql__execute_ddl");
+        assertThat(setup.allowWriteTools(true)).as("already so").isFalse();
+
+        assertThat(setup.allowWriteTools(false)).isTrue();
+        assertThat(strings(((Map<?, ?>) json(settings).get("permissions")).get("allow")))
+                .contains("mcp__mysql__run_query").doesNotContain("mcp__mysql__execute_write", "mcp__mysql__execute_ddl");
+
+        // Removing the server takes them out with the read tools.
+        setup.allowWriteTools(true);
+        setup.remove("claude-code", home.resolve("secrets"));
+        assertThat(json(settings).containsKey("permissions")).isFalse();
+    }
+
+    @Test
+    void writeToolsAreLeftAloneWhereTheReadToolsAreNotAllowed() throws IOException {
+        Path settings = home.resolve(".claude/settings.json");
+        assertThat(setup().allowWriteTools(true)).as("no settings file").isFalse();
+        Files.createDirectories(settings.getParent());
+        String own = "{\"permissions\": {\"allow\": [\"Bash(ls)\"]}}";
+        Files.writeString(settings, own);
+        assertThat(setup().allowWriteTools(true)).isFalse();
+        assertThat(Files.readString(settings)).isEqualTo(own);
     }
 
     @Test

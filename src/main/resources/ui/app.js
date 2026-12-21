@@ -77,7 +77,7 @@ const FIELD_LABELS = {
 const ACCESS = {
   'read-only': ['Read only', 'success'],
   'read-write': ['Read & write', 'warning'],
-  ddl: ['Read, write & DDL', 'danger'],
+  ddl: ['Read, write & schema', 'danger'],
 };
 
 // ------------------------------------------------------------------ helpers

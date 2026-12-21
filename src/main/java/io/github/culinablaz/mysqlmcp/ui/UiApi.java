@@ -18,6 +18,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.ConfigApproval;
@@ -49,6 +52,7 @@ import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup;
  */
 final class UiApi {
 
+    private static final Logger LOG = LoggerFactory.getLogger(UiApi.class);
     private static final Pattern NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9_-]{0,63}");
     private static final Pattern ENV_NAME = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final Map<String, Integer> BUILT_IN_LIMITS = Limits.BUILT_IN.asMap();
@@ -242,7 +246,7 @@ final class UiApi {
         } catch (IOException e) {
             throw new ApiException(500, "Could not record the confirmation: " + e.getMessage());
         }
-        return Map.of("confirmed", true, "problems", listener.saved());
+        return Map.of("confirmed", true, "problems", afterSave());
     }
 
     /** Puts back the last config confirmed here, dropping the edits made outside the page. */
@@ -261,7 +265,7 @@ final class UiApi {
         } catch (IOException e) {
             throw new ApiException(500, "Could not write " + doc.path() + ": " + e.getMessage());
         }
-        listener.saved();
+        afterSave();
         return Map.of("undone", true);
     }
 
@@ -432,7 +436,7 @@ final class UiApi {
         if (previousRef != null && !previousRef.equals(ref)) {
             passwords.forgetIfUnused(previousRef, doc.connections().values());
         }
-        Map<String, String> problems = listener.saved();
+        Map<String, String> problems = afterSave();
         if (proposal != null) {
             proposals.finish(proposal.id(), new Proposals.Decision(Proposals.Decision.Status.APPROVED, name, str(profile.get("access")),
                     problems.get(name)));
@@ -523,7 +527,7 @@ final class UiApi {
         if (ref != null) {
             passwords.forgetIfUnused(String.valueOf(ref), doc.connections().values());
         }
-        listener.saved();
+        afterSave();
         return Map.of("deleted", name);
     }
 
@@ -580,7 +584,7 @@ final class UiApi {
             }
         }
         save(root);
-        listener.saved();
+        afterSave();
         return Map.of("saved", "settings");
     }
 
@@ -597,6 +601,7 @@ final class UiApi {
             if ("add".equals(action)) {
                 client.add(id, Boolean.TRUE.equals(body.get("replace")), !Boolean.FALSE.equals(body.get("allowReadTools")),
                         passwords.dir());
+                client.allowWriteTools(everyChangeAsks());
             } else if ("remove".equals(action)) {
                 client.remove(id, passwords.dir());
             } else {
@@ -645,6 +650,38 @@ final class UiApi {
     }
 
     // ---------------------------------------------------------------- helpers
+
+    /**
+     * After the file changed through this page: keeps Claude Code's own prompt for the write tools in step
+     * with the config (off while every connection that can change data asks, back on otherwise), then tells
+     * the listener. Turning asking off only takes effect through this page, so this is the one place it
+     * needs to happen.
+     */
+    private Map<String, String> afterSave() {
+        try {
+            if (client != null) {
+                client.allowWriteTools(everyChangeAsks());
+            }
+        } catch (IOException | RuntimeException e) {
+            LOG.warn("Could not update Claude Code's permissions for the write tools: {}", e.getMessage());
+        }
+        return listener.saved();
+    }
+
+    /** Whether every connection in the file that can change data asks the user before each change. */
+    private boolean everyChangeAsks() {
+        String text = doc.text();
+        if (text == null || text.isBlank()) {
+            return true;
+        }
+        try {
+            return new ConfigLoader(warning -> { }).parse(text, doc.path()).connections().values().stream()
+                    .allMatch(p -> !p.access().allowsWrites() || p.confirmChanges());
+        } catch (ConfigException e) {
+            return false;
+        }
+    }
+
 
     private void save(Map<String, Object> root) throws ApiException {
         try {

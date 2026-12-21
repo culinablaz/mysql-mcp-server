@@ -45,6 +45,12 @@ public final class ClientSetup {
     /** Tools Claude Code may run without asking: they read, or open the setup page where the user decides. */
     static final List<String> CLAUDE_ALLOWED = List.of("list_connections", "search_objects", "describe_table",
             "run_query", "explain_query", "open_setup", "propose_connection");
+    /**
+     * Tools Claude Code may also run without asking while every connection that can change data asks the user
+     * itself ({@code confirmChanges}): the server's own question shows the rows, so Claude Code's would only
+     * be a second prompt for the same change.
+     */
+    static final List<String> CLAUDE_WRITE_TOOLS = List.of("execute_write", "execute_ddl");
     private static final JsonMapper JSON = JsonMapper.builder()
             .enable(JsonReadFeature.ALLOW_JAVA_COMMENTS, JsonReadFeature.ALLOW_TRAILING_COMMA).build();
     private static final TypeReference<LinkedHashMap<String, Object>> MAP = new TypeReference<>() {
@@ -399,9 +405,12 @@ public final class ClientSetup {
                 : new LinkedHashMap<>();
         List<String> allow = strings(perms.get("allow"));
         List<String> deny = strings(perms.get("deny"));
-        List<String> ours = CLAUDE_ALLOWED.stream().map(t -> "mcp__" + SERVER_NAME + "__" + t).toList();
+        List<String> ours = rules(CLAUDE_ALLOWED);
         String denyRule = secretsDir == null || host.os() == Os.WINDOWS ? null : readRule(secretsDir);
         allow.removeAll(ours);
+        if (!add) {
+            allow.removeAll(rules(CLAUDE_WRITE_TOOLS));
+        }
         deny.remove(denyRule);
         if (add) {
             allow.addAll(ours);
@@ -417,6 +426,46 @@ public final class ClientSetup {
             root.put("permissions", perms);
         }
         write(settings, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n");
+    }
+
+    private static List<String> rules(List<String> tools) {
+        return tools.stream().map(t -> "mcp__" + SERVER_NAME + "__" + t).toList();
+    }
+
+    /**
+     * Lets Claude Code run the write tools without its own prompt when {@code everyChangeAsks}, and takes that
+     * back when not, so a connection that runs changes without asking still gets Claude Code's question. Only
+     * where the user let this server's read tools run without asking ({@link #add} with {@code allowReadTools});
+     * otherwise the settings are left alone.
+     *
+     * @return whether the settings changed
+     */
+    @SuppressWarnings("unchecked")
+    public boolean allowWriteTools(boolean everyChangeAsks) throws IOException {
+        Path settings = host.home().resolve(".claude").resolve("settings.json");
+        if (!Files.exists(settings)) {
+            return false;
+        }
+        Map<String, Object> root = readJsonOrFail(settings);
+        if (!(root.get("permissions") instanceof Map<?, ?> m)) {
+            return false;
+        }
+        Map<String, Object> perms = (Map<String, Object>) m;
+        List<String> allow = strings(perms.get("allow"));
+        if (!allow.containsAll(rules(CLAUDE_ALLOWED))) {
+            return false;
+        }
+        List<String> before = List.copyOf(allow);
+        allow.removeAll(rules(CLAUDE_WRITE_TOOLS));
+        if (everyChangeAsks) {
+            allow.addAll(rules(CLAUDE_WRITE_TOOLS));
+        }
+        if (allow.equals(before)) {
+            return false;
+        }
+        perms.put("allow", allow);
+        write(settings, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n");
+        return true;
     }
 
     /** A Claude Code rule for every file under {@code dir}: {@code ~/} under the home folder, {@code //} otherwise. */

@@ -24,12 +24,14 @@ Anyone who can write the file can edit it: you in a text editor, a script, or an
 tools. So the server only takes such an edit as it is when it gives the agent less:
 
 - **Applies at once:** lower access, fewer `schemas`, more `denyTableData` or `maskColumns`, stronger
-  `sslMode`, limits, descriptions, a removed connection.
+  `sslMode`, descriptions, a removed connection, and limits, except the two below.
 - **Waits for you:** a new connection; another host, port, tunnel command, user or password reference;
   higher `access`; `allowDrop` or `allowCall` on; `confirmChanges` or `requireReadOnlyGrants` off;
   more `schemas`; fewer `denyTableData` or `maskColumns`; weaker `sslMode`;
-  `allowPublicKeyRetrieval` on; the audit log off, moved or without SQL; `setup.approveIn` going from
-  `window` back to `editor`.
+  `allowPublicKeyRetrieval` on; a higher `queryTimeoutSeconds` (a read could then run that long without
+  asking you); a higher `maxAffectedRows` on a connection with `confirmChanges: false` (there it is the
+  only cap on what one write can change); the audit log off, moved or without SQL; `setup.approveIn`
+  going from `window` back to `editor`.
 
 Until you answer, the connection keeps its earlier settings (a new one is not loaded, and its `cmd:`
 password does not run). The setup page lists the waiting changes at the top, with **Apply them** and
