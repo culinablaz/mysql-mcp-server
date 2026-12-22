@@ -138,8 +138,8 @@ final class UiApi {
         out.put("connections", connections);
         out.put("client", client.describe());
         out.put("agentProposals", !Boolean.FALSE.equals(doc.section("setup").get("agentProposals")));
-        out.put("approveIn", SetupConfig.WINDOW.equals(doc.section("setup").get(ConfigKeys.APPROVE_IN))
-                ? SetupConfig.WINDOW : SetupConfig.EDITOR);
+        out.put("approveIn", SetupConfig.EDITOR.equals(doc.section("setup").get(ConfigKeys.APPROVE_IN))
+                ? SetupConfig.EDITOR : SetupConfig.WINDOW);
         Proposals.Pending p = proposals == null ? null : proposals.current();
         if (p != null) {
             Map<String, Object> proposal = new LinkedHashMap<>();
@@ -498,7 +498,7 @@ final class UiApi {
                     + (ended == null ? "" : switch (ended) {
                         case EXPIRED -> ": it waited too long, so the agent was told nobody answered";
                         case WITHDRAWN -> ": the agent stopped waiting for it";
-                        case DISMISSED -> ": its window was closed, so the agent was told nobody answered";
+                        case DISMISSED -> ": its window was closed, so the agent was told it was not approved";
                         default -> ": it was already " + ended.wireName();
                     }) + ". Nothing was run.");
         }
@@ -569,9 +569,9 @@ final class UiApi {
             }
             if (body.containsKey(ConfigKeys.APPROVE_IN)) {
                 Object where = body.get(ConfigKeys.APPROVE_IN);
-                if (SetupConfig.WINDOW.equals(where)) {
-                    setup.put(ConfigKeys.APPROVE_IN, SetupConfig.WINDOW);
-                } else if (where == null || SetupConfig.EDITOR.equals(where)) {
+                if (SetupConfig.EDITOR.equals(where)) {
+                    setup.put(ConfigKeys.APPROVE_IN, SetupConfig.EDITOR);
+                } else if (where == null || SetupConfig.WINDOW.equals(where)) {
                     setup.remove(ConfigKeys.APPROVE_IN);
                 } else {
                     throw new ApiException(400, "approveIn must be window or editor.");

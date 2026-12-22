@@ -19,6 +19,9 @@ import java.util.TreeMap;
 import java.util.stream.Stream;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -266,6 +269,8 @@ class ReadPathIT {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
+    // Seconds of waiting on each server, which are separate: run them at once.
+    @Execution(ExecutionMode.CONCURRENT)
     void aQueryThatHitsTheLimitMayRunLongerWithTheUsersApproval(Server server) {
         // Tens of millions of rows: several seconds, past the 1-second limit and well inside the approved 120.
         String slow = "SELECT COUNT(*) FROM numbers a, numbers b, numbers c WHERE a.label < b.label AND c.n <= 250";
@@ -299,6 +304,8 @@ class ReadPathIT {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
+    // Seconds of waiting on each server, which are separate: run them at once.
+    @Execution(ExecutionMode.CONCURRENT)
     void anApprovedRunStillStopsAtTheLongerLimit(Server server) {
         Limits limits = new Limits(50, 1000, 64, 1, 1, 1000, 2);
         ChangeApprovalIT.FakeUser user = new ChangeApprovalIT.FakeUser();
@@ -788,12 +795,20 @@ class ReadPathIT {
     }
 
     /** Row counts of every table in app and other, plus a fingerprint of their definitions. */
+    /**
+     * Tables that other test classes create and drop while this one runs (classes run side by side), left out of
+     * {@link #snapshot}. None of them is a target of the attacks here, and a table an attack creates still shows.
+     */
+    private static final String OTHER_CLASSES_TABLES =
+            "('w_items', 'w_nokey', 'ddl_approved', 'm_pairs', 'm_tokens', 'ddl_new', 'e2e_items')";
+
     static Map<String, Long> snapshot(Server server) throws SQLException {
         Map<String, Long> out = new TreeMap<>();
         try (Connection c = server.root(); Statement s = c.createStatement()) {
             List<String> tables = new java.util.ArrayList<>();
             try (ResultSet rs = s.executeQuery("SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.TABLES "
-                    + "WHERE TABLE_SCHEMA IN ('app', 'other') AND TABLE_TYPE = 'BASE TABLE'")) {
+                    + "WHERE TABLE_SCHEMA IN ('app', 'other') AND TABLE_TYPE = 'BASE TABLE' "
+                    + "AND NOT (TABLE_SCHEMA = 'app' AND TABLE_NAME IN " + OTHER_CLASSES_TABLES + ")")) {
                 while (rs.next()) {
                     tables.add("`" + rs.getString(1) + "`.`" + rs.getString(2) + "`");
                 }
@@ -806,7 +821,8 @@ class ReadPathIT {
             }
             try (ResultSet rs = s.executeQuery("SELECT COUNT(*), COALESCE(SUM(CRC32(CONCAT_WS('|', TABLE_SCHEMA, "
                     + "TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE))), 0) FROM information_schema.COLUMNS "
-                    + "WHERE TABLE_SCHEMA IN ('app', 'other')")) {
+                    + "WHERE TABLE_SCHEMA IN ('app', 'other') "
+                    + "AND NOT (TABLE_SCHEMA = 'app' AND TABLE_NAME IN " + OTHER_CLASSES_TABLES + ")")) {
                 rs.next();
                 out.put("columns", rs.getLong(1));
                 out.put("schema fingerprint", rs.getLong(2));

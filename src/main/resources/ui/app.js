@@ -574,7 +574,7 @@ function renderSettings() {
   $('#s-logSql').checked = !!state.audit.logSql;
   $('#s-auditFile').value = state.audit.file || '';
   $('#s-agentProposals').checked = !!state.agentProposals;
-  $('#s-approveInEditor').checked = state.approveIn !== 'window';
+  $('#s-approveInEditor').checked = state.approveIn === 'editor';
 }
 
 async function saveSettings() {

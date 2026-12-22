@@ -6,7 +6,7 @@
 
   <groupId>io.github.culinablaz</groupId>
   <artifactId>mysql-mcp-server</artifactId>
-  <version>0.4.0-SNAPSHOT</version>
+  <version>0.5.1-SNAPSHOT</version>
   <packaging>jar</packaging>
 
   <name>mysql-mcp-server</name>
@@ -48,6 +48,14 @@
     <surefire.failIfNoSpecifiedTests>false</surefire.failIfNoSpecifiedTests>
     <failsafe.failIfNoSpecifiedTests>false</failsafe.failIfNoSpecifiedTests>
     <skipITs>false</skipITs>
+    <!-- JUnit runs test classes side by side; a class's methods run one after another unless marked otherwise. -->
+    <junit.parallel>
+      junit.jupiter.execution.parallel.enabled = true
+      junit.jupiter.execution.parallel.mode.default = same_thread
+      junit.jupiter.execution.parallel.mode.classes.default = concurrent
+      junit.jupiter.execution.parallel.config.strategy = fixed
+      junit.jupiter.execution.parallel.config.fixed.parallelism = 8
+    </junit.parallel>
   </properties>
 
   <dependencyManagement>
@@ -276,6 +284,10 @@
         <artifactId>maven-surefire-plugin</artifactId>
         <configuration>
           <redirectTestOutputToFile>true</redirectTestOutputToFile>
+          <!-- Side by side, as the integration tests below. -->
+          <properties>
+            <configurationParameters>${junit.parallel}</configurationParameters>
+          </properties>
         </configuration>
       </plugin>
 
@@ -348,6 +360,12 @@
             <it.mysql.images>${it.mysql.images}</it.mysql.images>
             <it.postgres.images>${it.postgres.images}</it.postgres.images>
           </systemPropertyVariables>
+          <!-- Test classes run side by side (their methods one after another): most of their time is spent
+               waiting on the servers, on timeouts or on the server process. Classes that share tables say so
+               with @ResourceLock. -->
+          <properties>
+            <configurationParameters>${junit.parallel}</configurationParameters>
+          </properties>
         </configuration>
         <executions>
           <execution>

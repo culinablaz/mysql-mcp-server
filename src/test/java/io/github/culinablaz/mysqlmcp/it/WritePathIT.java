@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -24,6 +25,8 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 /** execute_write and execute_ddl against real MySQL 8.0 and 8.4 servers. */
 @Testcontainers(disabledWithoutDocker = true)
+// Both classes drop and recreate app.w_items: they take turns (classes otherwise run side by side).
+@ResourceLock("app.w_items")
 class WritePathIT {
 
     static Stream<Server> servers() {

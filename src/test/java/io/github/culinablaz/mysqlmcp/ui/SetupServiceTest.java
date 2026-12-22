@@ -296,7 +296,7 @@ class SetupServiceTest {
             "UPDATE products SET price = 15 WHERE id = 17", 1,
             Map.of("kind", "update", "columns", List.of("id", "price"), "keyColumns", List.of("id"),
                     "rows", List.of(Map.of("before", List.of(17, "10.00"), "after", List.of(17, "15.00"))), "notShown", 0),
-            "Rows it would change:\nid | price\n17 | 10.00 → 15.00", null, "7");
+            "Rows it would change:\nid = 17, price = 10.00 → 15.00.", null, "7");
 
     private static CompletableFuture<SetupHost.Approval> confirmLater(SetupService s, SetupHost.Change change) {
         return CompletableFuture.supplyAsync(() -> {

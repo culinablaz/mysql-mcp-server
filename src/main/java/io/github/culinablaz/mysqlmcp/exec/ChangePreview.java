@@ -53,8 +53,9 @@ public record ChangePreview(String kind, List<String> columns, List<String> keyC
     }
 
     /**
-     * A plain-text rendering: a heading line, then one line per row with {@code old → new} in the
-     * cells that change.
+     * A plain-text rendering for a dialog in the editor: a heading line, then one line per row with
+     * {@code column = value}, and {@code old → new} in the cells that change. Each line is a sentence, so it
+     * still reads in an editor that runs the lines together into one paragraph (Cursor does).
      */
     public String toText() {
         StringBuilder sb = new StringBuilder();
@@ -65,33 +66,12 @@ public record ChangePreview(String kind, List<String> columns, List<String> keyC
                 case "insert" -> "Rows it would add:";
                 default -> after == null ? "Rows it would change, as they are now:" : "Rows it would change:";
             }).append('\n');
-            List<List<String>> cells = new ArrayList<>();
-            cells.add(columns);
             for (int i = 0; i < rows; i++) {
                 List<String> line = new ArrayList<>();
                 for (int c = 0; c < columns.size(); c++) {
-                    line.add(cell(i, c));
+                    line.add(columns.get(c) + " = " + cell(i, c));
                 }
-                cells.add(line);
-            }
-            int[] width = new int[columns.size()];
-            for (List<String> line : cells) {
-                for (int c = 0; c < line.size(); c++) {
-                    width[c] = Math.max(width[c], line.get(c).length());
-                }
-            }
-            for (List<String> line : cells) {
-                StringBuilder l = new StringBuilder();
-                for (int c = 0; c < line.size(); c++) {
-                    if (c > 0) {
-                        l.append(" | ");
-                    }
-                    l.append(line.get(c));
-                    if (c < line.size() - 1) {
-                        l.append(" ".repeat(width[c] - line.get(c).length()));
-                    }
-                }
-                sb.append(l.toString().stripTrailing()).append('\n');
+                sb.append(String.join(", ", line)).append(".\n");
             }
         }
         if (notShown > 0) {

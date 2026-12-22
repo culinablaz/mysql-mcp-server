@@ -30,6 +30,12 @@ run ITs through `verify`, not `test`. CI runs them on every pull request, and on
 MariaDB 10.11 and 11.4) and PostgreSQL 15 and 18, so there is no need to run those locally: push the branch and read the CI result. Pick
 images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11` and `-Dit.postgres.images=postgres:15`; skip integration tests with `-DskipITs`.
 
+Test classes run side by side (JUnit parallel execution, `junit.parallel` in `pom.xml`); a class's methods run one
+after another. Integration test classes share one container per server, so a class that creates, drops or changes
+something another class also touches takes a `@ResourceLock` on it (`WritePathIT` and `ChangeApprovalIT` on
+`app.w_items`), and a table it creates in `app` goes on the list `ReadPathIT.snapshot` leaves out. A test that
+mostly waits on each server in turn can run its servers at once with `@Execution(CONCURRENT)`.
+
 ## Releasing
 
 Push a tag `vMAJOR.MINOR.PATCH` from `main`. `.github/workflows/release.yml` sets that version, runs the full
