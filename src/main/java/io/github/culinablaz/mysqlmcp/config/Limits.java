@@ -11,7 +11,8 @@ import java.util.Map;
  * @param maxRows hard cap on rows returned by one call; a call may ask for fewer
  * @param maxCellChars longer text values are cut and marked
  * @param maxResponseKb approximate cap on the size of one tool result
- * @param queryTimeoutSeconds JDBC query timeout and {@code max_execution_time} for SELECTs
+ * @param queryTimeoutSeconds how long a statement may run: the server's own limit for reads, the JDBC query
+ *     timeout for writes
  * @param lockWaitTimeoutSeconds {@code innodb_lock_wait_timeout} and {@code lock_wait_timeout}
  * @param maxAffectedRows writes that change more rows than this are rolled back
  * @param maxApprovedQueryTimeoutSeconds when a read runs past {@code queryTimeoutSeconds}, the user may approve
@@ -29,6 +30,7 @@ public record Limits(
     public static final int DEFAULT_MAX_APPROVED_QUERY_TIMEOUT = 300;
     /** The highest {@code queryTimeoutSeconds} and {@code maxApprovedQueryTimeoutSeconds} the config accepts. */
     public static final int MAX_QUERY_TIMEOUT_SECONDS = 3_600;
+    private static final int READ_BACKSTOP_SECONDS = 2;
     public static final Limits BUILT_IN = new Limits(200, 1000, 64, 15, 5, 1000);
 
     public Limits(int maxRows, int maxCellChars, int maxResponseKb, int queryTimeoutSeconds,
@@ -46,6 +48,16 @@ public record Limits(
     public Limits withQueryTimeout(int seconds) {
         return new Limits(maxRows, maxCellChars, maxResponseKb, seconds, lockWaitTimeoutSeconds, maxAffectedRows,
                 maxApprovedQueryTimeoutSeconds);
+    }
+
+    /**
+     * The JDBC timeout for a read: later than the server's own limit of {@code queryTimeoutSeconds}, so that the
+     * server ends the statement and this is only a backstop. Connector/J ends one with a KILL QUERY from a second
+     * connection. With both at the same second that can arrive after the server has given up, and then it stops
+     * whatever the connection runs next (error 1317). Writes keep the plain limit: MySQL's own covers only SELECT.
+     */
+    public int readBackstopSeconds() {
+        return queryTimeoutSeconds + READ_BACKSTOP_SECONDS;
     }
 
     /** The longest a statement may run on this connection, approved or not. */

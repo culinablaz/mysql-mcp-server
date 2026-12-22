@@ -28,12 +28,26 @@ final class ShowAnalyzer {
     private ShowAnalyzer() {
     }
 
+    /**
+     * Whether a WHERE clause holds a subquery: {@code (SELECT ...)}, {@code (WITH ...)}, and MySQL's
+     * {@code (TABLE t)} and {@code (VALUES ...)}. It reads rows like any query, and a SHOW gives them away
+     * through which lines it lists or an error message.
+     */
+    static boolean hasSubquery(List<Token> tokens) {
+        for (int i = 0; i < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            if (t.isWord("SELECT") || (i > 0 && tokens.get(i - 1).is(TokenType.LPAREN)
+                    && (t.isWord("TABLE") || t.isWord("WITH") || t.isWord("VALUES")))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The referenced tables, or {@code null} when this form is not understood. */
     static Set<TableRef> tables(List<Token> tokens) {
-        for (Token t : tokens) {
-            if (t.isWord("SELECT")) {
-                return null; // a subquery in a WHERE clause; leave it to the grants
-            }
+        if (hasSubquery(tokens)) {
+            return null; // it can read any table
         }
         int i = 1;
         while (i < tokens.size() && (tokens.get(i).isWord("FULL") || tokens.get(i).isWord("EXTENDED")

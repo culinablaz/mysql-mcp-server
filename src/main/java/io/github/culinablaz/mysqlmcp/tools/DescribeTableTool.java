@@ -71,7 +71,7 @@ public final class DescribeTableTool extends AbstractTool {
         String t = table;
         Catalog catalog = runtime.dialect().catalog();
         Map<String, Object> description = context.executor().inReadTransaction(runtime, connection -> {
-            int timeout = runtime.profile().limits().queryTimeoutSeconds();
+            int timeout = runtime.profile().limits().readBackstopSeconds();
             List<Map<String, Object>> info = query(connection.prepareStatement(catalog.tableInfo()), timeout, s, t);
             if (info.isEmpty()) {
                 return null;

@@ -8,6 +8,7 @@ import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,6 +23,7 @@ import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
 
 /**
  * Runs statements that already passed the policy, inside the transaction wrapper for their tier:
@@ -31,7 +33,8 @@ import io.github.culinablaz.mysqlmcp.sql.StatementKind;
  *       MySQL's {@code sql_safe_updates}), rolled back when too many rows change or on a dry run;</li>
  *   <li>DDL: run as is (MySQL commits DDL immediately).</li>
  * </ul>
- * Every statement gets the JDBC query timeout; reads also get the server's own time limit.
+ * Every statement gets the JDBC query timeout; reads also get the server's own limit, which ends them first
+ * ({@link Limits#readBackstopSeconds}).
  */
 public final class QueryExecutor {
 
@@ -58,6 +61,7 @@ public final class QueryExecutor {
         return inRolledBackTransaction(runtime, true, limits, connection -> {
             try (Statement s = connection.createStatement()) {
                 prepare(s, limits);
+                s.setQueryTimeout(limits.readBackstopSeconds());
                 s.setMaxRows(maxRows + 1);
                 long start = System.nanoTime();
                 if (!s.execute(c.sql())) {
@@ -82,7 +86,7 @@ public final class QueryExecutor {
     public QueryResult runPrepared(Connection connection, Limits limits, ResultReader reader, String sql,
             List<?> params, int maxRows) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setQueryTimeout(limits.queryTimeoutSeconds());
+            ps.setQueryTimeout(limits.readBackstopSeconds());
             ps.setMaxRows(maxRows + 1);
             for (int i = 0; i < params.size(); i++) {
                 ps.setObject(i + 1, params.get(i));
@@ -174,7 +178,8 @@ public final class QueryExecutor {
         try (Connection connection = runtime.borrow()) {
             ServerDialect dialect = runtime.dialect();
             dialect.resetSession(connection, profile.limits(), false, runtime.policy().defaultSchema());
-            dialect.requireRollback(connection, runtime.policy().defaultSchema(), c);
+            Set<TableRef> written = dialect.requireRollback(connection, runtime.policy().defaultSchema(), c,
+                    profile.limits().queryTimeoutSeconds());
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
                 s.execute("START TRANSACTION");
@@ -185,6 +190,10 @@ public final class QueryExecutor {
                     if (preview != null) {
                         preview.before();
                     }
+                    List<Cascades.Effect> cascades = Cascades.of(connection, profile, dialect.catalog(),
+                            runtime.policy(), c, written);
+                    long behindKeys = Cascades.rows(cascades);
+                    String also = cascades.isEmpty() ? "" : " " + Cascades.describe(cascades);
                     long start = System.nanoTime();
                     long affected;
                     List<String> keys = new ArrayList<>();
@@ -200,33 +209,36 @@ public final class QueryExecutor {
                         }
                     }
                     long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-                    if (affected > maxAffectedRows) {
+                    if (affected + behindKeys > maxAffectedRows) {
                         s.execute("ROLLBACK");
                         finished = true;
-                        return new WriteResult(affected, List.of(), false, dryRun, "Rolled back: the statement changed "
-                                + affected + " rows, more than the limit of " + maxAffectedRows + ". Narrow the WHERE "
-                                + "clause, or raise max_affected_rows (the connection allows up to "
-                                + profile.limits().maxAffectedRows() + ").", elapsedMs);
+                        dialect.requireAllUndone(s);
+                        return new WriteResult(affected, List.of(), false, dryRun,
+                                overLimit(profile, affected, behindKeys, maxAffectedRows), elapsedMs, null, cascades);
                     }
                     if (dryRun) {
                         ChangePreview shown = preview.after(affected, keys);
                         s.execute("ROLLBACK");
                         finished = true;
+                        dialect.requireAllUndone(s);
                         return new WriteResult(affected, keys, false, true, "Dry run: " + affected
-                                + (affected == 1 ? " row" : " rows") + " would change. Rolled back.", elapsedMs, shown);
+                                + (affected == 1 ? " row" : " rows") + " would change. Rolled back." + also, elapsedMs, shown,
+                                cascades);
                     }
-                    if (expectedAffected >= 0 && affected != expectedAffected) {
+                    if (expectedAffected >= 0 && affected + behindKeys != expectedAffected) {
                         s.execute("ROLLBACK");
                         finished = true;
+                        dialect.requireAllUndone(s);
                         return new WriteResult(affected, List.of(), false, false, "Rolled back: it now changes "
-                                + affected + (affected == 1 ? " row" : " rows") + ", but the user approved "
+                                + (affected + behindKeys) + (affected + behindKeys == 1 ? " row" : " rows")
+                                + ", but the user approved "
                                 + expectedAffected + ". The data changed in between, so nothing was changed. Run it "
                                 + "again to ask the user again.", elapsedMs);
                     }
                     s.execute("COMMIT");
                     finished = true;
                     return new WriteResult(affected, keys, true, false, "Committed: " + affected
-                            + (affected == 1 ? " row" : " rows") + " changed.", elapsedMs);
+                            + (affected == 1 ? " row" : " rows") + " changed." + also, elapsedMs, null, cascades);
                 } finally {
                     if (!finished) {
                         rollback(runtime, connection);
@@ -234,6 +246,25 @@ public final class QueryExecutor {
                 }
             }
         }
+    }
+
+    /**
+     * What the agent is told about a write over the row limit. Over the connection's own limit the user decides:
+     * without saying so, agents split the change into batches that each fit. A lower limit the agent set for this
+     * call is its own to raise.
+     */
+    private static String overLimit(ConnectionProfile profile, long affected, long behindKeys, int maxAffectedRows) {
+        int allowed = profile.limits().maxAffectedRows();
+        String changed = "Rolled back: the statement changed " + (affected + behindKeys) + " rows"
+                + (behindKeys == 0 ? "" : " (" + behindKeys + " of them through foreign keys)")
+                + ", more than the limit of ";
+        if (affected + behindKeys <= allowed) {
+            return changed + maxAffectedRows + " set for this call. If it should change that many, raise "
+                    + "max_affected_rows (the connection allows up to " + allowed + "); if not, correct the WHERE clause.";
+        }
+        return changed + allowed + " per write on connection '" + profile.name() + "'. If it matches rows you did not "
+                + "mean, correct the WHERE clause. If it needs them all, do not split it into smaller writes to get "
+                + "around the limit: ask the user. Only they can raise maxAffectedRows, in the setup page.";
     }
 
     /** Runs a classified DDL statement and returns the server's warnings, if any. */

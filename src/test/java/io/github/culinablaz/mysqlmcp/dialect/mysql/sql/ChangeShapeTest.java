@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
+import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.Test;
@@ -8,6 +9,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 
 
 /** The SELECT that shows which rows a write would touch, cut from the write's own text. */
@@ -104,5 +106,24 @@ class ChangeShapeTest {
     })
     void noWhereOrNoSubquery(String sql) throws Exception {
         assertThat(ChangeShapes.whereHasSubquery(classifier.classify(sql))).isFalse();
+    }
+
+    @Test
+    void namesTheColumnsAnUpdateSets() throws Exception {
+        assertThat(setColumns("UPDATE t x SET x.Id = 5, `name` = IF(a = 1, 'b', 'c'), n = n + 1 WHERE z = 1"))
+                .containsExactlyInAnyOrder("id", "name", "n");
+        assertThat(setColumns("UPDATE t SET a = b = 1 ORDER BY c LIMIT 1")).containsExactly("a");
+        assertThat(setColumns("DELETE FROM t WHERE a = 1")).isEmpty();
+    }
+
+    private static Set<String> setColumns(String sql) throws SqlRejectedException {
+        return ChangeShapes.setColumns(new StatementClassifier().classify(sql));
+    }
+
+    /** Text direction characters are data in a string, and only there. */
+    @Test
+    void stringsMayHoldTextDirectionCharacters() throws Exception {
+        assertThat(new StatementClassifier().classify("INSERT INTO t VALUES ('\u200Fabc')").kind())
+                .isEqualTo(StatementKind.INSERT);
     }
 }

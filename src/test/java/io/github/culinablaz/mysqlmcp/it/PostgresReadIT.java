@@ -165,6 +165,54 @@ class PostgresReadIT {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
+    @SuppressWarnings("unchecked")
+    void describesKeysAndGeneratedColumns(Server server) throws Exception {
+        try (Connection c = server.superuser(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS sales.keys");
+            s.execute("CREATE TABLE sales.keys (id int PRIMARY KEY, code text UNIQUE, a int, b int, live text, "
+                    + "note text, twice int GENERATED ALWAYS AS (a * 2) " + (server.major() >= 18 ? "VIRTUAL" : "STORED")
+                    + ", UNIQUE (a, b))");
+            s.execute("CREATE UNIQUE INDEX ON sales.keys (live) INCLUDE (note) WHERE a > 0");
+            s.execute("GRANT SELECT ON sales.keys TO reader");
+        }
+        try (ToolHarness tools = new ToolHarness(reader(server, Limits.BUILT_IN))) {
+            List<Map<String, Object>> columns = (List<Map<String, Object>>) structured(tools.call("describe_table",
+                    "connection", "pg", "table", "sales.keys")).get("columns");
+            Map<String, String> keys = new java.util.TreeMap<>();
+            columns.forEach(c -> keys.put((String) c.get("name"), String.valueOf(c.get("key"))));
+            assertThat(keys).containsEntry("id", "PRI").containsEntry("code", "UNI").containsEntry("a", "MUL")
+                    .containsEntry("b", "null").containsEntry("live", "MUL").containsEntry("note", "null")
+                    .containsEntry("twice", "null");
+            assertThat(columns.get(6)).containsEntry("extra",
+                    server.major() >= 18 ? "virtual generated" : "generated");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void bigNumbersAndBitsKeepTheirDigits(Server server) {
+        try (ToolHarness tools = new ToolHarness(reader(server, Limits.BUILT_IN))) {
+            CallToolResult result = tools.call("run_query", "connection", "pg", "sql",
+                    "SELECT 9007199254740993::bigint, 7, B'0101', 1.50::numeric(5,2), count(*) FROM customers");
+            assertThat(rows(result)).as(text(result)).containsExactly(List.of("9007199254740993", 7L, "0101", "1.50", "2"));
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void thePlanCountsTheRowsAScanReads(Server server) throws Exception {
+        PostgresDriver driver = new PostgresDriver();
+        try (Connection c = server.superuser(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS sales.many");
+            s.execute("CREATE TABLE sales.many AS SELECT g AS id, g % 100 AS k FROM generate_series(1, 5000) g");
+            s.execute("ANALYZE sales.many");
+            assertThat(driver.attach(driver.identify(c)).planFacts(c, "SELECT * FROM sales.many WHERE k = 1", 5))
+                    .containsExactly("many: reads every row, no index used, about 5,000 rows");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
     void explainsQueries(Server server) {
         try (ToolHarness tools = new ToolHarness(reader(server, Limits.BUILT_IN))) {
             CallToolResult plan = tools.call("explain_query", "connection", "pg", "sql",

@@ -20,11 +20,16 @@ final class PostgresCatalog implements Catalog {
     private static final String TABLE_KINDS = "('r', 'p', 'f')";
     private static final String VIEW_KINDS = "('v', 'm')";
     private static final String ALL_KINDS = "('r', 'p', 'f', 'v', 'm')";
+    /**
+     * As MySQL fills {@code COLUMN_KEY}: PRI for the primary key's columns, UNI for a column that is unique on its
+     * own, MUL for the first column of another index, and nothing for a column no index starts with.
+     */
     private static final String COLUMN_KEY = "(SELECT CASE WHEN bool_or(i.indisprimary) THEN 'PRI' "
-            + "WHEN bool_or(i.indisunique) THEN 'UNI' ELSE 'MUL' END FROM pg_catalog.pg_index i "
-            + "WHERE i.indrelid = c.oid AND a.attnum = ANY (i.indkey))";
+            + "WHEN bool_or(i.indisunique AND i.indnkeyatts = 1 AND i.indpred IS NULL) THEN 'UNI' "
+            + "WHEN bool_or(i.indkey[0] = a.attnum) THEN 'MUL' END FROM pg_catalog.pg_index i "
+            + "WHERE i.indrelid = c.oid AND a.attnum = ANY (i.indkey[0:i.indnkeyatts - 1]))";
     private static final String EXTRA = "CASE WHEN a.attidentity IN ('a', 'd') THEN 'identity' "
-            + "WHEN a.attgenerated = 's' THEN 'generated' ELSE NULL END";
+            + "WHEN a.attgenerated = 's' THEN 'generated' WHEN a.attgenerated = 'v' THEN 'virtual generated' END";
     private static final String COLUMN_DEFAULT = "(SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) "
             + "FROM pg_catalog.pg_attrdef d WHERE d.adrelid = a.attrelid AND d.adnum = a.attnum)";
     private static final String ATTRIBUTES = "FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c "
@@ -70,6 +75,33 @@ final class PostgresCatalog implements Catalog {
                 + "JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.col "
                 + "JOIN pg_catalog.pg_attribute ra ON ra.attrelid = con.confrelid AND ra.attnum = k.refcol "
                 + "WHERE con.contype = 'f' AND n.nspname = ? AND c.relname = ? ORDER BY con.conname, k.pos";
+    }
+
+    /**
+     * Keys across schemas count, and so do those a deleted row's own children set off. A partitioned table's key is
+     * listed once, not again for each partition that holds it.
+     */
+    @Override
+    public String actingForeignKeys() {
+        return "WITH RECURSIVE acting AS (SELECT con.* FROM pg_catalog.pg_constraint con WHERE con.contype = 'f' "
+                + "AND (con.confdeltype IN ('c', 'n', 'd') OR con.confupdtype IN ('c', 'n', 'd')) "
+                + "AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint up WHERE up.oid = con.conparentid "
+                + "AND up.conrelid <> con.conrelid)), "
+                + "reached(oid) AS (SELECT c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n "
+                + "ON n.oid = c.relnamespace WHERE n.nspname = ? "
+                + "UNION SELECT a.conrelid FROM reached r JOIN acting a ON a.confrelid = r.oid) "
+                + "SELECT n.nspname AS child_schema, c.relname AS child, con.conname AS name, a.attname AS col, "
+                + "rn.nspname AS parent_schema, rc.relname AS parent, ra.attname AS parent_col, "
+                + action("con.confdeltype") + " AS on_delete, " + action("con.confupdtype") + " AS on_update "
+                + "FROM acting con JOIN reached ON reached.oid = con.confrelid "
+                + "JOIN pg_catalog.pg_class c ON c.oid = con.conrelid "
+                + "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                + "JOIN pg_catalog.pg_class rc ON rc.oid = con.confrelid "
+                + "JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace "
+                + "CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(col, refcol, pos) "
+                + "JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.col "
+                + "JOIN pg_catalog.pg_attribute ra ON ra.attrelid = con.confrelid AND ra.attnum = k.refcol "
+                + "ORDER BY n.nspname, c.relname, con.conname, k.pos";
     }
 
     private static String action(String column) {

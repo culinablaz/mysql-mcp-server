@@ -12,6 +12,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.stream.Stream;
 
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -24,6 +25,8 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 /** execute_write and execute_ddl against real MySQL 8.0 and 8.4 servers. */
 @Testcontainers(disabledWithoutDocker = true)
+// Both classes drop and recreate app.w_items: they take turns (classes otherwise run side by side).
+@ResourceLock("app.w_items")
 class WritePathIT {
 
     static Stream<Server> servers() {
@@ -185,12 +188,15 @@ class WritePathIT {
             assertThat(result.isError()).isFalse();
             assertThat(structured(result)).containsEntry("affectedRows", 3L).containsEntry("committed", false)
                     .containsEntry("rolledBack", true);
-            assertThat(text(result)).contains("more than the limit of 2");
+            assertThat(text(result)).contains("more than the limit of 2 per write on connection 'rw'",
+                    "do not split it", "ask the user");
             assertThat(count(server, "SELECT COUNT(*) FROM app.w_items WHERE v = 0")).isZero();
 
             CallToolResult lower = tools.call("execute_write", "connection", "rw", "sql",
                     "DELETE FROM w_items WHERE grp = 2", "max_affected_rows", 1);
             assertThat(structured(lower)).containsEntry("rolledBack", true);
+            assertThat(text(lower)).contains("the limit of 1 set for this call", "allows up to 2")
+                    .doesNotContain("ask the user");
             assertThat(count(server, "SELECT COUNT(*) FROM app.w_items")).isEqualTo(5);
         }
     }
@@ -252,6 +258,138 @@ class WritePathIT {
                     "UPDATE legacy SET v = 2 WHERE id = 1");
             assertThat(text(result)).contains("MyISAM");
             assertThat(count(server, "SELECT v FROM app.legacy WHERE id = 1")).isEqualTo(1);
+        }
+    }
+
+    /**
+     * A table that cannot roll back, reached through a view or an alias: a dry run, or a change the user
+     * rejects, would stay. Views over InnoDB tables, and joins that only read such a table, still work.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void refusesWritesThatCannotRollBackBehindViewsAndAliases(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP VIEW IF EXISTS app.w_mi_view, app.w_nested_view, app.w_inno_view, app.w_unseen_view");
+            s.execute("DROP TABLE IF EXISTS app.w_mi, app.w_inno");
+            s.execute("CREATE TABLE app.w_mi (id INT PRIMARY KEY, v INT) ENGINE=MyISAM");
+            s.execute("CREATE TABLE app.w_inno (id INT PRIMARY KEY, v INT) ENGINE=InnoDB");
+            s.execute("INSERT INTO app.w_mi VALUES (1, 1), (2, 1)");
+            s.execute("INSERT INTO app.w_inno VALUES (1, 1), (2, 1)");
+            s.execute("CREATE VIEW app.w_mi_view AS SELECT id, v FROM app.w_mi");
+            s.execute("CREATE VIEW app.w_nested_view AS SELECT id, v FROM app.w_mi_view");
+            s.execute("CREATE VIEW app.w_inno_view AS SELECT id, v FROM app.w_inno WHERE id > 0");
+            s.execute("CREATE VIEW app.w_unseen_view AS SELECT id FROM other.t");
+        }
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 100))) {
+            for (String sql : List.of(
+                    "UPDATE w_mi_view SET v = 9 WHERE id = 1",
+                    "UPDATE w_nested_view SET v = 9 WHERE id = 1",
+                    "INSERT INTO w_mi_view VALUES (9, 9)",
+                    "DELETE FROM w_mi_view WHERE id = 1",
+                    "DELETE m FROM w_mi AS m WHERE m.id = 1",
+                    "DELETE m FROM w_inno i JOIN w_mi AS m ON m.id = i.id WHERE i.id = 1",
+                    "DELETE w_inno FROM w_mi AS w_inno WHERE w_inno.id = 1",
+                    "UPDATE w_inno i JOIN (w_mi m) ON m.id = i.id SET m.v = 9 WHERE i.id = 1")) {
+                CallToolResult dryRun = tools.call("execute_write", "connection", "rw", "sql", sql, "dry_run", true);
+                assertThat(dryRun.isError()).as(sql).isTrue();
+                assertThat(text(dryRun)).as(sql).contains("MyISAM");
+            }
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "INSERT INTO w_unseen_view VALUES (1)"))).contains("cannot see which tables view");
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_mi WHERE v = 1")).isEqualTo(2);
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_mi")).isEqualTo(2);
+
+            for (String sql : List.of(
+                    "UPDATE w_inno_view SET v = 2 WHERE id = 1",
+                    "DELETE i FROM w_inno AS i JOIN w_mi m ON m.id = i.id WHERE i.id = 1")) {
+                CallToolResult written = tools.call("execute_write", "connection", "rw", "sql", sql);
+                assertThat(written.isError()).as(sql + ": " + text(written)).isFalse();
+                assertThat(structured(written)).as(sql).containsEntry("affectedRows", 1L)
+                        .containsEntry("committed", true);
+            }
+            // A CTE is no table, so it is not looked for. MariaDB 10.11 and 11.4 have no WITH ... UPDATE.
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "WITH c AS (SELECT 2 AS id) UPDATE w_inno i JOIN c ON c.id = i.id SET i.v = 5 WHERE i.id = 2")))
+                    .containsAnyOf("\"committed\":true", "Error 1064");
+        }
+    }
+
+    /** The statement names no such table, but its trigger writes to one: the server says what did not roll back. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void saysWhenATriggersChangeDidNotRollBack(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS app.w_logged, app.w_log");
+            s.execute("CREATE TABLE app.w_logged (id INT PRIMARY KEY) ENGINE=InnoDB");
+            s.execute("CREATE TABLE app.w_log (id INT) ENGINE=MyISAM");
+            s.execute("CREATE TRIGGER app.w_logged_ai AFTER INSERT ON app.w_logged FOR EACH ROW "
+                    + "INSERT INTO app.w_log VALUES (NEW.id)");
+        }
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 100))) {
+            CallToolResult dryRun = tools.call("execute_write", "connection", "rw", "sql",
+                    "INSERT INTO w_logged VALUES (1)", "dry_run", true);
+            assertThat(dryRun.isError()).as(text(dryRun)).isTrue();
+            assertThat(text(dryRun)).contains("not all of it");
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_logged")).isZero();
+        }
+    }
+
+    /** Rows that go or change through foreign keys: counted, named, and part of the row limit. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void countsRowsBehindForeignKeys(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS app.w_note, app.w_grandchild, app.w_child, app.w_parent, app.w_tree");
+            s.execute("CREATE TABLE app.w_parent (id INT PRIMARY KEY, code INT NOT NULL UNIQUE, v INT)");
+            s.execute("CREATE TABLE app.w_child (id INT PRIMARY KEY, a INT, b INT, "
+                    + "FOREIGN KEY (a) REFERENCES app.w_parent (id) ON DELETE CASCADE, "
+                    + "FOREIGN KEY (b) REFERENCES app.w_parent (id) ON DELETE CASCADE)");
+            s.execute("CREATE TABLE app.w_grandchild (id INT PRIMARY KEY, child INT, "
+                    + "FOREIGN KEY (child) REFERENCES app.w_child (id) ON DELETE CASCADE)");
+            s.execute("CREATE TABLE app.w_note (id INT PRIMARY KEY, code INT, "
+                    + "FOREIGN KEY (code) REFERENCES app.w_parent (code) ON DELETE SET NULL ON UPDATE CASCADE)");
+            s.execute("CREATE TABLE app.w_tree (id INT PRIMARY KEY, up INT, "
+                    + "FOREIGN KEY (up) REFERENCES app.w_tree (id) ON DELETE CASCADE)");
+            s.execute("INSERT INTO app.w_parent VALUES (1, 10, 0), (2, 20, 0), (3, 30, 0)");
+            // Child 1 refers to parent 1 twice, and counts once.
+            s.execute("INSERT INTO app.w_child VALUES (1, 1, 1), (2, 1, 2), (3, 2, NULL)");
+            s.execute("INSERT INTO app.w_grandchild VALUES (1, 1), (2, 1), (3, 2), (4, 3)");
+            s.execute("INSERT INTO app.w_note VALUES (1, 10), (2, 20)");
+            s.execute("INSERT INTO app.w_tree VALUES (1, NULL), (2, 1), (3, 2)");
+        }
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 100))) {
+            String delete = "DELETE FROM w_parent WHERE id = 1";
+            CallToolResult dryRun = tools.call("execute_write", "connection", "rw", "sql", delete, "dry_run", true);
+            assertThat(text(dryRun)).contains("deletes 2 rows in app.w_child", "deletes 3 rows in app.w_grandchild",
+                    "changes 1 row in app.w_note");
+            assertThat(structured(dryRun)).containsEntry("affectedRows", 1L);
+
+            // 1 + 2 + 3 + 1 rows: over a limit of 6, within one of 7.
+            CallToolResult over = tools.call("execute_write", "connection", "rw", "sql", delete, "max_affected_rows", 6);
+            assertThat(text(over)).contains("changed 7 rows (6 of them through foreign keys)");
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_child")).isEqualTo(3);
+
+            // An update of the key others refer to, and one that leaves it alone.
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "UPDATE w_parent SET code = 11 WHERE id = 1", "dry_run", true)))
+                    .contains("changes 1 row in app.w_note");
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "UPDATE w_parent SET v = 1 WHERE id = 1", "dry_run", true))).doesNotContain("foreign keys");
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "DELETE FROM w_parent WHERE id = 3", "dry_run", true))).doesNotContain("foreign keys");
+
+            // Not counted, but named: a table that refers to itself, and a multi-table DELETE.
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "DELETE FROM w_tree WHERE id = 1", "dry_run", true))).contains("may delete rows in app.w_tree");
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "DELETE p FROM w_parent p JOIN w_note n ON n.code = p.code WHERE p.id = 1", "dry_run", true)))
+                    .contains("may delete rows in app.w_child");
+
+            CallToolResult done = tools.call("execute_write", "connection", "rw", "sql", delete, "max_affected_rows", 7);
+            assertThat(structured(done)).as(text(done)).containsEntry("committed", true);
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_child")).isEqualTo(1);
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_grandchild")).isEqualTo(1);
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_note WHERE code IS NULL")).isEqualTo(1);
         }
     }
 

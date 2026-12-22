@@ -10,6 +10,7 @@ import java.sql.Statement;
 import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -161,7 +162,8 @@ final class PostgresDialect implements ServerDialect {
         try (Statement s = connection.createStatement()) {
             s.setEscapeProcessing(false);
             s.setQueryTimeout(timeoutSeconds);
-            try (ResultSet rs = s.executeQuery("EXPLAIN (FORMAT JSON) " + select)) {
+            // VERBOSE adds each table's schema.
+            try (ResultSet rs = s.executeQuery("EXPLAIN (VERBOSE, FORMAT JSON) " + select)) {
                 plan = rs.next() ? rs.getString(1) : null;
             }
         }
@@ -169,7 +171,7 @@ final class PostgresDialect implements ServerDialect {
         if (plan != null) {
             try {
                 JsonNode root = JSON.readTree(plan);
-                collect(root.path(0).path("Plan"), out);
+                collect(connection, root.path(0).path("Plan"), out);
             } catch (RuntimeException e) {
                 return List.of();
             }
@@ -177,18 +179,36 @@ final class PostgresDialect implements ServerDialect {
         return out;
     }
 
-    private static void collect(JsonNode node, List<String> out) {
+    private static void collect(Connection connection, JsonNode node, List<String> out) throws SQLException {
         if (node == null || node.isMissingNode() || out.size() >= 6) {
             return;
         }
-        String fact = planFact(node.path("Relation Name").asString(null), node.path("Node Type").asString(null),
-                node.path("Index Name").asString(null), node.path("Plan Rows").isNumber()
-                        ? node.path("Plan Rows").asLong() : null);
+        String table = node.path("Relation Name").asString(null);
+        String type = node.path("Node Type").asString(null);
+        Long rows = node.path("Plan Rows").isNumber() ? node.path("Plan Rows").asLong() : null;
+        if (table != null && rows != null && "Seq Scan".equals(type)) {
+            // The plan counts the rows left after the filter; the scan reads them all.
+            Long all = rowEstimate(connection, node.path("Schema").asString(null), table);
+            rows = all == null ? rows : Long.valueOf(Math.max(all, rows));
+        }
+        String fact = planFact(table, type, node.path("Index Name").asString(null), rows);
         if (fact != null) {
             out.add(fact);
         }
         for (JsonNode child : node.path("Plans")) {
-            collect(child, out);
+            collect(connection, child, out);
+        }
+    }
+
+    /** About how many rows the table has, or {@code null} when it was never analyzed. */
+    private static Long rowEstimate(Connection connection, String schema, String table) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(CATALOG.rowEstimate())) {
+            ps.setString(1, schema);
+            ps.setString(2, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                long rows = rs.next() ? rs.getLong(1) : 0;
+                return rows > 0 ? rows : null;
+            }
         }
     }
 
@@ -208,30 +228,49 @@ final class PostgresDialect implements ServerDialect {
 
     /**
      * Every PostgreSQL table rolls back, but a foreign table's rows live in another server, which a ROLLBACK here
-     * may not reach. Writes to foreign tables are refused.
+     * may not reach. Writes to foreign tables are refused, also through a view or a partitioned table.
      */
     @Override
-    public void requireRollback(Connection connection, String defaultSchema, Classification write)
-            throws SQLException, SqlRejectedException {
-        String sql = "SELECT c.relkind FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n "
-                + "ON n.oid = c.relnamespace WHERE n.nspname = ? AND c.relname = ?";
+    public Set<TableRef> requireRollback(Connection connection, String defaultSchema, Classification write,
+            int timeoutSeconds) throws SQLException, SqlRejectedException {
+        String sql = """
+                WITH RECURSIVE reached(oid, part) AS (
+                  SELECT c.oid, false FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = ? AND c.relname = ?
+                  UNION
+                  SELECT next.oid, r.part OR next.part FROM reached r CROSS JOIN LATERAL (
+                    SELECT d.refobjid, false FROM pg_catalog.pg_rewrite w JOIN pg_catalog.pg_depend d ON d.objid = w.oid
+                    WHERE w.ev_class = r.oid AND d.classid = 'pg_catalog.pg_rewrite'::regclass
+                      AND d.refclassid = 'pg_catalog.pg_class'::regclass
+                    UNION ALL
+                    SELECT i.inhrelid, true FROM pg_catalog.pg_inherits i WHERE i.inhparent = r.oid) next(oid, part))
+                SELECT n.nspname, c.relname, c.relkind = 'f', r.part FROM reached r
+                  JOIN pg_catalog.pg_class c ON c.oid = r.oid JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace""";
+        Set<TableRef> written = new LinkedHashSet<>();
         for (TableRef target : write.targets()) {
             String schema = target.schemaOr(defaultSchema);
             if (schema == null) {
                 continue;
             }
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setQueryTimeout(timeoutSeconds);
                 ps.setString(1, schema);
                 ps.setString(2, target.name());
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next() && "f".equals(rs.getString(1))) {
-                        throw new SqlRejectedException("Table " + new TableRef(schema, target.name()) + " is a "
-                                + "foreign table, whose rows a rollback here may not reach, so the affected-row limit "
-                                + "and dry_run cannot be enforced. This server does not write to such tables.");
+                    while (rs.next()) {
+                        if (rs.getBoolean(3)) {
+                            throw new SqlRejectedException("Table " + new TableRef(schema, target.name()) + " is or uses "
+                                    + "a foreign table, whose rows a rollback here may not reach, so the affected-row "
+                                    + "limit and dry_run cannot be enforced. This server does not write to such tables.");
+                        }
+                        if (!rs.getBoolean(4)) { // a partition's rows are its parent's
+                            written.add(new TableRef(rs.getString(1), rs.getString(2)));
+                        }
                     }
                 }
             }
         }
+        return written;
     }
 
     /**

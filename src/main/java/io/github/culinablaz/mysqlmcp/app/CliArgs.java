@@ -22,7 +22,7 @@ public record CliArgs(String config, boolean version, boolean help, boolean chec
     public static final String USAGE = """
             Usage: mysql-mcp-server [setup | serve] [--config <file>] [--check] [--version] [--help]
 
-            Gives AI agents (MCP clients) guarded access to MySQL and MariaDB.
+            Gives AI agents (MCP clients) guarded access to MySQL, MariaDB and PostgreSQL.
 
               setup            Open the setup page in your browser to manage connections, passwords
                                and editors (127.0.0.1 only; stops when you close its window). With no

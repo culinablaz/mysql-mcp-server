@@ -34,6 +34,14 @@ public interface Catalog {
     String foreignKeys();
 
     /**
+     * The foreign keys that change rows by themselves when a row they refer to is deleted or changed
+     * ({@code CASCADE}, {@code SET NULL}, {@code SET DEFAULT}), as far as a write in one schema can set them off.
+     * One parameter, the schema; one row per key column, by key and position: {@code child_schema, child, name, col,
+     * parent_schema, parent, parent_col, on_delete, on_update}.
+     */
+    String actingForeignKeys();
+
+    /**
      * The columns of the unique keys, three columns (index, column, nullable as {@code YES} or other): the
      * primary key first, then by index name and position. A dry run's preview finds the changed rows by them.
      */

@@ -204,4 +204,58 @@ class UserApprovalTest {
 
         assertThat(ask(window, answers(Action.ACCEPT, 400)).status()).isEqualTo(ChangeStatus.EXPIRED);
     }
+
+    /** Cursor runs the dialog's text together into one paragraph, so every part must still read in a line. */
+    @Test
+    void theEditorsQuestionLeadsWithTheDecisionAndReadsWhenRunTogether() {
+        Map<String, Object> rows = Map.of("kind", "update");
+        String update = UserApproval.editorMessage(new SetupHost.Change("shop", "UPDATE", "UPDATE t SET a = 1 ", 2, rows,
+                "Rows it would change:\nid = 1, a = 0 → 1.\nid = 2, a = 5 → 1.", null, null));
+        assertThat(update).isEqualTo("""
+                Run this UPDATE on connection 'shop'? A trial run, rolled back, changed 2 rows.
+
+                UPDATE t SET a = 1
+
+                Rows it would change:
+                id = 1, a = 0 → 1.
+                id = 2, a = 5 → 1.
+
+                Accept (or Submit) to run it; Decline (or Cancel) changes nothing.""");
+        assertThat(update.replaceAll("\\s+", " ")).startsWith("Run this UPDATE on connection 'shop'? A trial run, "
+                + "rolled back, changed 2 rows. UPDATE t SET a = 1 Rows it would change: id = 1, a = 0 → 1. id = 2");
+    }
+
+    @Test
+    void aNoteOnWhyNoRowsCanBeShownStaysOutOfTheEditorsQuestion() {
+        String insert = UserApproval.editorMessage(new SetupHost.Change("shop", "INSERT", "INSERT INTO t VALUES (1)", 1,
+                Map.of("kind", "other"), "The table has no AUTO_INCREMENT column to find the new rows by.", null, null));
+        assertThat(insert).startsWith("Run this INSERT on connection 'shop'? A trial run, rolled back, changed 1 row.")
+                .doesNotContain("AUTO_INCREMENT");
+        Map<String, Object> added = Map.of("kind", "insert");
+        assertThat(UserApproval.editorMessage(new SetupHost.Change("shop", "INSERT", "INSERT INTO t (v) VALUES (1)", 1,
+                added, "Rows it would add:\nid = 7, v = 1.", null, null)))
+                .startsWith("Run this INSERT on connection 'shop'? A trial run, rolled back, added 1 row.")
+                .contains("id = 7, v = 1.");
+    }
+
+    /** U+202E in a string would show the rest of the statement backwards. */
+    @Test
+    void textDirectionCharactersAreWrittenOut() {
+        SetupHost.Change change = new SetupHost.Change("shop", "UPDATE", "UPDATE t SET a = '\u202Ecba'", 1, null,
+                "a = \u2066x.", null, null);
+        assertThat(change.sql()).isEqualTo("UPDATE t SET a = '[U+202E]cba'");
+        assertThat(change.previewText()).isEqualTo("a = [U+2066]x.");
+    }
+
+    @Test
+    void ddlAndSlowReadsSayWhatIsAtStake() {
+        String ddl = UserApproval.editorMessage(new SetupHost.Change("shop", "DROP TABLE", "DROP TABLE t", -1, null,
+                "Tables: shop.t (about 40 rows).", "It deletes data and cannot be undone.", null));
+        assertThat(ddl).startsWith("Run this DROP TABLE on connection 'shop'? It deletes data and cannot be undone.")
+                .contains("Tables: shop.t (about 40 rows).");
+        String slow = UserApproval.editorMessage(new SetupHost.Change("shop", "SELECT", "SELECT * FROM t", -1, null, null,
+                "It was stopped after the connection's 30-second limit.", null, 300));
+        assertThat(slow).startsWith("Let your agent's query on connection 'shop' run again, for up to 300 seconds? It was "
+                + "stopped after the connection's 30-second limit.").endsWith("Decline (or Cancel) leaves it stopped.");
+    }
 }

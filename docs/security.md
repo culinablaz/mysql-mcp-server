@@ -70,7 +70,7 @@ Every statement is read twice, and both readings must agree:
 | --- | --- |
 | `run_query` | `SELECT` (including `WITH ... SELECT`), `TABLE`, `VALUES`, `SHOW`, `DESCRIBE`, `EXPLAIN` of a query (and MariaDB's `ANALYZE` of one) |
 | `execute_write` | `INSERT`, `UPDATE`, `DELETE`, `REPLACE` (and `WITH ... UPDATE/DELETE`); `CALL` if the connection sets `allowCall` |
-| `execute_ddl` | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`RENAME` of tables, views and indexes; `DROP`, `TRUNCATE`, `ALTER ... DROP` and `CREATE OR REPLACE TABLE` need `allowDrop` |
+| `execute_ddl` | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`RENAME` of tables, views and indexes; `DROP`, `TRUNCATE`, `ALTER ... DROP`, `CREATE OR REPLACE TABLE` and `ALTER ... ENGINE` to an engine that can lose the rows (such as BLACKHOLE or MEMORY) need `allowDrop` |
 
 Always rejected: `SET`, `USE`, transaction control, `LOCK`/`UNLOCK TABLES`, `GRANT`/`REVOKE`, user
 management, `LOAD DATA`, `HANDLER`, `PREPARE`/`EXECUTE`, `DO`, `KILL`, `SELECT ... INTO`
@@ -79,9 +79,25 @@ management, `LOAD DATA`, `HANDLER`, `PREPARE`/`EXECUTE`, `DO`, `KILL`, `SELECT .
 `performance_schema` schemas. Reads also reject `FOR UPDATE`, `FOR SHARE`, `LOCK IN SHARE MODE` and
 MariaDB sequence changes (`NEXT VALUE FOR`, `NEXTVAL`, `SETVAL`). Writes to tables that cannot roll
 back (such as MyISAM or Aria) are rejected, because the affected-row limit and `dry_run` depend on
-rollback. Writes run with `sql_safe_updates`, so an `UPDATE` or `DELETE` without a key condition is
+rollback. That holds for a table behind a view or an alias too: the server looks through the view to its
+tables, and refuses the write when the account cannot see them (it needs `SHOW VIEW` on the view and some
+privilege on its tables). If a trigger or a procedure changes a table that cannot roll back, the agent is told
+that this part was not undone. Writes run with `sql_safe_updates`, so an `UPDATE` or `DELETE` without a key condition is
 refused. That setting also refuses a key compared with a subquery (`WHERE id IN (SELECT ...)`); such a
-statement is run again with it off for that one statement, still under the affected-row limit.
+statement is run again with it off for that one statement, still under the affected-row limit. A write
+over the limit is rolled back, and the agent is told to ask you rather than split it. The limit counts
+each write on its own, so on a connection with `confirmChanges: false` it does not cap several in a row.
+
+Rows that a foreign key deletes or changes in other tables (`ON DELETE CASCADE`, `SET NULL`, `ON UPDATE
+CASCADE`) are counted before the write runs. They count towards the affected-row limit, and the result and the
+approval request name the tables. The server looks at foreign keys within the same database that the account
+can see. It names a table without a count, and leaves it out of the limit, when the rows cannot be counted: a
+multi-table `DELETE`, `REPLACE`, tables that refer to each other in a circle, or a count that takes longer than
+5 seconds. Rows changed by triggers are not counted.
+
+Invisible characters that change the direction of text (such as U+202E) are refused outside string literals,
+because they can make a statement look like another one. Inside a string, the approval request shows them as
+`[U+202E]`.
 
 Anything the parser does not understand is rejected. JSqlParser does not cover all MySQL syntax, so
 some valid statements are refused (for example `SELECT HIGH_PRIORITY 1`); the known cases are listed
@@ -141,12 +157,17 @@ ones that only describe structure (`TABLES`, `COLUMNS`, `STATISTICS`, constraint
 similar). Without that, a histogram in `information_schema.COLUMN_STATISTICS` or MariaDB's
 `mysql.column_stats` would show values from a blocked table or a masked column.
 
+**`SHOW` with a subquery.** `SHOW TABLES WHERE (SELECT ...)` reads rows like a query, and shows them through
+the lines it lists or an error message. A connection with any of these settings refuses it; `LIKE` and a
+plain `WHERE` still work.
+
 **Stored functions.** A stored function reads whatever its author wrote, and the statement that calls
 it names none of those tables: `SELECT app.get_token(42)` could return a row from a blocked table. So
 a connection with any of these settings refuses calls to stored functions: every call written with its
 schema (`app.fn(...)`), and a bare `fn(...)` when the server lists `fn` as a stored function of the
 connection's database that the account may run (the list is read from the server and refreshed every
-30 seconds). Built-in functions are not affected. A stored function that shares its name with a
+30 seconds). The servers ignore accents in these names (`gét_token` runs `get_token`), so the check does
+too. Built-in functions are not affected. A stored function that shares its name with a
 built-in one is refused as well, although MySQL and MariaDB run the built-in one for a bare call:
 there is no list of built-in names to check against, so the rule errs on the side of refusing. Loadable
 functions (UDFs) are covered only when the account can read `mysql.func`. Views, triggers and
@@ -196,30 +217,34 @@ changes no rows runs without asking.
 
 Where the question appears:
 
-1. In your editor's own dialog, through MCP elicitation, when the editor says it can show one
-   (Claude Code, Cursor, VS Code with Copilot, Copilot CLI and Codex 0.129 or later do). Accept runs
-   the change, decline stops it.
-2. In the setup window (the same pop-up as for agent proposals), whenever the editor gives no answer
-   that you could have given:
-   - it cannot show a dialog (Claude Desktop), or the request fails;
-   - it answers within a second, sooner than anyone could read the question. Editors do this in runs
-     nobody watches (`claude --print`, `codex exec`), with an approval policy that declines, outside an
-     agent's turn, or with a hook that answers for you. Such an answer does not count, whether it says
-     yes or no;
-   - it stays silent for 30 seconds, which is what a dialog that never appeared looks like. The window
-     then opens as well, and the first answer wins.
+1. In the setup window (the same pop-up as for agent proposals). It opens by itself, shows the rows
+   that change, and is the only answer the server can be sure came from you, since the agent never
+   gets its link.
+2. In your editor's own dialog, through MCP elicitation, when no browser can open and the editor says
+   it can show one (Claude Code, Cursor, VS Code with Copilot, Copilot CLI and Codex 0.129 or later
+   do). An answer that comes within a second, sooner than anyone could read the question, does not
+   count.
 3. Otherwise nowhere, and the change is refused. Nothing runs without an answer.
 
-So an editor that handles dialogs badly costs you nothing but the window opening, and the server does
-not need to know which editor it is talking to.
+If you would rather answer where you are working, set `setup.approveIn: editor` (on the setup page,
+turn on *Approve changes in my editor*). The editor's dialog then asks first. It asks "Run this UPDATE
+on connection 'shop'?" and says how many rows a trial run (rolled back) changed, then shows the
+statement and the rows. Accept (Submit in Cursor) runs the change; Decline or Cancel stops it. Each
+editor shows the question in its own way: Cursor runs it together into one paragraph, and Claude Code
+folds long ones. The setup window still opens whenever the editor gives no answer that you could have
+given:
 
-The editor comes first because that is where you are working. It is not proof that you answered: an
-editor can be set to answer its own dialogs after a pause (a Claude Code hook can), and the server
-cannot tell that from you. Only the setup window is proof, since the agent never gets its link. If
-you want that for every change, set `setup.approveIn: window` (on the setup page, turn off *Approve
-changes in my editor*): the window then asks first, and the editor's dialog only when no browser can
-open. Once you have chosen the window, an edit to the config file made outside the setup page cannot
-move approvals back to the editor until you confirm it there, and an agent proposal cannot set it.
+- it cannot show a dialog (Claude Desktop), or the request fails;
+- it answers within a second. Editors do this in runs nobody watches (`claude --print`,
+  `codex exec`), with an approval policy that declines, outside an agent's turn, or with a hook that
+  answers for you. Such an answer does not count, whether it says yes or no;
+- it stays silent for 30 seconds, which is what a dialog that never appeared looks like. The window
+  then opens as well, and the first answer wins.
+
+The editor's dialog is not proof that you answered: an editor can be set to answer its own dialogs
+after a pause (a Claude Code hook can), and the server cannot tell that from you. That is why the
+window is the default, why an edit to the config file made outside the setup page cannot move
+approvals to the editor until you confirm it there, and why an agent proposal cannot set it.
 
 The agent never gets the window's link and cannot answer the editor's dialog, so it cannot approve
 its own change. It gets your answer and message. A change waits up to 5 minutes, and one change waits
@@ -262,7 +287,7 @@ Only you, on this computer, can use it:
 - No response ever contains a saved password.
 - It lives as long as its window: a few seconds after you close the window (or click Close, or press
   Ctrl+C) it stops. A link that is never opened stops it after 30 minutes. A change or proposal still
-  waiting when the window closes does not run, and the agent is told nobody answered.
+  waiting when the window closes does not run, and the agent is told it was not approved.
 
 **The agent never gets the link.** When the agent opens the page (`open_setup`, or a proposal), the
 server opens the browser itself with a fresh one-time code and never logs it or returns it, so the
@@ -307,7 +332,9 @@ new list instead.
 ## PostgreSQL
 
 A `postgres` connection has the same tools, limits, data reach, masked columns, dry runs and approvals
-as a MySQL one. What differs:
+as a MySQL one. PostgreSQL support is a beta: its own reading of SQL is new, and it has not been tested against
+deliberate attempts to get around it. Give the connection an account with only the rights it needs, so that the
+database refuses whatever this server might miss. What differs:
 
 - **Its own reading of SQL.** A PostgreSQL lexer decides comments (nested `/* */`), quotes, `E''`
   escapes and dollar-quoted strings; `U&` strings, `$1` parameters and a `;` inside a statement are
@@ -317,11 +344,16 @@ as a MySQL one. What differs:
   table it names: a data-changing `WITH` clause, `RETURNING` and `MERGE` are refused. Schema changes
   are `CREATE`, `ALTER` and `DROP` of tables, views and indexes, and `TRUNCATE`; `CASCADE`, temporary
   tables, `OWNER TO`, `SET SCHEMA` and switching triggers or row security on or off are refused.
+- **A missing `WHERE` is refused.** PostgreSQL has no `sql_safe_updates`, so the server itself refuses an
+  `UPDATE` or `DELETE` without a `WHERE` clause. `WHERE true` says that every row is meant; the affected-row
+  limit and approvals still apply. Unlike MySQL's setting, this does not check that the condition uses a key.
 - **Writes roll back.** Every table rolls back on PostgreSQL, so dry runs and the affected-row limit
   work everywhere except on foreign tables, whose rows live on another server: writes to those are
-  refused. A dry run's preview finds rows again by primary key, as on MySQL.
+  refused, also through a view or a partitioned table. A dry run's preview finds rows again by primary key, as on MySQL.
+- **Rows behind foreign keys** are counted as on MySQL, in every schema of the database, and `SET DEFAULT`
+  counts too. A table the account cannot read is named without a number.
 - **Masked columns** follow the same rules, plus what PostgreSQL adds: a table name or alias used as a
-  value (`to_jsonb(t)`, `t::text`) and `t.*` inside an expression are the whole row, masked columns
+  value (`to_jsonb(t)`, `t::text`, `t.to_jsonb`) and `t.*` inside an expression are the whole row, masked columns
   included, so they are refused; so is a table alias that renames columns (`FROM t AS x(a, b)`), and
   `RENAME old TO new` without `COLUMN` counts as a rename. Values PostgreSQL quotes in an error
   (`invalid input syntax for type integer: "..."`) are hidden.
@@ -335,7 +367,8 @@ as a MySQL one. What differs:
   `standard_conforming_strings`, a read-only default transaction and a `search_path` of the
   connection's first schema plus `pg_temp`. Every read runs in a read-only transaction that rolls back.
 - **The catalog.** `pg_catalog` tables that hold copies of values (statistics, `pg_authid`, settings)
-  count as data and need the schema to be allowed; the ones that only describe structure are readable.
+  count as data and need the schema to be allowed; the ones that only describe structure or count how
+  often tables and indexes are used (`pg_stat_user_tables`) are readable.
 - **Grant check.** Superuser, `CREATEROLE`, `CREATEDB`, `REPLICATION`, `BYPASSRLS` and the file,
   program and signal roles are warned about as risky; table write privileges, ownership and
   `pg_write_all_data` count as write access.

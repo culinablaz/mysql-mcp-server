@@ -1,6 +1,8 @@
 package io.github.culinablaz.mysqlmcp.dialect.postgres.sql;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
@@ -55,6 +57,42 @@ final class PostgresChangeShapes {
         }
         int where = firstAtDepthZero(tokens, set + 1, Set.of("WHERE"));
         return new ChangeShape(ChangeShape.Kind.UPDATE, target, select(sql, tokens, prefix, from, set, where));
+    }
+
+    /** The columns an UPDATE sets, {@code (a, b) = ...} included, as PostgreSQL folds them. */
+    static Set<String> setColumns(Classification c) {
+        List<Token> tokens;
+        try {
+            tokens = PostgresLexer.tokenize(c.sql());
+        } catch (SqlRejectedException e) {
+            return Set.of();
+        }
+        int verb = firstAtDepthZero(tokens, 0, Set.of("UPDATE"));
+        int set = verb < 0 ? -1 : firstAtDepthZero(tokens, verb + 1, Set.of("SET"));
+        if (set < 0) {
+            return Set.of();
+        }
+        Set<String> out = new HashSet<>();
+        int depth = 0;
+        boolean target = true;
+        for (int i = set + 1; i < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            if (t.is(TokenType.LPAREN)) {
+                depth++;
+            } else if (t.is(TokenType.RPAREN)) {
+                depth--;
+            } else if (depth == 0 && t.is(TokenType.COMMA)) {
+                target = true;
+            } else if (depth == 0 && t.isOperator("=")) {
+                target = false;
+            } else if (depth == 0 && (t.isWord("FROM") && !tokens.get(i - 1).isWord("DISTINCT") || t.isWord("WHERE"))
+                    && !tokens.get(i - 1).is(TokenType.DOT)) {
+                break;
+            } else if (target && (t.is(TokenType.QUOTED_IDENT) || t.is(TokenType.WORD))) {
+                out.add(t.is(TokenType.QUOTED_IDENT) ? t.name() : t.text().toLowerCase(Locale.ROOT));
+            }
+        }
+        return out;
     }
 
     /** {@code DELETE FROM [ONLY] t [[AS] a] [WHERE ...]}, without USING. */

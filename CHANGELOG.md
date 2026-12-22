@@ -7,11 +7,76 @@ does, it says so here.
 
 ### Added
 
-- PostgreSQL 15 and later: set `type: postgres` on a connection. Reads, writes (with dry runs, previews,
+- PostgreSQL 15 and later, as a beta: set `type: postgres` on a connection, with a database account that has only
+  the rights it needs. Reads, writes (with dry runs, previews,
   the affected-row limit and approvals), schema changes, masked columns, `EXPLAIN`, `describe_table`,
   `search_objects` and the grant check work as for MySQL. The setup page has a database type choice in a
   connection's first step, and your agent can propose PostgreSQL connections. See
   [docs/configuration.md](docs/configuration.md#postgresql).
+
+### Security
+
+- Rows deleted or changed in other tables through foreign keys (`ON DELETE CASCADE` and the like) now count
+  towards the affected-row limit, and the result and the approval request name them. Before, a delete that took
+  900 child rows with it reported one row.
+- `ALTER TABLE ... ENGINE=` to an engine that can lose the rows, such as BLACKHOLE or MEMORY, needs `allowDrop`.
+- Invisible characters that change the direction of text are refused outside string literals, and written out in
+  the approval request, so a statement cannot look like another one.
+
+### Changed
+
+- When a write changes more rows than the connection's `maxAffectedRows`, the agent is now told to ask
+  you instead of splitting the change into smaller writes. The old message said to narrow the `WHERE`
+  clause, and some agents took that as advice to split. This is guidance for the agent: the limit
+  itself still counts each write separately.
+
+### Fixed
+
+- After a read hit the time limit, the next query could fail with "Query execution was interrupted" (error 1317).
+  The database driver's own timeout was set to the same second, and its stop command could arrive late and hit the
+  next query. It now waits 2 seconds longer, so the server's limit ends the read first.
+
+## 0.5.2 - 2026-12-22
+
+### Security
+
+- A write you rejected, and a dry run, could stay in a table that cannot roll back (MyISAM, Aria) when the
+  statement reached it through a view or an alias (`DELETE m FROM t AS m ...`). Such writes are now
+  refused, as they already were when the statement named the table. InnoDB tables were not affected.
+  A write through a view now needs an account that can see the view's definition (`SHOW VIEW`) and its
+  tables. If a trigger or procedure changes such a table, the agent is told that part was not undone.
+- The same aliases let an account with rights on the `mysql` schema change it. That is refused now.
+- A masked column could be read where a word in the statement was taken for the start of a table list:
+  `TRIM('x' FROM token)`, `EXTRACT(YEAR FROM born)`, `SELECT STRAIGHT_JOIN token`, after a column whose name
+  contains "join" (`SELECT joined_at, token`), and in an expression after a subquery. `TABLE t ORDER BY 3`
+  could sort by one. All are refused now.
+- `SHOW ... WHERE` with a subquery could read masked columns, and on MySQL rows of blocked tables, on any
+  connection. It is refused on connections that limit databases, tables or columns.
+- A stored function could be called on such a connection by writing its name with an accent
+  (`gét_token` runs `get_token`). That is refused too.
+
+## 0.5.1 - 2026-12-21
+
+The first release with these changes: 0.5.0 was tagged but never published.
+
+### Changed
+
+- Changes and longer runs ask for your approval in the setup window again by default. It opens by
+  itself, shows the rows that change, and looks the same whatever editor you use; editors each show
+  the question in their own way (Cursor as one paragraph, Claude Code folded). This applies to existing
+  config files too, unless they say `approveIn: editor`. To be asked in your editor first, set
+  `setup.approveIn: editor` (on the setup page, turn on *Approve changes in my editor*); the window
+  then stays the fallback, as in 0.4.0. Setting it from outside the setup page waits for your
+  confirmation there. See [docs/security.md](docs/security.md#approving-changes).
+- The approval question in an editor's dialog is easier to read, above all in Cursor, which runs
+  the text together into one paragraph. It now leads with the decision and the effect ("Run this
+  INSERT on connection 'shop'? A trial run, rolled back, added 1 row."), then the statement, then the
+  rows one sentence each, and ends with wording that fits both Accept/Decline and Submit/Cancel. The
+  note on why no rows can be shown (such as a table with no AUTO_INCREMENT column) is left out.
+- Closing the dialog without an answer (Cancel in Cursor) now tells the agent the change was not
+  approved, rather than that nobody answered.
+
+## 0.4.1 - 2026-12-21
 
 ### Fixed
 

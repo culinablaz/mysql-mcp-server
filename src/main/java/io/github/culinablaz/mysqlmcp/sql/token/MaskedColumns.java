@@ -12,6 +12,7 @@ import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.Tier;
 
 
 /**
@@ -72,9 +73,9 @@ public final class MaskedColumns {
             "UNION", "UNIQUE", "UNSIGNED", "UPDATE", "USE", "USING", "VALUES", "VARBINARY", "VARCHAR", "VIRTUAL",
             "WHEN", "WHERE", "WINDOW", "WITH", "XOR", "ZEROFILL");
 
-    /** Words after which a name is a table (or view, index or CTE) name. */
-    private static final Set<String> TABLE_BEFORE = Set.of("FROM", "JOIN", "STRAIGHT_JOIN", "UPDATE", "INTO",
-            "TABLE", "TRUNCATE", "REFERENCES", "VIEW", "INDEX");
+    /** Words after which a name is a table (or view or index) name, besides FROM and JOIN. */
+    private static final Set<String> TABLE_BEFORE = Set.of("UPDATE", "INTO", "TABLE", "TRUNCATE",
+            "REFERENCES", "VIEW", "INDEX");
     /** Modifiers that may stand between UPDATE, INSERT, REPLACE or DELETE and the table. */
     private static final Set<String> WRITE_MODIFIERS = Set.of("LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "IGNORE",
             "QUICK");
@@ -84,7 +85,7 @@ public final class MaskedColumns {
     /** Words that cannot be a table alias. */
     private static final Set<String> NOT_ALIAS = Set.of("WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW",
             "UNION", "INTERSECT", "EXCEPT", "FOR", "LOCK", "INTO", "RETURNING", "SET", "VALUES", "SELECT", "ON",
-            "USING", "JOIN", "INNER", "LEFT", "RIGHT", "CROSS", "NATURAL", "STRAIGHT_JOIN", "OUTER", "PARTITION",
+            "USING", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "STRAIGHT_JOIN", "OUTER", "PARTITION",
             "USE", "FORCE", "IGNORE", "AS", "WITH", "TABLESAMPLE", "FETCH", "OFFSET", "ALTER", "ADD", "DROP",
             "RENAME", "OWNER", "ATTACH", "DETACH", "ENABLE", "DISABLE", "VALIDATE", "CLUSTER", "INHERIT", "NO",
             "REPLICA", "RESTART", "CONTINUE", "RESTRICT", "CASCADE", "DO", "CONFLICT", "OVERRIDING", "DEFAULT");
@@ -107,6 +108,16 @@ public final class MaskedColumns {
     /** Words after USING in an ALTER TABLE that name an index method or index, not an expression. */
     private static final Set<String> INDEX_METHODS = Set.of("BTREE", "HASH", "RTREE", "GIN", "GIST", "BRIN", "SPGIST",
             "INDEX");
+
+    /**
+     * PostgreSQL also runs a function written as a column: {@code t.to_jsonb} is {@code to_jsonb(t)}, the whole row.
+     * These are the built-in functions that turn a row into text or JSON, or collect rows.
+     */
+    private static final Set<String> ROW_FUNCTIONS = Set.of("to_json", "to_jsonb", "row_to_json", "json_agg",
+            "json_agg_strict", "jsonb_agg", "jsonb_agg_strict", "array_agg", "any_value", "record_out", "record_send",
+            "quote_literal", "quote_nullable", "concat", "json_build_array", "jsonb_build_array", "hstore");
+    /** Functions that can return a row and are also usual column names: allowed as columns of a CTE. */
+    private static final Set<String> ROW_AGGREGATES = Set.of("min", "max");
 
     private MaskedColumns() {
     }
@@ -137,6 +148,11 @@ public final class MaskedColumns {
         private final Set<Integer> excused = new HashSet<>();
         /** The names that stand for a table's rows in this statement: its tables' names and aliases, lower case. */
         private final Set<String> rowNames = new HashSet<>();
+        /** Those of {@link #rowNames} that name a table, not a derived table (whose columns are all named in it). */
+        private final Set<String> tableNames = new HashSet<>();
+        /** The same, without the names of this statement's CTEs. */
+        private final Set<String> storedTableNames = new HashSet<>();
+        private final Set<Integer> fromClauses = new HashSet<>();
 
         Scan(List<Token> tokens, StatementKind kind, Rules rules, List<GlobPattern> masks, String connection) {
             this.tokens = tokens;
@@ -180,7 +196,12 @@ public final class MaskedColumns {
                     continue; // a qualifier (schema, table or alias) or a function name
                 }
                 String name = unquote(t);
-                if (rules.wholeRows() && rowNames.contains(name.toLowerCase(Locale.ROOT))) {
+                if (rules.wholeRows() && callsRowFunction(i)) {
+                    throw new SqlRejectedException("`" + unquote(tokens.get(i - 2)) + "." + name + "` can be the whole "
+                            + "row of a table, masked columns included, and connection '" + connection + "' masks "
+                            + "columns. Name the columns you need instead.");
+                }
+                if (rules.wholeRows() && !isLabelOrMember(i) && rowNames.contains(name.toLowerCase(Locale.ROOT))) {
                     throw new SqlRejectedException("`" + name + "` here is the whole row of a table, masked columns "
                             + "included, and connection '" + connection + "' masks columns. Name the columns you need "
                             + "instead (if `" + name + "` is a column, qualify it with its table).");
@@ -196,6 +217,41 @@ public final class MaskedColumns {
             }
         }
 
+        /** {@code t.to_jsonb}, which PostgreSQL runs as {@code to_jsonb(t)} when {@code t} has no such column. */
+        private boolean callsRowFunction(int i) {
+            if (i < 2 || !tokens.get(i - 1).is(TokenType.DOT) || !isName(tokens.get(i - 2))) {
+                return false;
+            }
+            String table = unquote(tokens.get(i - 2)).toLowerCase(Locale.ROOT);
+            String function = unquote(tokens.get(i)).toLowerCase(Locale.ROOT);
+            return (tableNames.contains(table) && ROW_FUNCTIONS.contains(function))
+                    || (storedTableNames.contains(table) && ROW_AGGREGATES.contains(function));
+        }
+
+        /**
+         * Whether the name at {@code i} cannot be a whole row where it stands, though a table has the same name: the
+         * column in {@code s.total}, a name given with AS, or one given right after a closing parenthesis
+         * ({@code sum(qty) s}).
+         */
+        private boolean isLabelOrMember(int i) {
+            if (i == 0) {
+                return false;
+            }
+            Token prev = tokens.get(i - 1);
+            if (prev.is(TokenType.DOT) || prev.isWord("AS")) {
+                return true;
+            }
+            if (!prev.is(TokenType.RPAREN)) {
+                return false;
+            }
+            int open = i - 1;
+            while (open >= 0 && !(tokens.get(open).is(TokenType.LPAREN) && depth[open] == depth[i - 1])) {
+                open--;
+            }
+            // DISTINCT ON (a) t and x OPERATOR(pg_catalog.||) t: an expression follows, not a name for one.
+            return !(open >= 1 && (tokens.get(open - 1).isWord("ON") || tokens.get(open - 1).isWord("OPERATOR")));
+        }
+
         // ------------------------------------------------------------ *, TABLE, NATURAL, ORDER BY 3
 
         private void checkShape() throws SqlRejectedException {
@@ -206,7 +262,7 @@ public final class MaskedColumns {
                     setOperation = true;
                 }
             }
-            boolean star = false;
+            boolean star = kind == StatementKind.TABLE; // TABLE t ORDER BY 3 sorts like SELECT * does
             Deque<Boolean> existsGroups = new ArrayDeque<>();
             for (int i = 0; i < tokens.size(); i++) {
                 Token t = tokens.get(i);
@@ -362,19 +418,26 @@ public final class MaskedColumns {
         /** Table names (with their schema) and table aliases. */
         private void markTables() throws SqlRejectedException {
             boolean[] fromList = new boolean[tokens.size() + 1];
+            findFromClauses();
             Deque<Integer> derived = new ArrayDeque<>();
+            Set<String> ctes = TableScan.scan(tokens).cteNames();
+            // Parentheses that stand where a table does: a derived table, or a join in parentheses.
+            Set<Integer> groups = new HashSet<>();
             for (int i = 0; i < tokens.size(); i++) {
                 Token t = tokens.get(i);
                 int d = depth[i];
-                if (t.is(TokenType.WORD)) {
+                if (t.is(TokenType.LPAREN)) {
+                    // What an earlier parenthesis at this depth held says nothing about this one.
+                    fromList[d + 1] = groups.contains(i);
+                } else if (t.is(TokenType.WORD)) {
                     String w = t.upper();
-                    if (w.equals("FROM") || w.contains("JOIN") || w.equals("USING") && !next(i, TokenType.LPAREN)) {
+                    if (fromClauses.contains(i) || isJoin(i) || isUsingTables(i)) {
                         fromList[d] = true;
                     } else if (FROM_LIST_END.contains(w) && !(w.equals("SET") && kind != StatementKind.UPDATE)) {
                         fromList[d] = false;
                     }
                 }
-                if (!tablePosition(i, fromList)) {
+                if (!tablePosition(i, fromList, groups)) {
                     if (t.is(TokenType.RPAREN) && !derived.isEmpty() && derived.peek() == d) {
                         derived.pop();
                         markAlias(i + 1, false);
@@ -383,12 +446,19 @@ public final class MaskedColumns {
                 }
                 int j = i;
                 while (j < tokens.size() && tokens.get(j).is(TokenType.WORD)
-                        && (WRITE_MODIFIERS.contains(tokens.get(j).upper()) || tokens.get(j).isWord("INTO"))) {
+                        && (WRITE_MODIFIERS.contains(tokens.get(j).upper()) || tokens.get(j).isWord("INTO")
+                                || tokens.get(j).isWord("LATERAL") || (rules.wholeRows() && tokens.get(j).isWord("ONLY")))) {
                     j++;
                 }
                 if (j < tokens.size() && tokens.get(j).is(TokenType.LPAREN)) {
-                    derived.push(depth[j]); // a derived table: its alias follows the closing parenthesis
+                    if (groups.add(j)) {
+                        derived.push(depth[j]); // a derived table: its alias follows the closing parenthesis
+                        fromList[depth[j] + 1] = true;
+                    }
                     continue;
+                }
+                if (j < tokens.size() && kind.isQuery() && next(j, TokenType.LPAREN)) {
+                    continue; // a function's rows (generate_series(1, 3) g): its arguments are read like any other
                 }
                 if (j >= tokens.size() || !isName(tokens.get(j))) {
                     continue;
@@ -398,13 +468,60 @@ public final class MaskedColumns {
                     j += 2;
                     excused.add(j);
                 }
-                rowNames.add(unquote(tokens.get(j)).toLowerCase(Locale.ROOT));
-                markAlias(j + 1, true);
+                // Under an alias a table's own name no longer stands for its rows.
+                String table = unquote(tokens.get(j)).toLowerCase(Locale.ROOT);
+                String alias = markAlias(j + 1, true);
+                if (alias == null || kind.tier() == Tier.DDL) {
+                    rowNames.add(table);
+                }
+                tableNames.add(alias == null ? table : alias);
+                if (!ctes.contains(table)) {
+                    storedTableNames.add(alias == null ? table : alias);
+                }
             }
         }
 
+        /**
+         * The FROM words that start a list of tables: those of a SELECT or DELETE in the same parentheses. The
+         * FROM in {@code TRIM('x' FROM token)}, {@code EXTRACT(YEAR FROM born)} or {@code IS DISTINCT FROM} is
+         * part of an expression, and what follows it is read.
+         */
+        private void findFromClauses() {
+            boolean[] query = new boolean[tokens.size() + 1];
+            for (int i = 0; i < tokens.size(); i++) {
+                Token t = tokens.get(i);
+                if (t.is(TokenType.LPAREN)) {
+                    query[depth[i] + 1] = false;
+                } else if (i > 0 && tokens.get(i - 1).is(TokenType.DOT)) {
+                    continue; // u.from is a column
+                } else if (t.isWord("SELECT") || t.isWord("DELETE")) {
+                    query[depth[i]] = true;
+                } else if (t.isWord("FROM") && query[depth[i]] && !tokens.get(i - 1).isWord("DISTINCT")
+                        && FromWords.isClause(tokens, i)) {
+                    fromClauses.add(i);
+                }
+            }
+        }
+
+        /** JOIN and STRAIGHT_JOIN between tables, not a column's name nor {@code SELECT STRAIGHT_JOIN ...}. */
+        private boolean isJoin(int i) {
+            Token t = tokens.get(i);
+            if (i == 0 || tokens.get(i - 1).is(TokenType.DOT)) {
+                return false;
+            }
+            Token prev = tokens.get(i - 1);
+            return t.isWord("JOIN") || (t.isWord("STRAIGHT_JOIN") && reserved.contains("STRAIGHT_JOIN")
+                    && !(prev.is(TokenType.WORD) && SELECT_MODIFIERS.contains(prev.upper())));
+        }
+
+        /** The USING of {@code DELETE FROM a USING b}, not of a join or of {@code ORDER BY x USING <}. */
+        private boolean isUsingTables(int i) {
+            return tokens.get(i).isWord("USING") && i + 1 < tokens.size() && isName(tokens.get(i + 1))
+                    && !next(i, TokenType.LPAREN) && !tokens.get(i + 1).isWord("OPERATOR");
+        }
+
         /** Whether the token at {@code i} starts a table reference. */
-        private boolean tablePosition(int i, boolean[] fromList) {
+        private boolean tablePosition(int i, boolean[] fromList, Set<Integer> groups) {
             if (i == 0) {
                 return false;
             }
@@ -412,12 +529,22 @@ public final class MaskedColumns {
             if (prev.is(TokenType.COMMA)) {
                 return fromList[depth[i]];
             }
+            if (prev.is(TokenType.LPAREN) && groups.contains(i - 1)) {
+                Token t = tokens.get(i); // FROM (a JOIN b ...), not FROM (SELECT ...)
+                return !(t.isWord("SELECT") || t.isWord("WITH") || t.isWord("VALUES") || t.isWord("TABLE"));
+            }
             if (!prev.is(TokenType.WORD)) {
                 return false;
             }
             String w = prev.upper();
             if (w.equals("UPDATE") && i >= 2 && tokens.get(i - 2).isWord("DO")) {
                 return false; // ON CONFLICT ... DO UPDATE SET: assignments, not a table
+            }
+            if (w.equals("FROM")) {
+                return fromClauses.contains(i - 1);
+            }
+            if (w.equals("JOIN") || w.equals("STRAIGHT_JOIN")) {
+                return isJoin(i - 1);
             }
             if (TABLE_BEFORE.contains(w)) {
                 return true;
@@ -447,8 +574,10 @@ public final class MaskedColumns {
         /**
          * {@code [AS] alias} after a table reference. With {@link Rules#wholeRows}, a base table's alias may not rename
          * its columns ({@code t AS x(a, b)}): {@code b} could be a masked column under a new name.
+         *
+         * @return the alias in lower case, or {@code null} when there is none
          */
-        private void markAlias(int i, boolean baseTable) throws SqlRejectedException {
+        private String markAlias(int i, boolean baseTable) throws SqlRejectedException {
             if (i < tokens.size() && tokens.get(i).isWord("AS")) {
                 i++;
             }
@@ -461,11 +590,14 @@ public final class MaskedColumns {
                                 + "table's columns, and connection '" + connection + "' masks columns. Use the "
                                 + "column names, with AS for each one you rename.");
                     }
-                    return;
+                    return null;
                 }
                 excused.add(i);
-                rowNames.add(unquote(tokens.get(i)).toLowerCase(Locale.ROOT));
+                String alias = unquote(tokens.get(i)).toLowerCase(Locale.ROOT);
+                rowNames.add(alias);
+                return alias;
             }
+            return null;
         }
 
         /** Index names in {@code USE INDEX (...)}, {@code FORCE KEY FOR JOIN (...)} and the like. */

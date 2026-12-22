@@ -125,6 +125,7 @@ public final class PostgresClassifier {
             checkReadTokens(tokens);
         } else {
             checkChangeTokens(tokens, lead);
+            requireWhere(tokens, lead);
         }
         Set<String> identifiers = identifiers(tokens);
         Set<FunctionCall> calls = FunctionCalls.scan(tokens, kind);
@@ -437,6 +438,30 @@ public final class PostgresClassifier {
         }
     }
 
+    /**
+     * An UPDATE or DELETE needs a WHERE of its own, as MySQL's {@code sql_safe_updates} asks there: one without it is
+     * more often a mistake than a wish, and on a small table the affected-row limit would not stop it.
+     */
+    private static void requireWhere(List<Token> tokens, Lead lead) throws SqlRejectedException {
+        if (lead.kind() != StatementKind.UPDATE && lead.kind() != StatementKind.DELETE) {
+            return;
+        }
+        int depth = 0;
+        for (int i = lead.verb(); i < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            if (t.is(TokenType.LPAREN)) {
+                depth++;
+            } else if (t.is(TokenType.RPAREN)) {
+                depth--;
+            } else if (depth == 0 && t.isWord("WHERE") && !tokens.get(i - 1).is(TokenType.DOT)) {
+                return;
+            }
+        }
+        throw new SqlRejectedException("This " + lead.kind().label() + " has no WHERE clause, so it would change every "
+                + "row of the table. Add a WHERE that names the rows. If the user really wants every row changed, ask "
+                + "them first, then write WHERE true.");
+    }
+
     static boolean isDenied(String function) {
         if (DENIED_FUNCTIONS.contains(function)) {
             return true;
@@ -555,7 +580,7 @@ public final class PostgresClassifier {
     /**
      * Parses the parser's copy of the statement. PostgreSQL syntax JSqlParser does not know, and that does not change
      * which tables the statement names, is left out of the copy: {@code ONLY} before a table (no inheritance children),
-     * {@code CONCURRENTLY}, {@code RESTART IDENTITY} and {@code CONTINUE IDENTITY}; and {@code ALTER VIEW} goes as
+     * {@code CONCURRENTLY}, {@code RESTART IDENTITY}, {@code CONTINUE IDENTITY} and a constraint's {@code NOT VALID}; and {@code ALTER VIEW} goes as
      * {@code ALTER TABLE}.
      */
     private static Statement parseQuotingNames(List<Token> tokens, StatementKind kind) throws SqlRejectedException {
@@ -574,6 +599,9 @@ public final class PostgresClassifier {
                     && i + 1 < tokens.size() && tokens.get(i + 1).isWord("IDENTITY")) {
                 rewritten.put(i, "");
                 rewritten.put(i + 1, "");
+            } else if (kind == StatementKind.ALTER_TABLE && t.isWord("VALID") && prev != null && prev.isWord("NOT")) {
+                rewritten.put(i - 1, ""); // ADD CONSTRAINT ... NOT VALID: checked for new rows only
+                rewritten.put(i, "");
             } else if (kind == StatementKind.ALTER_VIEW && i == 1) {
                 rewritten.put(i, "TABLE");
             }

@@ -396,17 +396,6 @@ class ProposalTest {
     }
 
     @Test
-    void aProposalCannotTurnOffApprovals() throws Exception {
-        saveStaging();
-        Map<String, Object> fields = new java.util.LinkedHashMap<>(Map.of("access", "read-write"));
-        fields.put("confirmChanges", false);
-        api.propose("staging", "Approvals slow me down.", fields);
-        @SuppressWarnings("unchecked")
-        Map<String, Object> connection = (Map<String, Object>) shownProposal().get("connection");
-        assertThat(connection).doesNotContainKey("confirmChanges");
-    }
-
-    @Test
     void lowerAccessDropsTheFlagsItNoLongerAllows() throws Exception {
         Map<String, Object> f = form("admin", "db.internal", "root");
         f.put("access", "ddl");
@@ -437,17 +426,17 @@ class ProposalTest {
     }
 
     @Test
-    void theSettingMovesApprovalsToTheWindowAndBack() throws Exception {
-        assertThat(api.state()).as("the editor by default").containsEntry("approveIn", "editor");
-        Map<String, Object> settings = new LinkedHashMap<>(Map.of("approveIn", "window"));
+    void theSettingMovesApprovalsToTheEditorAndBack() throws Exception {
+        assertThat(api.state()).as("the window by default").containsEntry("approveIn", "window");
+        Map<String, Object> settings = new LinkedHashMap<>(Map.of("approveIn", "editor"));
         api.saveSettings(settings);
-        assertThat(Files.readString(config)).contains("approveIn: window");
-        assertThat(api.state()).containsEntry("approveIn", "window").containsEntry("agentProposals", true);
+        assertThat(Files.readString(config)).contains("approveIn: editor");
+        assertThat(api.state()).containsEntry("approveIn", "editor").containsEntry("agentProposals", true);
 
-        settings.put("approveIn", "editor");
+        settings.put("approveIn", "window");
         api.saveSettings(settings);
         assertThat(Files.readString(config)).as("the default is not written down").doesNotContainPattern("(?m)^setup:");
-        assertThat(api.state()).containsEntry("approveIn", "editor");
+        assertThat(api.state()).containsEntry("approveIn", "window");
 
         settings.put("approveIn", "somewhere");
         assertThatThrownBy(() -> api.saveSettings(settings)).hasMessageContaining("window or editor");

@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -10,7 +11,9 @@ import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 import io.github.culinablaz.mysqlmcp.sql.SqlEngine;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
 import io.github.culinablaz.mysqlmcp.sql.token.MaskedColumns;
+import io.github.culinablaz.mysqlmcp.sql.token.TableScan;
 import io.github.culinablaz.mysqlmcp.sql.token.Token;
 import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
@@ -65,12 +68,37 @@ public final class MySqlEngine implements SqlEngine {
         return ChangeShapes.of(write);
     }
 
+    @Override
+    public Set<String> setColumns(Classification write) {
+        return ChangeShapes.setColumns(write);
+    }
+
     /**
      * Whether an UPDATE or DELETE has its own WHERE clause with a subquery in it, which
      * {@code sql_safe_updates} refuses even when the key is compared.
      */
     public static boolean whereHasSubquery(Classification c) {
         return ChangeShapes.whereHasSubquery(c);
+    }
+
+    /**
+     * The tables a view's definition reads, as {@code information_schema.VIEWS} prints it: names with their
+     * schema, except the view's own CTEs. Empty when none can be found.
+     */
+    public static Set<TableRef> viewTables(String definition) {
+        try {
+            TableScan.Result r = TableScan.scan(SqlLexer.tokenize(definition, true));
+            Set<TableRef> out = new LinkedHashSet<>(r.tables());
+            out.removeIf(t -> t.schema() == null && r.cteNames().contains(t.name().toLowerCase(Locale.ROOT)));
+            return out;
+        } catch (SqlRejectedException e) {
+            return Set.of();
+        }
+    }
+
+    @Override
+    public boolean showsThroughSubquery(Classification c) throws SqlRejectedException {
+        return c.kind() == StatementKind.SHOW && ShowAnalyzer.hasSubquery(SqlLexer.tokenize(c.sql(), true));
     }
 
     @Override

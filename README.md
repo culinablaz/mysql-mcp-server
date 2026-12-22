@@ -27,7 +27,7 @@ it, to change data. The server keeps the logins and checks every statement befor
 - **Tunnels built in.** Reach a database through `kubectl port-forward`, `ssh -L` or
   `cloud-sql-proxy`; the server starts the tunnel when needed and stops it when idle.
 - **MySQL 8.0 and 8.4, MariaDB 10.11 and 11.4**, detected automatically. PostgreSQL 15 and later
-  too ([details](docs/configuration.md#postgresql)).
+  too, as a beta ([details](docs/configuration.md#postgresql)).
 
 ## Quick start
 
@@ -122,8 +122,9 @@ default:
 
   Click **Run it** or **Don't run it**, and if you like, add a message for the agent. If you approve,
   the change runs for real, and is rolled back if it now changes a different number of rows than you
-  saw. The question appears in your editor's own dialog (Claude Code, Cursor, VS Code, Codex, Copilot
-  CLI) or in the setup window. Nothing changes without your answer, and the agent cannot answer for
+  saw. The question appears in the setup window, which opens by itself, or, if you turn that on, in
+  your editor's own dialog (Claude Code, Cursor, VS Code, Codex, Copilot CLI). Nothing changes without
+  your answer, and the agent cannot answer for
   you: it never gets the window's link.
 - **Off:** changes run at once, without asking. They still run in a transaction and are limited by
   **Max rows a write may change**. Use this for local and development databases.

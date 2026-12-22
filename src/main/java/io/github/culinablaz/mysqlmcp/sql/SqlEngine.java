@@ -1,6 +1,7 @@
 package io.github.culinablaz.mysqlmcp.sql;
 
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 /**
@@ -26,6 +27,17 @@ public interface SqlEngine {
     /** Where the rows of a classified write are, for a dry run's preview. */
     ChangeShape changeShape(Classification write);
 
+    /** The columns an UPDATE sets, without their table, spelled as {@link #nameKey} spells them. */
+    Set<String> setColumns(Classification write);
+
+    /**
+     * How names from the server's catalog are compared: lower case by default. PostgreSQL keeps {@code "Users"}
+     * and {@code users} apart.
+     */
+    default String nameKey(String name) {
+        return name.toLowerCase(Locale.ROOT);
+    }
+
     /** Schemas whose objects writes and DDL may never change, lower-cased. */
     Set<String> systemSchemas();
 
@@ -46,4 +58,12 @@ public interface SqlEngine {
      * (other sessions' SQL, lock data).
      */
     boolean mayShowValues(Classification c) throws SqlRejectedException;
+
+    /**
+     * Whether this is a SHOW with a subquery in it, which reads rows like any query and gives them away through
+     * which lines it lists. Only for databases whose SHOW takes a WHERE clause.
+     */
+    default boolean showsThroughSubquery(Classification c) throws SqlRejectedException {
+        return false;
+    }
 }

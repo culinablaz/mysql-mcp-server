@@ -9,6 +9,7 @@ import java.util.Set;
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
 
 /**
  * A driver bound to one server it has identified ({@link DialectDriver#attach}): everything that depends on the
@@ -69,9 +70,17 @@ public interface ServerDialect {
      * dry runs and the affected-row limit depend on ROLLBACK. Runs on the write's connection, before it starts.
      *
      * @param defaultSchema the profile's default schema, for unqualified targets
+     * @return the tables the write changes, with their schema: its targets, and the tables behind a view
      */
-    void requireRollback(Connection connection, String defaultSchema, Classification write)
+    Set<TableRef> requireRollback(Connection connection, String defaultSchema, Classification write, int timeoutSeconds)
             throws SQLException, SqlRejectedException;
+
+    /**
+     * Called after a ROLLBACK on {@code s}: throws when the server says that part of the change stays (a trigger
+     * or procedure changed a table that cannot roll back), so that nobody is told nothing changed.
+     */
+    default void requireAllUndone(Statement s) throws SQLException {
+    }
 
     /**
      * Runs an INSERT, UPDATE, DELETE or similar inside the write's transaction and returns how many rows it

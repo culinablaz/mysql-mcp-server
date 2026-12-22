@@ -32,7 +32,10 @@ public final class PostgresEngine implements SqlEngine {
             "pg_language", "pg_partitioned_table", "pg_foreign_table", "pg_foreign_server", "pg_foreign_data_wrapper",
             "pg_tablespace", "pg_database", "pg_roles", "pg_auth_members", "pg_tables", "pg_views", "pg_matviews",
             "pg_indexes", "pg_policies", "pg_rules", "pg_settings", "pg_event_trigger", "pg_publication",
-            "pg_publication_tables", "pg_sequence");
+            "pg_publication_tables", "pg_sequence",
+            // counts of rows, scans and blocks per table and index: no values
+            "pg_stat_user_tables", "pg_stat_user_indexes", "pg_stat_all_tables", "pg_stat_all_indexes",
+            "pg_statio_user_tables", "pg_statio_user_indexes", "pg_statio_all_tables", "pg_statio_all_indexes");
 
     /**
      * PostgreSQL's reserved words, which never name a column unquoted. Non-reserved keywords ({@code key},
@@ -67,6 +70,16 @@ public final class PostgresEngine implements SqlEngine {
     @Override
     public ChangeShape changeShape(Classification write) {
         return PostgresChangeShapes.of(write);
+    }
+
+    @Override
+    public Set<String> setColumns(Classification write) {
+        return PostgresChangeShapes.setColumns(write);
+    }
+
+    @Override
+    public String nameKey(String name) {
+        return name;
     }
 
     @Override

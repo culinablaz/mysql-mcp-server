@@ -41,10 +41,10 @@ public final class ExecuteWriteTool extends AbstractTool {
                         "dry_run", Schemas.bool("Run, show the rows it would change, then roll back")),
                         "connection", "sql"))
                 .title("Execute write")
-                .description("Run one INSERT, UPDATE, DELETE or REPLACE, on a connection whose access allows writes "
+                .description("Run one INSERT, UPDATE, DELETE or REPLACE (MySQL), on a connection whose access allows writes "
                         + "(list_connections), in its own transaction, committed when the call "
                         + "returns: changes that must succeed together belong in one statement. UPDATE and DELETE "
-                        + "need a WHERE on a key column or a LIMIT. Rolled back if it changes more than "
+                        + "need a WHERE (on MySQL on a key column, or a LIMIT). Rolled back if it changes more than "
                         + "max_affected_rows. Some connections ask the user to approve each change first; the call "
                         + "waits for the answer.")
                 .annotations(DESTRUCTIVE)
@@ -67,7 +67,7 @@ public final class ExecuteWriteTool extends AbstractTool {
         }
         // Ask first: a trial run that is rolled back shows the user what would change.
         WriteResult trial = context.executor().write(runtime, c, maxAffected, true);
-        if (trial.affectedRows() > maxAffected) {
+        if (trial.totalRows() > maxAffected) {
             return result(call, trial, null);
         }
         if (trial.affectedRows() == 0 && c.kind() != StatementKind.CALL) {
@@ -77,7 +77,8 @@ public final class ExecuteWriteTool extends AbstractTool {
         }
         ChangePreview preview = trial.preview();
         SetupHost.Change change = new SetupHost.Change(runtime.name(), c.label(), sql.strip(), trial.affectedRows(),
-                preview == null ? null : preview.toMap(), preview == null ? null : preview.toText(), null,
+                preview == null ? null : preview.toMap(), preview == null ? null : preview.toText(),
+                trial.cascadesText(),
                 call.callKey());
         UserApproval.Outcome answer = UserApproval.ask(context, call, change);
         if (!answer.approved()) {
@@ -90,7 +91,7 @@ public final class ExecuteWriteTool extends AbstractTool {
         }
         call.statementType = c.label() + " (approved)";
         // Approved for this many rows: if the data changed meanwhile, roll back rather than surprise the user.
-        long expected = c.kind() == StatementKind.CALL ? -1 : trial.affectedRows();
+        long expected = c.kind() == StatementKind.CALL ? -1 : trial.totalRows();
         return result(call, context.executor().write(runtime, c, maxAffected, false, expected), answer);
     }
 

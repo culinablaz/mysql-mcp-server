@@ -70,6 +70,12 @@ public interface SetupHost {
     record Change(String connection, String statementType, String sql, long affectedRows, Map<String, Object> preview,
             String previewText, String warning, String callKey, int runSeconds) {
 
+        /** Shows characters that reorder the text around them as {@code [U+202E]}, so nothing reads as what it is not. */
+        public Change {
+            sql = TextDirection.visible(sql);
+            previewText = TextDirection.visible(previewText);
+        }
+
         public Change(String connection, String statementType, String sql, long affectedRows, Map<String, Object> preview,
                 String previewText, String warning, String callKey) {
             this(connection, statementType, sql, affectedRows, preview, previewText, warning, callKey, 0);
@@ -98,7 +104,7 @@ public interface SetupHost {
 
     /**
      * Whether changes are asked in the editor's own dialog first, with this page as the fallback
-     * ({@code setup.approveIn: editor}, the default); otherwise this page comes first.
+     * ({@code setup.approveIn: editor}); otherwise this page comes first, which is the default.
      */
     default boolean approvesInEditor() {
         return false;

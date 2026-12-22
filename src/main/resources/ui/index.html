@@ -191,7 +191,7 @@
             <div class="set-row"><div><strong>Connection proposals</strong><p>The agent can fill in a connection for you. This page then opens with its suggestion, and nothing is saved until you check it, type the password and save. The agent never sees passwords.</p></div>
               <wa-switch id="s-agentProposals" aria-label="Let the agent propose connections"></wa-switch></div>
             <wa-divider></wa-divider>
-            <div class="set-row"><div><strong>Approve changes in my editor</strong><p>Changes that wait for your approval, and slow queries that ask to run longer, ask in your editor's own dialog first (Claude Code, Cursor, VS Code, Codex, Copilot CLI). This window opens when the editor cannot ask, answers by itself, or stays silent for 30 seconds. Turn this off to always answer here: only this window proves that you answered, because an editor can be set to answer its own dialogs, for example with hooks or an autopilot mode.</p></div>
+            <div class="set-row"><div><strong>Approve changes in my editor</strong><p>Changes that wait for your approval, and slow queries that ask to run longer, normally ask in this window: it shows the rows that change, and only this window proves that you answered. Turn this on to be asked in your editor first (Claude Code, Cursor, VS Code, Codex, Copilot CLI). Each editor shows the request in its own way, and an editor can be set to answer by itself, for example with hooks or an autopilot mode. This window still opens when the editor cannot ask, answers within a second, or stays silent for 30 seconds.</p></div>
               <wa-switch id="s-approveInEditor" aria-label="Approve changes in my editor"></wa-switch></div>
           </wa-card>
         </div>
@@ -290,6 +290,7 @@
           <wa-input id="f-password" label="Password" type="password" password-toggle autocomplete="new-password" spellcheck="false" class="span2"></wa-input>
         </div>
         <p class="hint" id="password-hint"></p>
+        <div id="database-row-connect" hidden></div>
         <div class="test-row">
           <wa-button appearance="outlined" id="test-btn"><wa-icon slot="start" name="bolt"></wa-icon>Test connection</wa-button>
         </div>
@@ -314,14 +315,14 @@
       </div>
 
       <div class="step" data-step="1" hidden>
-        <wa-input id="f-database" label="Default database" placeholder="none: the agent writes schema.table" spellcheck="false" autocomplete="off"
-          hint="Used for table names without a schema. Leave empty to cover the whole server."></wa-input>
+        <div id="database-row-databases"><wa-input id="f-database" label="Default database" placeholder="none: the agent writes schema.table" spellcheck="false" autocomplete="off"
+          hint="Used for table names without a schema. Leave empty to cover the whole server."></wa-input></div>
         <div class="schemas">
-          <h3>Databases the agent may use</h3>
+          <h3 id="schemas-title">Databases the agent may use</h3>
           <p class="hint" id="schemas-hint">Run “Test connection” on the first step to pick from a list, or type names below. Leave empty to allow everything the account can see.</p>
           <div class="schema-pick" id="schema-pick" hidden>
             <wa-input id="schema-filter" size="s" placeholder="Filter databases" with-clear autocomplete="off" spellcheck="false"><wa-icon slot="start" name="magnifying-glass"></wa-icon></wa-input>
-            <div class="schema-table"><table class="data compact"><thead><tr><th class="check-col"><wa-checkbox id="schema-all" aria-label="All databases"></wa-checkbox></th><th>Database</th></tr></thead><tbody id="schema-checks"></tbody></table></div>
+            <div class="schema-table"><table class="data compact"><thead><tr><th class="check-col"><wa-checkbox id="schema-all" aria-label="All databases"></wa-checkbox></th><th id="schemas-column">Database</th></tr></thead><tbody id="schema-checks"></tbody></table></div>
           </div>
           <wa-tag-input id="f-schemasExtra" label="Other databases" placeholder="Type a name and press Enter" spellcheck="false"></wa-tag-input>
         </div>

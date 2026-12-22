@@ -19,6 +19,9 @@ import java.util.TreeMap;
 import java.util.stream.Stream;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+
+import org.junit.jupiter.api.parallel.Execution;
+import org.junit.jupiter.api.parallel.ExecutionMode;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.junit.jupiter.Testcontainers;
@@ -182,7 +185,10 @@ class ReadPathIT {
                     "SELECT token AS t FROM integration_tokens",
                     "SELECT id FROM customers ORDER BY email",
                     "SELECT * FROM (SELECT * FROM integration_tokens) x",
-                    "SELECT * FROM integration_tokens ORDER BY 2")) {
+                    "SELECT * FROM integration_tokens ORDER BY 2",
+                    "SELECT TRIM('x' FROM token) AS t FROM integration_tokens",
+                    "SELECT STRAIGHT_JOIN id, token AS t FROM integration_tokens",
+                    "SELECT id AS joined_id, (SELECT 1 FROM DUAL) AS one, IF(1, token, 2) AS t FROM integration_tokens")) {
                 CallToolResult refused = tools.call("run_query", "connection", "ro", "sql", sql);
                 assertThat(refused.isError()).as(sql).isTrue();
                 assertThat(text(refused)).as(sql).contains("connection 'ro'").doesNotContain("secret-token");
@@ -259,6 +265,8 @@ class ReadPathIT {
             long seconds = (System.nanoTime() - start) / 1_000_000_000;
             assertThat(result.isError()).isTrue();
             assertThat(text(result)).contains("ran longer than 1 seconds", "do not split it");
+            // Ended by the server's own limit, not by the driver's KILL QUERY, which can hit the next statement.
+            assertThat(text(result)).containsAnyOf("Error 3024", "Error 1969");
             assertThat(text(tools.call("list_connections"))).contains("\"queryTimeoutSeconds\":1");
             assertThat(seconds).isLessThan(10);
         }
@@ -266,6 +274,8 @@ class ReadPathIT {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
+    // Seconds of waiting on each server, which are separate: run them at once.
+    @Execution(ExecutionMode.CONCURRENT)
     void aQueryThatHitsTheLimitMayRunLongerWithTheUsersApproval(Server server) {
         // Tens of millions of rows: several seconds, past the 1-second limit and well inside the approved 120.
         String slow = "SELECT COUNT(*) FROM numbers a, numbers b, numbers c WHERE a.label < b.label AND c.n <= 250";
@@ -299,6 +309,8 @@ class ReadPathIT {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
+    // Seconds of waiting on each server, which are separate: run them at once.
+    @Execution(ExecutionMode.CONCURRENT)
     void anApprovedRunStillStopsAtTheLongerLimit(Server server) {
         Limits limits = new Limits(50, 1000, 64, 1, 1, 1000, 2);
         ChangeApprovalIT.FakeUser user = new ChangeApprovalIT.FakeUser();
@@ -479,10 +491,12 @@ class ReadPathIT {
                 "SELECT token_of(1) AS v",
                 "SELECT app.token_of(1) AS v",
                 "SELECT `token_of` (1) AS v",
+                // The servers ignore accents in routine names: this runs token_of.
+                "SELECT CONCAT(tokén_of(1)) AS v",
                 "SELECT id FROM orders WHERE token_of(1) = 'secret-token' LIMIT 1",
                 "SELECT (SELECT app.token_of(id)) AS v FROM numbers WHERE n = 1");
         try (ToolHarness tools = new ToolHarness(open, hidden, masked, oneSchema)) {
-            for (String sql : calls.subList(0, 3)) {
+            for (String sql : calls.subList(0, 4)) {
                 assertThat(text(tools.call("run_query", "connection", "open", "sql", sql))).as(sql)
                         .contains("secret-token");
             }
@@ -787,13 +801,49 @@ class ReadPathIT {
                 "ro_pw");
     }
 
+    /** A subquery in SHOW ... WHERE would read a masked column or a blocked table and show it in an error. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void showWithASubqueryDoesNotReadHiddenValues(Server server) {
+        ProfileRuntime open = server.runtime(server.profile("open", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY).build(),
+                "ro_pw");
+        ProfileRuntime hidden = server.runtime(server.profile("hidden", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
+                .denyTableData("*.integration_tokens").build(), "ro_pw");
+        ProfileRuntime masked = server.runtime(server.profile("masked", "mcp_ro", "ro_pw", AccessLevel.READ_ONLY)
+                .maskColumns("token").build(), "ro_pw");
+        String inError = "SHOW TABLES WHERE extractvalue(1, concat(0x7e, (SELECT token FROM integration_tokens LIMIT 1)))";
+        try (ToolHarness tools = new ToolHarness(open, hidden, masked)) {
+            assertThat(text(tools.call("run_query", "connection", "open", "sql", inError))).contains("secret-token");
+            for (String connection : List.of("hidden", "masked")) {
+                for (String sql : List.of(inError,
+                        "SHOW TABLES WHERE (SELECT token FROM integration_tokens LIMIT 1) LIKE 's%'",
+                        "SHOW TABLES WHERE (TABLE integration_tokens LIMIT 1) > (1, 's')")) {
+                    CallToolResult refused = tools.call("run_query", "connection", connection, "sql", sql);
+                    assertThat(refused.isError()).as(connection + ": " + sql).isTrue();
+                    assertThat(text(refused)).as(connection + ": " + sql).contains("SHOW with a subquery");
+                }
+                CallToolResult plain = tools.call("run_query", "connection", connection, "sql",
+                        "SHOW COLUMNS FROM orders WHERE Field = 'total'");
+                assertThat(plain.isError()).as(connection + ": " + text(plain)).isFalse();
+            }
+        }
+    }
+
     /** Row counts of every table in app and other, plus a fingerprint of their definitions. */
+    /**
+     * Tables that other test classes create and drop while this one runs (classes run side by side), left out of
+     * {@link #snapshot}. None of them is a target of the attacks here, and a table an attack creates still shows.
+     */
+    private static final String OTHER_CLASSES_TABLES =
+            "('w_items', 'w_nokey', 'ddl_approved', 'm_pairs', 'm_tokens', 'ddl_new', 'e2e_items', 'w_mi', 'w_inno', 'w_mi_view', 'w_nested_view', 'w_inno_view', 'w_unseen_view', 'w_logged', 'w_log', 'w_parent', 'w_child', 'w_grandchild', 'w_note', 'w_tree')";
+
     static Map<String, Long> snapshot(Server server) throws SQLException {
         Map<String, Long> out = new TreeMap<>();
         try (Connection c = server.root(); Statement s = c.createStatement()) {
             List<String> tables = new java.util.ArrayList<>();
             try (ResultSet rs = s.executeQuery("SELECT TABLE_SCHEMA, TABLE_NAME FROM information_schema.TABLES "
-                    + "WHERE TABLE_SCHEMA IN ('app', 'other') AND TABLE_TYPE = 'BASE TABLE'")) {
+                    + "WHERE TABLE_SCHEMA IN ('app', 'other') AND TABLE_TYPE = 'BASE TABLE' "
+                    + "AND NOT (TABLE_SCHEMA = 'app' AND TABLE_NAME IN " + OTHER_CLASSES_TABLES + ")")) {
                 while (rs.next()) {
                     tables.add("`" + rs.getString(1) + "`.`" + rs.getString(2) + "`");
                 }
@@ -806,7 +856,8 @@ class ReadPathIT {
             }
             try (ResultSet rs = s.executeQuery("SELECT COUNT(*), COALESCE(SUM(CRC32(CONCAT_WS('|', TABLE_SCHEMA, "
                     + "TABLE_NAME, COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE))), 0) FROM information_schema.COLUMNS "
-                    + "WHERE TABLE_SCHEMA IN ('app', 'other')")) {
+                    + "WHERE TABLE_SCHEMA IN ('app', 'other') "
+                    + "AND NOT (TABLE_SCHEMA = 'app' AND TABLE_NAME IN " + OTHER_CLASSES_TABLES + ")")) {
                 rs.next();
                 out.put("columns", rs.getLong(1));
                 out.put("schema fingerprint", rs.getLong(2));

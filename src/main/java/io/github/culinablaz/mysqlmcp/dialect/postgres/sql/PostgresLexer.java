@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.token.HiddenCharacters;
 import io.github.culinablaz.mysqlmcp.sql.token.Token;
 import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
@@ -40,6 +41,7 @@ public final class PostgresLexer {
     public static List<Token> tokenize(String sql) throws SqlRejectedException {
         PostgresLexer lexer = new PostgresLexer(sql);
         lexer.run();
+        HiddenCharacters.check(sql, lexer.tokens);
         return List.copyOf(lexer.tokens);
     }
 
