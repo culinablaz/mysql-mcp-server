@@ -3,6 +3,25 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## 0.5.2 - 2026-12-22
+
+### Security
+
+- A write you rejected, and a dry run, could stay in a table that cannot roll back (MyISAM, Aria) when the
+  statement reached it through a view or an alias (`DELETE m FROM t AS m ...`). Such writes are now
+  refused, as they already were when the statement named the table. InnoDB tables were not affected.
+  A write through a view now needs an account that can see the view's definition (`SHOW VIEW`) and its
+  tables. If a trigger or procedure changes such a table, the agent is told that part was not undone.
+- The same aliases let an account with rights on the `mysql` schema change it. That is refused now.
+- A masked column could be read where a word in the statement was taken for the start of a table list:
+  `TRIM('x' FROM token)`, `EXTRACT(YEAR FROM born)`, `SELECT STRAIGHT_JOIN token`, after a column whose name
+  contains "join" (`SELECT joined_at, token`), and in an expression after a subquery. `TABLE t ORDER BY 3`
+  could sort by one. All are refused now.
+- `SHOW ... WHERE` with a subquery could read masked columns, and on MySQL rows of blocked tables, on any
+  connection. It is refused on connections that limit databases, tables or columns.
+- A stored function could be called on such a connection by writing its name with an accent
+  (`gét_token` runs `get_token`). That is refused too.
+
 ## 0.5.1 - 2026-12-21
 
 The first release with these changes: 0.5.0 was tagged but never published.

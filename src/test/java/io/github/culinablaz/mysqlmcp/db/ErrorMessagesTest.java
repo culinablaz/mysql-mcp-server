@@ -86,6 +86,8 @@ class ErrorMessagesTest {
         assertThat(ErrorMessages.describe(new SQLException("Truncated incorrect INTEGER value: 'secret-token'",
                 "22007", 1292), masked))
                 .isEqualTo("Error 1292, SQLSTATE 22007: Truncated incorrect INTEGER value: '***'");
+        assertThat(ErrorMessages.describe(new SQLException("XPATH syntax error: '~secret-token'", "HY000", 1105),
+                masked)).isEqualTo("Error 1105, SQLSTATE HY000: XPATH syntax error: '***'");
         // A value with quotes, the following words or a line break in it does not end the match early.
         for (String value : new String[] {"it's", "a' for key 'b", "line one\nsecret-token", "x' for column 'y"}) {
             assertThat(ErrorMessages.describe(new SQLException("Duplicate entry '" + value + "' for key 'uq'",

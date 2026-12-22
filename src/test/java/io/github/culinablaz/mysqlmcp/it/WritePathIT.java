@@ -258,6 +258,79 @@ class WritePathIT {
         }
     }
 
+    /**
+     * A table that cannot roll back, reached through a view or an alias: a dry run, or a change the user
+     * rejects, would stay. Views over InnoDB tables, and joins that only read such a table, still work.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void refusesWritesThatCannotRollBackBehindViewsAndAliases(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP VIEW IF EXISTS app.w_mi_view, app.w_nested_view, app.w_inno_view, app.w_unseen_view");
+            s.execute("DROP TABLE IF EXISTS app.w_mi, app.w_inno");
+            s.execute("CREATE TABLE app.w_mi (id INT PRIMARY KEY, v INT) ENGINE=MyISAM");
+            s.execute("CREATE TABLE app.w_inno (id INT PRIMARY KEY, v INT) ENGINE=InnoDB");
+            s.execute("INSERT INTO app.w_mi VALUES (1, 1), (2, 1)");
+            s.execute("INSERT INTO app.w_inno VALUES (1, 1), (2, 1)");
+            s.execute("CREATE VIEW app.w_mi_view AS SELECT id, v FROM app.w_mi");
+            s.execute("CREATE VIEW app.w_nested_view AS SELECT id, v FROM app.w_mi_view");
+            s.execute("CREATE VIEW app.w_inno_view AS SELECT id, v FROM app.w_inno WHERE id > 0");
+            s.execute("CREATE VIEW app.w_unseen_view AS SELECT id FROM other.t");
+        }
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 100))) {
+            for (String sql : List.of(
+                    "UPDATE w_mi_view SET v = 9 WHERE id = 1",
+                    "UPDATE w_nested_view SET v = 9 WHERE id = 1",
+                    "INSERT INTO w_mi_view VALUES (9, 9)",
+                    "DELETE FROM w_mi_view WHERE id = 1",
+                    "DELETE m FROM w_mi AS m WHERE m.id = 1",
+                    "DELETE m FROM w_inno i JOIN w_mi AS m ON m.id = i.id WHERE i.id = 1",
+                    "DELETE w_inno FROM w_mi AS w_inno WHERE w_inno.id = 1",
+                    "UPDATE w_inno i JOIN (w_mi m) ON m.id = i.id SET m.v = 9 WHERE i.id = 1")) {
+                CallToolResult dryRun = tools.call("execute_write", "connection", "rw", "sql", sql, "dry_run", true);
+                assertThat(dryRun.isError()).as(sql).isTrue();
+                assertThat(text(dryRun)).as(sql).contains("MyISAM");
+            }
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "INSERT INTO w_unseen_view VALUES (1)"))).contains("cannot see which tables view");
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_mi WHERE v = 1")).isEqualTo(2);
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_mi")).isEqualTo(2);
+
+            for (String sql : List.of(
+                    "UPDATE w_inno_view SET v = 2 WHERE id = 1",
+                    "DELETE i FROM w_inno AS i JOIN w_mi m ON m.id = i.id WHERE i.id = 1")) {
+                CallToolResult written = tools.call("execute_write", "connection", "rw", "sql", sql);
+                assertThat(written.isError()).as(sql + ": " + text(written)).isFalse();
+                assertThat(structured(written)).as(sql).containsEntry("affectedRows", 1L)
+                        .containsEntry("committed", true);
+            }
+            // A CTE is no table, so it is not looked for. MariaDB 10.11 and 11.4 have no WITH ... UPDATE.
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "WITH c AS (SELECT 2 AS id) UPDATE w_inno i JOIN c ON c.id = i.id SET i.v = 5 WHERE i.id = 2")))
+                    .containsAnyOf("\"committed\":true", "Error 1064");
+        }
+    }
+
+    /** The statement names no such table, but its trigger writes to one: the server says what did not roll back. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void saysWhenATriggersChangeDidNotRollBack(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS app.w_logged, app.w_log");
+            s.execute("CREATE TABLE app.w_logged (id INT PRIMARY KEY) ENGINE=InnoDB");
+            s.execute("CREATE TABLE app.w_log (id INT) ENGINE=MyISAM");
+            s.execute("CREATE TRIGGER app.w_logged_ai AFTER INSERT ON app.w_logged FOR EACH ROW "
+                    + "INSERT INTO app.w_log VALUES (NEW.id)");
+        }
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 100))) {
+            CallToolResult dryRun = tools.call("execute_write", "connection", "rw", "sql",
+                    "INSERT INTO w_logged VALUES (1)", "dry_run", true);
+            assertThat(dryRun.isError()).as(text(dryRun)).isTrue();
+            assertThat(text(dryRun)).contains("not all of it");
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_logged")).isZero();
+        }
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
     void lockWaitsFailFast(Server server) throws Exception {
