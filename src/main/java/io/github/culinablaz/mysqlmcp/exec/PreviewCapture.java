@@ -154,7 +154,7 @@ final class PreviewCapture {
     private ChangePreview insert(long affected, List<String> generatedKeys) throws SQLException {
         String autoIncrement = autoIncrementColumn();
         if (autoIncrement == null || generatedKeys.isEmpty()) {
-            return ChangePreview.other("The table has no AUTO_INCREMENT column to find the new rows by; the values "
+            return ChangePreview.other("The table has no auto-increment or identity column to find the new rows by; the values "
                     + "are in the statement.");
         }
         List<List<Object>> keys = new ArrayList<>();

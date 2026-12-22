@@ -69,6 +69,7 @@ public final class UiServer implements AutoCloseable {
             "/index.html", "index.html",
             "/app.css", "app.css",
             "/app.js", "app.js",
+            "/connection.js", "connection.js",
             "/favicon.svg", "favicon.svg");
     private static final Map<String, String> TYPES = Map.of(
             "html", "text/html; charset=utf-8",

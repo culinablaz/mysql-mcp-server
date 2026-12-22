@@ -163,10 +163,15 @@ final class ProfileForm {
     }
 
     /**
-     * Whether host, port, tunnel or user in {@code form} differ from the saved connection. A tunnel
+     * Whether type, host, port, tunnel or user in {@code form} differ from the saved connection. A tunnel
      * command decides where the password goes, so changing it counts too.
      */
     static boolean addressChanged(Map<String, Object> saved, Map<String, Object> form) {
+        String savedType = type(saved);
+        String formType = type(form);
+        if (!savedType.equals(formType)) {
+            return true; // another kind of server, also behind the same tunnel command
+        }
         String savedTunnel = Objects.toString(saved.get(TUNNEL), "").strip();
         String formTunnel = Objects.toString(form.get(TUNNEL), "").strip();
         if (!savedTunnel.equals(formTunnel)) {
@@ -174,11 +179,6 @@ final class ProfileForm {
         }
         if (!formTunnel.isEmpty()) {
             return !Objects.equals(Objects.toString(saved.get(USER), ""), Objects.toString(form.get(USER), ""));
-        }
-        String savedType = Objects.toString(saved.get(TYPE), Dialects.DEFAULT_TYPE).strip();
-        String formType = Objects.toString(form.get(TYPE), Dialects.DEFAULT_TYPE).strip();
-        if (!savedType.equalsIgnoreCase(formType)) {
-            return true; // another kind of server
         }
         String savedHost = Objects.toString(saved.get(HOST), "").strip();
         String formHost = Objects.toString(form.get(HOST), "").strip();
@@ -192,6 +192,13 @@ final class ProfileForm {
         }
         return !savedHost.equalsIgnoreCase(formHost) || !savedPort.equals(formPort)
                 || !Objects.equals(Objects.toString(saved.get(USER), ""), Objects.toString(form.get(USER), ""));
+    }
+
+    /** The driver's own name for the connection's type, so {@code postgresql} and {@code postgres} are the same. */
+    private static String type(Map<String, Object> connection) {
+        String type = Objects.toString(connection.get(TYPE), "").strip();
+        String known = type.isEmpty() ? Dialects.DEFAULT_TYPE : type;
+        return Dialects.find(known).map(DialectDriver::type).orElse(known);
     }
 
     static Integer integer(Object value, String field) throws ApiException {

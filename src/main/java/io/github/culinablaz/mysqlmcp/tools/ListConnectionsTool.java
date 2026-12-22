@@ -28,7 +28,7 @@ public final class ListConnectionsTool extends AbstractTool {
     public McpSchema.Tool definition() {
         return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props()))
                 .title("List connections")
-                .description("List the MySQL and MariaDB database connections you can use and what each allows "
+                .description("List the MySQL, MariaDB and PostgreSQL connections you can use and what each allows "
                         + "(read-only, read-write or ddl). Call this first.")
                 .annotations(READ_ONLY)
                 .build();

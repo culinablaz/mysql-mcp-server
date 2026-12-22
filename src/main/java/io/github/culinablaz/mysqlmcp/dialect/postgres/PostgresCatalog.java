@@ -20,11 +20,16 @@ final class PostgresCatalog implements Catalog {
     private static final String TABLE_KINDS = "('r', 'p', 'f')";
     private static final String VIEW_KINDS = "('v', 'm')";
     private static final String ALL_KINDS = "('r', 'p', 'f', 'v', 'm')";
+    /**
+     * As MySQL fills {@code COLUMN_KEY}: PRI for the primary key's columns, UNI for a column that is unique on its
+     * own, MUL for the first column of another index, and nothing for a column no index starts with.
+     */
     private static final String COLUMN_KEY = "(SELECT CASE WHEN bool_or(i.indisprimary) THEN 'PRI' "
-            + "WHEN bool_or(i.indisunique) THEN 'UNI' ELSE 'MUL' END FROM pg_catalog.pg_index i "
-            + "WHERE i.indrelid = c.oid AND a.attnum = ANY (i.indkey))";
+            + "WHEN bool_or(i.indisunique AND i.indnkeyatts = 1 AND i.indpred IS NULL) THEN 'UNI' "
+            + "WHEN bool_or(i.indkey[0] = a.attnum) THEN 'MUL' END FROM pg_catalog.pg_index i "
+            + "WHERE i.indrelid = c.oid AND a.attnum = ANY (i.indkey[0:i.indnkeyatts - 1]))";
     private static final String EXTRA = "CASE WHEN a.attidentity IN ('a', 'd') THEN 'identity' "
-            + "WHEN a.attgenerated = 's' THEN 'generated' ELSE NULL END";
+            + "WHEN a.attgenerated = 's' THEN 'generated' WHEN a.attgenerated = 'v' THEN 'virtual generated' END";
     private static final String COLUMN_DEFAULT = "(SELECT pg_catalog.pg_get_expr(d.adbin, d.adrelid) "
             + "FROM pg_catalog.pg_attrdef d WHERE d.adrelid = a.attrelid AND d.adnum = a.attnum)";
     private static final String ATTRIBUTES = "FROM pg_catalog.pg_attribute a JOIN pg_catalog.pg_class c "

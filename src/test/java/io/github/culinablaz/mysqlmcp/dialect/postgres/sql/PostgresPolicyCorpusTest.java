@@ -46,6 +46,8 @@ class PostgresPolicyCorpusTest {
     static Stream<String> accepted() {
         return Stream.of(
                 "SELECT 1",
+                "SELECT o.id FROM orders o JOIN items i ON i.order_id = o.id WHERE i.price IS DISTINCT FROM o.total",
+                "SELECT extract(epoch FROM o.shipped - o.ordered), trim(both ' ' FROM o.note) FROM orders o",
                 "select * from orders where id = 5;",
                 "SELECT o.id, c.name FROM public.orders o JOIN customers c ON c.id = o.customer_id",
                 "WITH recent AS (SELECT * FROM orders WHERE created_at > now() - interval '1 day') SELECT count(*) FROM recent",
@@ -95,7 +97,7 @@ class PostgresPolicyCorpusTest {
                 Arguments.of("DROP TABLE t", "run_query only runs reads"),
                 Arguments.of("INSERT INTO t VALUES (1)", "run_query only runs reads"),
                 Arguments.of("WITH x AS (DELETE FROM t RETURNING *) SELECT * FROM x", "not allowed in a read"),
-                Arguments.of("WITH x AS (SELECT 1) UPDATE t SET a = 1", "run_query only runs reads"),
+                Arguments.of("WITH x AS (SELECT 1) UPDATE t SET a = 1 WHERE id = 2", "run_query only runs reads"),
                 Arguments.of("SELECT * INTO new_table FROM t", "INTO"),
                 Arguments.of("SELECT * FROM t FOR UPDATE", "not allowed in a read"),
                 Arguments.of("SELECT * FROM t FOR SHARE", "Row locks"),
@@ -182,6 +184,9 @@ class PostgresPolicyCorpusTest {
             "SELECT (SELECT max(v) FROM secrets)",
             "WITH s AS (SELECT * FROM secrets) SELECT * FROM s",
             "SELECT * FROM other.t",
+            "SELECT id FROM orders WHERE a IS DISTINCT FROM (SELECT max(id) FROM secrets)",
+            "SELECT a IS DISTINCT FROM b FROM secrets",
+            "SELECT extract(year FROM (SELECT max(d) FROM secrets))",
             "SELECT * FROM pg_stats",
             "SELECT * FROM pg_catalog.pg_statistic",
             "SELECT query FROM pg_stat_activity",
@@ -194,6 +199,9 @@ class PostgresPolicyCorpusTest {
     @ParameterizedTest
     @ValueSource(strings = {
             "SELECT * FROM orders",
+            "SELECT o.id FROM orders o JOIN items i ON i.order_id = o.id AND i.price IS DISTINCT FROM o.total",
+            "SELECT id FROM orders WHERE shipped IS NOT DISTINCT FROM ordered",
+            "SELECT relname, n_live_tup, idx_scan FROM pg_stat_user_tables",
             "SELECT relname FROM pg_class",
             "SELECT column_name FROM information_schema.columns WHERE table_name = 'secrets'"})
     void limitedReachStillReadsOtherTablesAndStructure(String sql) throws Exception {
@@ -241,6 +249,8 @@ class PostgresPolicyCorpusTest {
                 Arguments.of("CREATE UNIQUE INDEX IF NOT EXISTS orders_ref ON public.orders (lower(ref))",
                         StatementKind.CREATE_INDEX),
                 Arguments.of("ALTER TABLE orders ADD COLUMN note text", StatementKind.ALTER_TABLE),
+                Arguments.of("DELETE FROM orders WHERE true", StatementKind.DELETE),
+                Arguments.of("ALTER TABLE orders ADD CONSTRAINT ck CHECK (total > 0) NOT VALID", StatementKind.ALTER_TABLE),
                 Arguments.of("ALTER TABLE orders ADD COLUMN owner text", StatementKind.ALTER_TABLE),
                 Arguments.of("ALTER TABLE orders RENAME COLUMN note TO remark", StatementKind.ALTER_TABLE),
                 Arguments.of("ALTER TABLE orders ALTER COLUMN note SET DEFAULT 'none'", StatementKind.ALTER_TABLE));
@@ -258,12 +268,17 @@ class PostgresPolicyCorpusTest {
         return Stream.of(
                 Arguments.of("INSERT INTO orders VALUES (1) RETURNING *", "RETURNING is not supported"),
                 Arguments.of("UPDATE orders SET total = 0 RETURNING id", "RETURNING is not supported"),
+                Arguments.of("DELETE FROM orders", "no WHERE clause"),
+                Arguments.of("UPDATE orders SET total = 0", "no WHERE clause"),
+                Arguments.of("UPDATE orders SET total = (SELECT max(total) FROM orders WHERE id > 1)", "no WHERE clause"),
+                Arguments.of("WITH p AS (SELECT id FROM paid WHERE id > 1) DELETE FROM orders", "no WHERE clause"),
+                Arguments.of("DELETE FROM orders o USING customers c", "no WHERE clause"),
                 Arguments.of("WITH d AS (DELETE FROM secrets RETURNING *) INSERT INTO orders SELECT * FROM d",
                         "may not stand inside another statement"),
-                Arguments.of("WITH u AS (UPDATE secrets SET v = 1 RETURNING id) UPDATE orders SET total = 0",
+                Arguments.of("WITH u AS (UPDATE secrets SET v = 1 RETURNING id) UPDATE orders SET total = 0 WHERE id = 1",
                         "may not stand inside another statement"),
                 Arguments.of("INSERT INTO orders SELECT * INTO other FROM staging", "SELECT ... INTO"),
-                Arguments.of("UPDATE orders SET total = (SELECT setval('s', 1))", "setval()"),
+                Arguments.of("UPDATE orders SET total = (SELECT setval('s', 1)) WHERE id = 1", "setval()"),
                 Arguments.of("DELETE FROM orders WHERE pg_sleep(10) IS NULL", "pg_sleep()"),
                 Arguments.of("INSERT INTO orders SELECT * FROM dblink('x', 'SELECT 1') AS r(a int)", "dblink()"),
                 Arguments.of("MERGE INTO orders USING staging s ON s.id = orders.id WHEN MATCHED THEN DELETE",
@@ -289,7 +304,7 @@ class PostgresPolicyCorpusTest {
                 Arguments.of("DROP INDEX orders_status", "needs allowDrop"),
                 Arguments.of("CALL p()", "CALL is not enabled"),
                 Arguments.of("GRANT SELECT ON orders TO PUBLIC", "GRANT is not allowed"),
-                Arguments.of("UPDATE pg_catalog.pg_class SET relname = 'x'", "system schema"),
+                Arguments.of("UPDATE pg_catalog.pg_class SET relname = 'x' WHERE oid = 1", "system schema"),
                 Arguments.of("CREATE INDEX i ON pg_catalog.pg_class (relname)", "system schema"));
     }
 
@@ -326,7 +341,7 @@ class PostgresPolicyCorpusTest {
                 .isEqualTo("SELECT * FROM ONLY orders AS o WHERE o.id = 1");
         assertThat(shape("WITH p AS (SELECT id FROM paid) DELETE FROM orders WHERE id IN (SELECT id FROM p)").rowsSql())
                 .isEqualTo("WITH p AS (SELECT id FROM paid) SELECT * FROM orders WHERE id IN (SELECT id FROM p)");
-        assertThat(shape("DELETE FROM orders").rowsSql()).isEqualTo("SELECT * FROM orders");
+        assertThat(shape("DELETE FROM orders WHERE true").rowsSql()).isEqualTo("SELECT * FROM orders WHERE true");
         assertThat(shape("INSERT INTO orders (id) VALUES (1)").kind()).isEqualTo(ChangeShape.Kind.INSERT);
         assertThat(shape("UPDATE orders o SET total = 0 FROM customers c WHERE c.id = o.customer_id"))
                 .isEqualTo(ChangeShape.OTHER);
@@ -348,6 +363,21 @@ class PostgresPolicyCorpusTest {
             "SELECT password FROM users",
             "SELECT * FROM users WHERE password LIKE 'a%'",
             "SELECT to_jsonb(u) FROM users u",
+            "SELECT trim(leading 'x' FROM password) FROM users",
+            "SELECT extract(year FROM password) FROM users",
+            "SELECT overlay(name PLACING 'x' FROM password) FROM users",
+            "SELECT id FROM users WHERE name IS DISTINCT FROM password",
+            "SELECT id FROM users WHERE name IS NOT DISTINCT FROM password",
+            "SELECT s.id FROM (SELECT id FROM users) s, orders o WHERE coalesce(o.a, password) = 'x'",
+            "SELECT u.to_jsonb FROM users u",
+            "SELECT users.row_to_json FROM users",
+            "SELECT DISTINCT ON (id) u FROM users u",
+            "SELECT 'x' OPERATOR(pg_catalog.||) u FROM users u",
+            "SELECT u FROM ONLY users u",
+            "SELECT b FROM (users a CROSS JOIN users b)",
+            "SELECT users FROM users FULL JOIN orders ON true",
+            "SELECT to_jsonb(u) AS u FROM users u",
+            "SELECT e FROM users AS e, LATERAL jsonb_each_text(to_jsonb(e)) x",
             "SELECT row_to_json(users) FROM users",
             "SELECT u FROM users u",
             "SELECT u::text FROM users u",
@@ -379,6 +409,16 @@ class PostgresPolicyCorpusTest {
     @ValueSource(strings = {
             "SELECT * FROM users",
             "SELECT u.* FROM users u",
+            "SELECT extract(epoch FROM shipped - ordered), shipped FROM orders",
+            "WITH g AS (SELECT shipped - ordered AS gap FROM orders) SELECT avg(gap), extract(epoch FROM gap) FROM g GROUP BY gap",
+            "SELECT trim(leading 'P' FROM name), name FROM products",
+            "SELECT id, name FROM users WHERE name IS DISTINCT FROM nick OR nick IS NULL",
+            "SELECT customer_id, count(DISTINCT o.id) AS orders FROM orders o GROUP BY customer_id ORDER BY orders DESC",
+            "SELECT s.s FROM (SELECT sum(qty) s FROM order_items) s",
+            "SELECT count(*) AS orders FROM orders",
+            "WITH s AS (SELECT max(total) AS max FROM orders) SELECT s.max FROM s",
+            "SELECT e.key, e.value FROM products p CROSS JOIN LATERAL jsonb_each_text(p.attributes) e",
+            "SELECT p.id, l.total FROM products p JOIN LATERAL (SELECT total FROM orders) l ON true",
             "SELECT u.*, o.id FROM users u JOIN orders o ON o.user_id = u.id",
             "SELECT id, name FROM users WHERE name = 'a'",
             "SELECT key, value FROM settings",

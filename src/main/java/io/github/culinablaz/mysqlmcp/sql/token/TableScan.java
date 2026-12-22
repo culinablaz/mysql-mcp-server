@@ -96,7 +96,8 @@ public final class TableScan {
                             frame.fromList = false;
                         }
                         case "FROM" -> {
-                            if (frame.select || (deleteStatement && frames.size() == 1)) {
+                            if (FromWords.isClause(tokens, i)
+                                    && (frame.select || (deleteStatement && frames.size() == 1))) {
                                 frame.fromList = true;
                                 tablePosition = true;
                             }

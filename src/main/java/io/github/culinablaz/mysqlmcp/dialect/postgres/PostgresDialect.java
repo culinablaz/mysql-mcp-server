@@ -161,7 +161,8 @@ final class PostgresDialect implements ServerDialect {
         try (Statement s = connection.createStatement()) {
             s.setEscapeProcessing(false);
             s.setQueryTimeout(timeoutSeconds);
-            try (ResultSet rs = s.executeQuery("EXPLAIN (FORMAT JSON) " + select)) {
+            // VERBOSE adds each table's schema.
+            try (ResultSet rs = s.executeQuery("EXPLAIN (VERBOSE, FORMAT JSON) " + select)) {
                 plan = rs.next() ? rs.getString(1) : null;
             }
         }
@@ -169,7 +170,7 @@ final class PostgresDialect implements ServerDialect {
         if (plan != null) {
             try {
                 JsonNode root = JSON.readTree(plan);
-                collect(root.path(0).path("Plan"), out);
+                collect(connection, root.path(0).path("Plan"), out);
             } catch (RuntimeException e) {
                 return List.of();
             }
@@ -177,18 +178,36 @@ final class PostgresDialect implements ServerDialect {
         return out;
     }
 
-    private static void collect(JsonNode node, List<String> out) {
+    private static void collect(Connection connection, JsonNode node, List<String> out) throws SQLException {
         if (node == null || node.isMissingNode() || out.size() >= 6) {
             return;
         }
-        String fact = planFact(node.path("Relation Name").asString(null), node.path("Node Type").asString(null),
-                node.path("Index Name").asString(null), node.path("Plan Rows").isNumber()
-                        ? node.path("Plan Rows").asLong() : null);
+        String table = node.path("Relation Name").asString(null);
+        String type = node.path("Node Type").asString(null);
+        Long rows = node.path("Plan Rows").isNumber() ? node.path("Plan Rows").asLong() : null;
+        if (table != null && rows != null && "Seq Scan".equals(type)) {
+            // The plan counts the rows left after the filter; the scan reads them all.
+            Long all = rowEstimate(connection, node.path("Schema").asString(null), table);
+            rows = all == null ? rows : Long.valueOf(Math.max(all, rows));
+        }
+        String fact = planFact(table, type, node.path("Index Name").asString(null), rows);
         if (fact != null) {
             out.add(fact);
         }
         for (JsonNode child : node.path("Plans")) {
-            collect(child, out);
+            collect(connection, child, out);
+        }
+    }
+
+    /** About how many rows the table has, or {@code null} when it was never analyzed. */
+    private static Long rowEstimate(Connection connection, String schema, String table) throws SQLException {
+        try (PreparedStatement ps = connection.prepareStatement(CATALOG.rowEstimate())) {
+            ps.setString(1, schema);
+            ps.setString(2, table);
+            try (ResultSet rs = ps.executeQuery()) {
+                long rows = rs.next() ? rs.getLong(1) : 0;
+                return rows > 0 ? rows : null;
+            }
         }
     }
 

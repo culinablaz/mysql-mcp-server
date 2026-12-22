@@ -556,6 +556,13 @@ public class StatementPolicyCorpusTest {
                 Arguments.of("ALTER TABLE users ADD COLUMN x INT, RENAME COLUMN email TO contact", "renaming it would show its values"),
                 Arguments.of("ALTER TABLE users RENAME COLUMN /* c */ pin /* c */ TO /* c */ code", "renaming it would show its values"),
                 Arguments.of("SELECT password FROM users", "`password` is masked"),
+                // a FROM that is no FROM clause names a column, not a table
+                Arguments.of("SELECT TRIM(LEADING 'x' FROM token) FROM users", "`token` is masked"),
+                Arguments.of("SELECT EXTRACT(YEAR FROM token) FROM users", "`token` is masked"),
+                Arguments.of("SELECT SUBSTRING(name FROM token) FROM users", "`token` is masked"),
+                // a comma in a function's arguments, after a derived table at the same depth
+                Arguments.of("SELECT s.id FROM (SELECT id FROM users) s, users u WHERE COALESCE(name, token) = 'a'",
+                        "`token` is masked"),
                 Arguments.of("SELECT u.api_key FROM users u", "`api_key` is masked"),
                 Arguments.of("SELECT `Token` FROM users", "`Token` is masked"),
                 Arguments.of("SELECT voucher_pin FROM orders", "`voucher_pin` is masked"),

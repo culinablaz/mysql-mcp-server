@@ -18,6 +18,8 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.testcontainers.junit.jupiter.Testcontainers;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
@@ -91,7 +93,7 @@ class PostgresWriteIT {
     void tooManyRowsRollBack(Server server) throws Exception {
         items(server, "w_limit");
         try (ToolHarness tools = new ToolHarness(builder(server, AccessLevel.READ_WRITE, 1).build())) {
-            CallToolResult result = tools.call("execute_write", "connection", "pg", "sql", "DELETE FROM w_limit");
+            CallToolResult result = tools.call("execute_write", "connection", "pg", "sql", "DELETE FROM w_limit WHERE id > 0");
             assertThat(result.isError()).as(text(result)).isFalse();
             assertThat(structured(result)).containsEntry("affectedRows", 3L).containsEntry("rolledBack", true);
             assertThat(count(server, "SELECT count(*) FROM work.w_limit")).isEqualTo(3);
@@ -99,6 +101,8 @@ class PostgresWriteIT {
     }
 
     private static final List<String> REFUSED_WRITES = List.of(
+            "DELETE FROM w_refused",
+            "UPDATE w_refused SET v = 'x'",
             "DELETE FROM w_refused RETURNING *",
             "WITH d AS (DELETE FROM w_refused RETURNING *) INSERT INTO w_refused SELECT * FROM d",
             "WITH d AS (DELETE FROM w_refused RETURNING 1) SELECT * FROM d",
@@ -230,6 +234,72 @@ class PostgresWriteIT {
                 .isZero();
     }
 
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void changesWaitForApproval(Server server) throws Exception {
+        items(server, "w_ask");
+        try (Connection c = server.superuser(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS work.w_ask_ddl");
+        }
+        ChangeApprovalIT.FakeUser user = new ChangeApprovalIT.FakeUser();
+        try (ToolHarness tools = new ToolHarness(user, builder(server, AccessLevel.DDL, 100).confirmChanges().build())) {
+            CallToolResult approved = tools.call("execute_write", "connection", "pg", "sql",
+                    "UPDATE w_ask SET v = 'yes' WHERE grp = 1");
+            assertThat(structured(approved)).as(text(approved)).containsEntry("committed", true)
+                    .containsEntry("affectedRows", 2L).containsEntry("approval", "approved");
+            assertThat(user.shown.get(0).affectedRows()).isEqualTo(2);
+            assertThat(user.shown.get(0).previewText()).contains("yes");
+
+            user.answer = new SetupHost.Approval(ChangeStatus.REJECTED, null);
+            CallToolResult rejected = tools.call("execute_write", "connection", "pg", "sql",
+                    "UPDATE w_ask SET v = 'no' WHERE grp = 1");
+            assertThat(structured(rejected)).containsEntry("committed", false).containsEntry("approval", "rejected");
+            CallToolResult noTable = tools.call("execute_ddl", "connection", "pg", "sql", "CREATE TABLE w_ask_ddl (id int)");
+            assertThat(structured(noTable)).containsEntry("success", false).containsEntry("approval", "rejected");
+            assertThat(count(server, "SELECT count(*) FROM pg_class WHERE relname = 'w_ask_ddl'")).isZero();
+
+            // Another session adds a matching row while the user looks: not what they approved, so it rolls back.
+            user.answer = new SetupHost.Approval(ChangeStatus.APPROVED, null);
+            user.meanwhile = () -> {
+                try (Connection c = server.superuser(); Statement s = c.createStatement()) {
+                    s.execute("INSERT INTO work.w_ask (grp, v) VALUES (1, 'late')");
+                }
+            };
+            CallToolResult moved = tools.call("execute_write", "connection", "pg", "sql",
+                    "UPDATE w_ask SET v = 'no' WHERE grp = 1");
+            assertThat(structured(moved)).as(text(moved)).containsEntry("rolledBack", true);
+            user.meanwhile = () -> { };
+            CallToolResult table = tools.call("execute_ddl", "connection", "pg", "sql", "CREATE TABLE w_ask_ddl (id int)");
+            assertThat(structured(table)).as(text(table)).containsEntry("success", true);
+        }
+        assertThat(count(server, "SELECT count(*) FROM work.w_ask WHERE v = 'no'")).isZero();
+        assertThat(count(server, "SELECT count(*) FROM work.w_ask WHERE v = 'yes'")).isEqualTo(2);
+        assertThat(count(server, "SELECT count(*) FROM pg_class WHERE relname = 'w_ask_ddl'")).isEqualTo(1);
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void anAllowedCallRunsAndADryRunUndoesIt(Server server) throws Exception {
+        items(server, "w_call");
+        try (Connection c = server.superuser(); Statement s = c.createStatement()) {
+            s.execute("CREATE OR REPLACE PROCEDURE work.add_item(g int) LANGUAGE sql "
+                    + "AS $$ INSERT INTO work.w_call (grp, v) VALUES (g, 'called') $$");
+            s.execute("GRANT EXECUTE ON PROCEDURE work.add_item(int) TO builder");
+        }
+        // Not limited to a schema: there a procedure is refused, since what it reaches cannot be seen.
+        ProfileRuntime open = server.runtime(server.profile("pg", "builder", "builder_pw").access(AccessLevel.READ_WRITE)
+                .allowCall(true).build(), "builder_pw");
+        try (ToolHarness tools = new ToolHarness(open)) {
+            CallToolResult dry = tools.call("execute_write", "connection", "pg", "sql", "CALL work.add_item(8)",
+                    "dry_run", true);
+            assertThat(dry.isError()).as(text(dry)).isFalse();
+            assertThat(count(server, "SELECT count(*) FROM work.w_call WHERE v = 'called'")).isZero();
+            CallToolResult call = tools.call("execute_write", "connection", "pg", "sql", "CALL work.add_item(8)");
+            assertThat(structured(call)).as(text(call)).containsEntry("committed", true);
+            assertThat(count(server, "SELECT count(*) FROM work.w_call WHERE v = 'called'")).isEqualTo(1);
+        }
+    }
+
     // ------------------------------------------------------------------ helpers
 
     /** The builder account on the work schema: its tables are unqualified, and public is out of reach. */
@@ -241,6 +311,11 @@ class PostgresWriteIT {
     private record BuilderProfile(Server server, io.github.culinablaz.mysqlmcp.TestProfiles.Builder profile) {
         BuilderProfile maskColumns(String... patterns) {
             profile.maskColumns(patterns);
+            return this;
+        }
+
+        BuilderProfile confirmChanges() {
+            profile.confirmChanges(true);
             return this;
         }
 

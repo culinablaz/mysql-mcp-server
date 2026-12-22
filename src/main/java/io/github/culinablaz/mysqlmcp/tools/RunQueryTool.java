@@ -43,7 +43,7 @@ public final class RunQueryTool extends AbstractTool {
                                 10_000)),
                         "sql"))
                 .title("Run read-only query")
-                .description("Run one read-only SQL query (SELECT, SHOW, ...) on a MySQL or MariaDB database. "
+                .description("Run one read-only SQL query (SELECT, SHOW, ...) on a MySQL, MariaDB or PostgreSQL database. "
                         + "Always add LIMIT. Rows come back as arrays in column order; BIGINT and DECIMAL as strings.")
                 .annotations(READ_ONLY)
                 .build();
