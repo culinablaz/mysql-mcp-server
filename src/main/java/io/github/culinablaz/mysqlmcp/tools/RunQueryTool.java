@@ -119,7 +119,7 @@ public final class RunQueryTool extends AbstractTool {
         }
         try {
             return context.executor().inReadTransaction(runtime, connection -> runtime.dialect().planFacts(connection,
-                    c.sql(), runtime.profile().limits().queryTimeoutSeconds()));
+                    c.sql(), runtime.profile().limits().readBackstopSeconds()));
         } catch (SQLException | ConnectionUnavailableException | RuntimeException e) {
             return List.of(); // the question is still worth asking without the plan
         }
