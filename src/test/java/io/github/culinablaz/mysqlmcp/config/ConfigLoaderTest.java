@@ -159,6 +159,29 @@ class ConfigLoaderTest {
     }
 
     @Test
+    void aPostgresConnectionNeedsADatabase() throws Exception {
+        ServerConfig config = loader.parse("""
+                connections:
+                  pg:
+                    type: postgres
+                    host: db
+                    user: u
+                    database: app
+                    schemas: [sales, public]
+                    access: read-write
+                    maskColumns: ["*password*"]
+                """, Path.of("config.yaml"));
+        assertThat(config.connections().get("pg").database()).isEqualTo("app");
+        assertError("""
+                connections:
+                  pg:
+                    type: postgresql
+                    host: db
+                    user: u
+                """, "connections.pg: a postgres connection needs database");
+    }
+
+    @Test
     void theOldMaskSecretsKeyLoadsWithAWarning() throws Exception {
         ServerConfig config = loader.parse("""
                 connections:

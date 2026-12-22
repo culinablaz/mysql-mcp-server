@@ -2,23 +2,13 @@ package io.github.culinablaz.mysqlmcp.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import org.junit.jupiter.api.Test;
+
 import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
-import org.junit.jupiter.api.Test;
 
 /** What the user and the agent are told about a read that ran past the time limit. */
 class LongReadTest {
-
-    @Test
-    void thePlanIsDescribedInWords() {
-        assertThat(RunQueryTool.planFact("page_views", "ALL", null, 19_400_000L))
-                .isEqualTo("page_views: reads every row, no index used, about 19,400,000 rows");
-        assertThat(RunQueryTool.planFact("p", "index", "idx_pv_customer", "20000000"))
-                .isEqualTo("p: reads the whole index idx_pv_customer, about 20,000,000 rows");
-        assertThat(RunQueryTool.planFact("p", "ref", "idx_pv_customer", 40_000L))
-                .isEqualTo("p: uses index idx_pv_customer, about 40,000 rows");
-        assertThat(RunQueryTool.planFact(null, null, null, null)).isNull();
-    }
 
     @Test
     void theAgentIsToldNotToSplitTheQuery() {

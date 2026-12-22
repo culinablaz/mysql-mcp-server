@@ -10,6 +10,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
+
 class ClassificationTest {
 
     private final StatementClassifier classifier = new StatementClassifier();
@@ -22,13 +26,13 @@ class ClassificationTest {
 
         Classification select = classifier.classify("SELECT * FROM app.orders");
         assertThat(select.tablesKnown()).isTrue();
-        assertThat(select.tables()).containsExactly(TableRef.parse("app.orders"));
+        assertThat(select.tables()).containsExactly(Names.parse("app.orders"));
     }
 
     @Test
     void explainNamesWhatItExplains() throws Exception {
         Classification c = classifier.classify("EXPLAIN SELECT * FROM app.orders");
-        assertThat(c.tables()).containsExactly(TableRef.parse("app.orders"));
+        assertThat(c.tables()).containsExactly(Names.parse("app.orders"));
         assertThat(classifier.classify("EXPLAIN SELECT 1").tables()).isEmpty();
     }
 
@@ -50,7 +54,7 @@ class ClassificationTest {
             """)
     void targetsAreTheTablesBehindTheAliases(String sql, String expected) throws Exception {
         assertThat(classifier.classify(sql).targets())
-                .containsExactlyInAnyOrder(Arrays.stream(expected.split(", ")).map(TableRef::parse).toArray(TableRef[]::new));
+                .containsExactlyInAnyOrder(Arrays.stream(expected.split(", ")).map(Names::parse).toArray(TableRef[]::new));
     }
 
     /** A target that cannot be told apart makes every table one, or the statement is refused. */
@@ -67,14 +71,14 @@ class ClassificationTest {
         } catch (SqlRejectedException e) {
             return;
         }
-        assertThat(c.targets()).as(sql).contains(TableRef.parse("a"));
+        assertThat(c.targets()).as(sql).contains(Names.parse("a"));
     }
 
     @Test
     void aViewsTablesComeFromItsDefinition() {
-        assertThat(TableScan.ofView("select `v`.`id` AS `id` from (`app`.`a` `v` join `app`.`b` on((`v`.`id` = "
+        assertThat(MySqlEngine.viewTables("select `v`.`id` AS `id` from (`app`.`a` `v` join `app`.`b` on((`v`.`id` = "
                 + "`app`.`b`.`id`))) where exists(select 1 from `other`.`c`)"))
-                .containsExactlyInAnyOrder(TableRef.parse("app.a"), TableRef.parse("app.b"), TableRef.parse("other.c"));
-        assertThat(TableScan.ofView("")).isEmpty();
+                .containsExactlyInAnyOrder(Names.parse("app.a"), Names.parse("app.b"), Names.parse("other.c"));
+        assertThat(MySqlEngine.viewTables("")).isEmpty();
     }
 }

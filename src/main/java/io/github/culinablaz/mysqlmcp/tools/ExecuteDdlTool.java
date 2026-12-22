@@ -1,23 +1,24 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
-import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
-import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
-import io.github.culinablaz.mysqlmcp.approval.SetupHost;
-import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
-import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Classification;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.TableRef;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Tier;
-import io.github.culinablaz.mysqlmcp.exec.QueryResult;
 import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema;
+
+import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
+import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
+import io.github.culinablaz.mysqlmcp.approval.SetupHost;
+import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
+import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.exec.QueryResult;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.sql.Tier;
 
 /**
  * {@code execute_ddl}: CREATE, ALTER, DROP, TRUNCATE or RENAME of a table, view or index.
@@ -100,15 +101,15 @@ public final class ExecuteDdlTool extends AbstractTool {
     private String tablesLine(ProfileRuntime runtime, Classification c) {
         List<String> parts = new ArrayList<>();
         for (TableRef t : c.targets()) {
-            String schema = t.schemaOr(runtime.profile().database());
+            String schema = t.schemaOr(runtime.policy().defaultSchema());
             if (schema == null) {
                 parts.add(t.name());
                 continue;
             }
             String name = schema + "." + t.name();
             try {
-                QueryResult r = context.executor().metadata(runtime, "SELECT TABLE_ROWS FROM information_schema.TABLES "
-                        + "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?", List.of(schema, t.name()), 1);
+                QueryResult r = context.executor().metadata(runtime, runtime.dialect().catalog().rowEstimate(),
+                        List.of(schema, t.name()), 1);
                 if (r.rows().isEmpty()) {
                     parts.add(name + " (does not exist yet)");
                 } else {

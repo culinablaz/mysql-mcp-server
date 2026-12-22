@@ -268,6 +268,10 @@
           <wa-input id="f-name" label="Name" required pattern="[A-Za-z0-9][A-Za-z0-9_\-]{0,63}" placeholder="staging" spellcheck="false" autocomplete="off" hint="What the agent sees and asks for." class="span2"></wa-input>
           <wa-input id="f-description" label="Description" placeholder="Staging replica" autocomplete="off"></wa-input>
         </div>
+        <wa-radio-group id="f-type" value="mysql" orientation="horizontal" label="Database" class="reach">
+          <wa-radio appearance="button" value="mysql">MySQL or MariaDB</wa-radio>
+          <wa-radio appearance="button" value="postgres">PostgreSQL</wa-radio>
+        </wa-radio-group>
         <wa-radio-group id="f-reach" value="direct" orientation="horizontal" label="How to reach it" class="reach">
           <wa-radio appearance="button" value="direct"><wa-icon name="network-wired"></wa-icon> Host and port</wa-radio>
           <wa-radio appearance="button" value="tunnel"><wa-icon name="terminal"></wa-icon> Tunnel command</wa-radio>
@@ -286,6 +290,7 @@
           <wa-input id="f-password" label="Password" type="password" password-toggle autocomplete="new-password" spellcheck="false" class="span2"></wa-input>
         </div>
         <p class="hint" id="password-hint"></p>
+        <div id="database-row-connect" hidden></div>
         <div class="test-row">
           <wa-button appearance="outlined" id="test-btn"><wa-icon slot="start" name="bolt"></wa-icon>Test connection</wa-button>
         </div>
@@ -310,14 +315,14 @@
       </div>
 
       <div class="step" data-step="1" hidden>
-        <wa-input id="f-database" label="Default database" placeholder="none: the agent writes schema.table" spellcheck="false" autocomplete="off"
-          hint="Used for table names without a schema. Leave empty to cover the whole server."></wa-input>
+        <div id="database-row-databases"><wa-input id="f-database" label="Default database" placeholder="none: the agent writes schema.table" spellcheck="false" autocomplete="off"
+          hint="Used for table names without a schema. Leave empty to cover the whole server."></wa-input></div>
         <div class="schemas">
-          <h3>Databases the agent may use</h3>
+          <h3 id="schemas-title">Databases the agent may use</h3>
           <p class="hint" id="schemas-hint">Run “Test connection” on the first step to pick from a list, or type names below. Leave empty to allow everything the account can see.</p>
           <div class="schema-pick" id="schema-pick" hidden>
             <wa-input id="schema-filter" size="s" placeholder="Filter databases" with-clear autocomplete="off" spellcheck="false"><wa-icon slot="start" name="magnifying-glass"></wa-icon></wa-input>
-            <div class="schema-table"><table class="data compact"><thead><tr><th class="check-col"><wa-checkbox id="schema-all" aria-label="All databases"></wa-checkbox></th><th>Database</th></tr></thead><tbody id="schema-checks"></tbody></table></div>
+            <div class="schema-table"><table class="data compact"><thead><tr><th class="check-col"><wa-checkbox id="schema-all" aria-label="All databases"></wa-checkbox></th><th id="schemas-column">Database</th></tr></thead><tbody id="schema-checks"></tbody></table></div>
           </div>
           <wa-tag-input id="f-schemasExtra" label="Other databases" placeholder="Type a name and press Enter" spellcheck="false"></wa-tag-input>
         </div>

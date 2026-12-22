@@ -1,14 +1,14 @@
-package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
+package io.github.culinablaz.mysqlmcp.sql.token;
 
-/** Token kinds produced by {@link SqlLexer}. Comments and whitespace are not tokens. */
+/** Token kinds produced by a driver's lexer. Comments and whitespace are not tokens. */
 public enum TokenType {
     /** Unquoted identifier or keyword. */
     WORD,
-    /** {@code `identifier`}. */
+    /** {@code `identifier`} in MySQL, {@code "identifier"} in PostgreSQL. */
     QUOTED_IDENT,
     /** {@code 'text'} or {@code N'text'}. */
     STRING,
-    /** {@code "text"}: a string by default, an identifier under ANSI_QUOTES. */
+    /** MySQL's {@code "text"}: a string by default, an identifier under ANSI_QUOTES. */
     DQ_STRING,
     /** {@code X'0F'} or {@code B'101'}. */
     HEX_BIT_LITERAL,

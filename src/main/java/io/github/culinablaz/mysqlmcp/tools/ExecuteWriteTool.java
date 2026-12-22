@@ -5,12 +5,12 @@ import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Classification;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementKind;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Tier;
 import io.github.culinablaz.mysqlmcp.exec.ChangePreview;
 import io.github.culinablaz.mysqlmcp.exec.WriteResult;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.Tier;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -41,10 +41,10 @@ public final class ExecuteWriteTool extends AbstractTool {
                         "dry_run", Schemas.bool("Run, show the rows it would change, then roll back")),
                         "connection", "sql"))
                 .title("Execute write")
-                .description("Run one INSERT, UPDATE, DELETE or REPLACE, on a connection whose access allows writes "
+                .description("Run one INSERT, UPDATE, DELETE or REPLACE (MySQL), on a connection whose access allows writes "
                         + "(list_connections), in its own transaction, committed when the call "
                         + "returns: changes that must succeed together belong in one statement. UPDATE and DELETE "
-                        + "need a WHERE on a key column or a LIMIT. Rolled back if it changes more than "
+                        + "need a WHERE (on MySQL on a key column, or a LIMIT). Rolled back if it changes more than "
                         + "max_affected_rows. Some connections ask the user to approve each change first; the call "
                         + "waits for the answer.")
                 .annotations(DESTRUCTIVE)

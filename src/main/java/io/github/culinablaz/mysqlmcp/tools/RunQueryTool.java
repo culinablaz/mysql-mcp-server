@@ -1,5 +1,13 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import java.sql.SQLException;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema;
+
 import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
@@ -7,23 +15,11 @@ import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Classification;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementKind;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Tier;
 import io.github.culinablaz.mysqlmcp.exec.QueryResult;
-import java.sql.ResultSet;
-import java.sql.SQLException;
-import java.sql.Statement;
-import java.text.NumberFormat;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-
-import io.modelcontextprotocol.spec.McpSchema;
-import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.Tier;
 
 /**
  * {@code run_query}: one read statement in a read-only transaction that is always rolled back. A read
@@ -47,7 +43,7 @@ public final class RunQueryTool extends AbstractTool {
                                 10_000)),
                         "sql"))
                 .title("Run read-only query")
-                .description("Run one read-only SQL query (SELECT, SHOW, ...) on a MySQL or MariaDB database. "
+                .description("Run one read-only SQL query (SELECT, SHOW, ...) on a MySQL, MariaDB or PostgreSQL database. "
                         + "Always add LIMIT. Rows come back as arrays in column order; BIGINT and DECIMAL as strings.")
                 .annotations(READ_ONLY)
                 .build();
@@ -122,38 +118,10 @@ public final class RunQueryTool extends AbstractTool {
             return List.of();
         }
         try {
-            return context.executor().inReadTransaction(runtime, connection -> {
-                List<String> out = new ArrayList<>();
-                try (Statement s = connection.createStatement()) {
-                    s.setEscapeProcessing(false);
-                    s.setQueryTimeout(runtime.profile().limits().readBackstopSeconds());
-                    try (ResultSet rs = s.executeQuery("EXPLAIN " + c.sql())) {
-                        while (rs.next() && out.size() < 6) {
-                            String fact = planFact(rs.getString("table"), rs.getString("type"), rs.getString("key"),
-                                    rs.getObject("rows"));
-                            if (fact != null) {
-                                out.add(fact);
-                            }
-                        }
-                    }
-                }
-                return out;
-            });
+            return context.executor().inReadTransaction(runtime, connection -> runtime.dialect().planFacts(connection,
+                    c.sql(), runtime.profile().limits().readBackstopSeconds()));
         } catch (SQLException | ConnectionUnavailableException | RuntimeException e) {
             return List.of(); // the question is still worth asking without the plan
         }
-    }
-
-    static String planFact(String table, String type, String key, Object rows) {
-        if (table == null || rows == null) {
-            return null;
-        }
-        String count = NumberFormat.getIntegerInstance(Locale.ROOT).format(Long.parseLong(rows.toString()));
-        String how = switch (type == null ? "" : type) {
-            case "ALL" -> "reads every row, no index used";
-            case "index" -> "reads the whole index " + key;
-            default -> key == null ? "reads rows" : "uses index " + key;
-        };
-        return table + ": " + how + ", about " + count + " rows";
     }
 }

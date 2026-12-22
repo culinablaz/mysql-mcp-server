@@ -18,17 +18,17 @@ import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 import io.github.culinablaz.mysqlmcp.dialect.ServerIdentity;
 import io.github.culinablaz.mysqlmcp.dialect.ServerVersion;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementClassifier;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.MySqlEngine;
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 
 /**
- * MySQL and MariaDB, through Connector/J. The {@code sql} package (MySQL-faithful lexer, classifier, masks) is
- * this driver's safety engine.
+ * MySQL and MariaDB, through Connector/J. The {@code dialect.mysql.sql} package (MySQL-faithful lexer,
+ * classifier, masks) is this driver's safety engine, {@link MySqlEngine}.
  */
 public final class MySqlDriver implements DialectDriver {
 
     /** Thread-safe and costly to build, so one for every profile of this type. */
-    private static final StatementClassifier CLASSIFIER = new StatementClassifier();
+    private static final MySqlEngine ENGINE = new MySqlEngine();
 
     @Override
     public String type() {
@@ -127,7 +127,7 @@ public final class MySqlDriver implements DialectDriver {
 
     @Override
     public SqlPolicy policy(ConnectionProfile profile) {
-        return new SqlPolicy(CLASSIFIER, profile);
+        return new SqlPolicy(ENGINE, profile);
     }
 
     @Override

@@ -11,10 +11,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
+import com.zaxxer.hikari.HikariDataSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
-import com.zaxxer.hikari.HikariDataSource;
 
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
@@ -23,8 +22,8 @@ import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
 import io.github.culinablaz.mysqlmcp.dialect.Dialects;
 import io.github.culinablaz.mysqlmcp.dialect.GrantReport;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 
 /**
  * A connection profile at runtime: its driver, pool and SQL policy, and the result of the startup
@@ -307,7 +306,7 @@ public final class ProfileRuntime implements AutoCloseable {
         }
         try (Connection c = borrow()) {
             ServerDialect server = dialect();
-            server.resetSession(c, profile.limits(), true);
+            server.resetSession(c, profile.limits(), true, policy == null ? null : policy.defaultSchema());
             Set<String> names = server.storedFunctions(c);
             functions = new FunctionNames(names, System.nanoTime());
             return names;

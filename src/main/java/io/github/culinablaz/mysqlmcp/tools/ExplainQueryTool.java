@@ -1,17 +1,18 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
-import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
-import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
-import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.dialect.Explain;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Classification;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema;
+
+import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
+import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
+import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.dialect.Explain;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 
 /**
  * {@code explain_query}: MySQL's plan for a statement, in tree or JSON format. EXPLAIN ANALYZE

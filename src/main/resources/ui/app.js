@@ -29,6 +29,7 @@ import '/wa/components/tag/tag.js';
 import '/wa/components/tag-input/tag-input.js';
 import '/wa/components/textarea/textarea.js';
 import '/wa/components/tooltip/tooltip.js';
+import { addressDiffers, defaultPort, schemaList, typeOf } from '/connection.js';
 
 // Components load their extras (code grammars) from here.
 setBasePath('/wa');
@@ -69,7 +70,7 @@ const ESCALATION_NOTES = {
 };
 const COMMAND_NOTE = 'Runs this command on your computer. Read it before you test or save.';
 const FIELD_LABELS = {
-  description: 'Description', host: 'Host', port: 'Port', tunnel: 'Tunnel command', user: 'User', database: 'Default database',
+  description: 'Description', type: 'Database type', host: 'Host', port: 'Port', tunnel: 'Tunnel command', user: 'User', database: 'Default database',
   access: 'Access', schemas: 'Databases allowed', sslMode: 'Encryption (TLS)', allowPublicKeyRetrieval: 'Public key retrieval',
   denyTableData: 'Tables whose rows are blocked', maskColumns: 'Masked columns',
   privacyReviewed: 'Privacy review done',
@@ -373,13 +374,13 @@ function row(c) {
     else if (action === 'edit') openWizard(c);
     else if (action === 'delete') deleteConnection(c);
   });
-  const reach = c.tunnel ? ['terminal', c.tunnel] : ['server', (c.host || '') + ':' + (c.port || 3306)];
+  const reach = c.tunnel ? ['terminal', c.tunnel] : ['server', (c.host || '') + ':' + (c.port || defaultPort(typeOf(c)))];
   const tr = el('tr', { class: 'clickable', tabindex: '0' },
     el('td', {}, el('div', { class: 'name' }, el('strong', { text: c.name }), c.description ? el('span', { class: 'muted', text: c.description }) : null)),
     el('td', {}, el('span', { class: 'reach' }, icon(reach[0]), el('span', { class: 'mono', text: reach[1] }))),
     el('td', {}, accessBadge(accessOf(c))),
     el('td', {}, (c.schemas || []).length ? el('span', { class: 'mono', text: c.schemas.join(', ') })
-      : el('span', { class: 'muted', text: c.database ? 'All (default ' + c.database + ')' : 'All' })),
+      : el('span', { class: 'muted', text: typeOf(c) === 'postgres' ? 'All in ' + c.database : c.database ? 'All (default ' + c.database + ')' : 'All' })),
     el('td', {}, el('div', { class: 'tags' }, protections(c).length ? protections(c) : el('span', { class: 'muted', text: '—' }))),
     el('td', {}, testStatus(c.name)),
     el('td', { class: 'act' }, menu));
@@ -429,9 +430,10 @@ function renderDrawer(c) {
   $('#d-access').setAttribute('variant', variant);
   $('#d-desc').textContent = c.description || '';
   const kv = [];
-  if (c.tunnel) kv.push(['Tunnel', c.tunnel, true]); else kv.push(['Server', (c.host || '') + ':' + (c.port || 3306), true]);
-  kv.push(['User', c.user || '', true], ['Password', passwordText(c.password)], ['Default database', c.database || '(whole server)', !!c.database]);
-  kv.push(['Databases allowed', (c.schemas || []).length ? c.schemas.join(', ') : 'all the account can see', (c.schemas || []).length > 0]);
+  kv.push(['Database type', typeOf(c) === 'postgres' ? 'PostgreSQL' : 'MySQL or MariaDB']);
+  if (c.tunnel) kv.push(['Tunnel', c.tunnel, true]); else kv.push(['Server', (c.host || '') + ':' + (c.port || defaultPort(typeOf(c))), true]);
+  kv.push(['User', c.user || '', true], ['Password', passwordText(c.password)], [typeOf(c) === 'postgres' ? 'Database' : 'Default database', c.database || '(whole server)', !!c.database]);
+  kv.push([typeOf(c) === 'postgres' ? 'Schemas allowed' : 'Databases allowed', (c.schemas || []).length ? c.schemas.join(', ') : 'all the account can see', (c.schemas || []).length > 0]);
   const extras = [];
   if (c.allowDrop) extras.push('DROP/TRUNCATE');
   if (c.allowCall) extras.push('CALL');
@@ -607,6 +609,31 @@ async function saveSettings() {
 const F = name => $('#f-' + name);
 const fval = name => String(F(name).value ?? '');
 const reachTunnel = () => F('reach').value === 'tunnel';
+/** What the form says about the database follows its type: the default port, and what "database" means. */
+function updateTypeRows() {
+  const type = F('type').value;
+  const previous = F('type').dataset.shown;
+  if (previous && previous !== type && Number(fval('port') || 0) === defaultPort(previous)) F('port').value = String(defaultPort(type));
+  F('type').dataset.shown = type;
+  const pg = type === 'postgres';
+  // PostgreSQL connects to one database, so Test needs it: the field moves to the first step.
+  const row = pg ? $('#database-row-connect') : $('#database-row-databases');
+  if (F('database').parentElement !== row) row.append(F('database'));
+  $('#database-row-connect').hidden = !pg;
+  F('database').required = pg;
+  F('database').label = pg ? 'Database' : 'Default database';
+  F('database').hint = pg ? 'The database to connect to.'
+    : 'Used for table names without a schema. Leave empty to cover the whole server.';
+  F('database').placeholder = pg ? 'app' : 'none: the agent writes schema.table';
+  F('allowPublicKeyRetrieval').hidden = pg;
+  const step = $('#stepper wa-step[name="databases"]');
+  step.firstChild.textContent = pg ? 'Schemas' : 'Databases';
+  $('#schemas-title').textContent = pg ? 'Schemas the agent may use' : 'Databases the agent may use';
+  $('#schemas-column').textContent = pg ? 'Schema' : 'Database';
+  $('#schemas-hint').textContent = 'Run “Test connection” on the first step to pick from a list, or type names below. Leave empty to allow everything the account can see.';
+  $('#schema-filter').placeholder = pg ? 'Filter schemas' : 'Filter databases';
+  F('schemasExtra').label = pg ? 'Other schemas' : 'Other databases';
+}
 const tags = name => (F(name).value || []).map(s => String(s).trim()).filter(Boolean);
 
 function connectionFromSaved(c) {
@@ -671,7 +698,9 @@ function openWizard(existing, proposal) {
   F('name').value = c.name || '';
   F('description').value = c.description || '';
   F('host').value = c.host || '';
-  F('port').value = String(c.port || 3306);
+  F('type').value = typeOf(c);
+  delete F('type').dataset.shown;
+  F('port').value = String(c.port || defaultPort(typeOf(c)));
   F('reach').value = c.tunnel ? 'tunnel' : 'direct';
   F('tunnel').value = c.tunnel || '';
   updateTunnelRows();
@@ -689,6 +718,7 @@ function openWizard(existing, proposal) {
   F('denyTableData').value = (c.denyTableData || []).slice();
   F('maskColumns').value = (c.maskColumns || []).slice();
   F('privacyReviewed').checked = !!c.privacyReviewed;
+  updateTypeRows();
   const limits = c.limits || {};
   for (const k of ['maxRows', 'queryTimeoutSeconds', 'maxAffectedRows']) {
     F('limit_' + k).value = limits[k] !== undefined ? String(limits[k]) : '';
@@ -706,13 +736,9 @@ function openWizard(existing, proposal) {
 /** Whether host, port or user differ from the saved connection: then its password is not reused. */
 function addressChanged() {
   const e = wiz.existing;
-  if (!e) return false;
-  const tunnel = reachTunnel() ? fval('tunnel').trim() : '';
-  if (tunnel !== String(e.tunnel || '').trim()) return true;
-  if (tunnel) return fval('user') !== (e.user || '');
-  return fval('host').trim().toLowerCase() !== String(e.host || '').trim().toLowerCase()
-    || Number(fval('port') || 3306) !== Number(e.port || 3306)
-    || fval('user') !== (e.user || '');
+  return !!e && addressDiffers(e, {
+    type: F('type').value, tunnel: reachTunnel() ? fval('tunnel') : '', host: fval('host'), port: fval('port'), user: fval('user'),
+  });
 }
 
 const keepChoice = () => $('#f-storage wa-radio[value="keep"]');
@@ -805,10 +831,8 @@ function wizardError(message) {
 
 function selectedSchemas() {
   const picked = $$('#schema-checks wa-checkbox').filter(c => c.checked).map(c => c.value);
-  const all = [...new Set([...picked, ...tags('schemasExtra')])];
-  const db = fval('database').trim();
-  if (db && all.length && !all.includes(db)) all.unshift(db);
-  return all;
+  return schemaList(F('type').value, fval('database').trim(), [...picked, ...tags('schemasExtra')],
+    (wiz.existing || (wiz.proposal && wiz.proposal.connection) || {}).schemas || []);
 }
 
 /** Whether the form would run a tunnel command the agent proposed before the user ticked the box. */
@@ -837,7 +861,8 @@ function connectionFromForm() {
     name: fval('name').trim(),
     description: fval('description').trim(),
     host: tunnel ? '' : fval('host').trim(),
-    port: tunnel ? null : fval('port') ? Number(fval('port')) : 3306,
+    type: F('type').value,
+    port: tunnel ? null : fval('port') ? Number(fval('port')) : defaultPort(F('type').value),
     tunnel: tunnel ? fval('tunnel').trim() : '',
     sslMode: fval('sslMode'),
     allowPublicKeyRetrieval: F('allowPublicKeyRetrieval').checked,
@@ -1002,7 +1027,9 @@ function renderSummary() {
   }[s.mode];
   add('Password', (s.password && s.mode === 'file' ? 'new, ' : '') + where);
   add('Database', c.database || '(whole server)');
-  add('Databases allowed', c.schemas.length ? c.schemas.join(', ') : 'all the account can see');
+  const pg = c.type === 'postgres';
+  add(pg ? 'Schemas allowed' : 'Databases allowed', c.schemas.length ? c.schemas.join(', ') : 'all the account can see');
+  if (pg) add('Names without a schema', 'looked up in ' + (c.schemas[0] || 'public'));
   const extras = [];
   if (c.allowDrop) extras.push('DROP/TRUNCATE');
   if (c.allowCall) extras.push('CALL');
@@ -1341,6 +1368,7 @@ function wire() {
   F('storage').addEventListener('change', updateStorageRows);
   F('access').addEventListener('change', updateAccessRows);
   F('reach').addEventListener('change', () => { updateTunnelRows(); refreshPasswordStep(); });
+  F('type').addEventListener('change', () => { updateTypeRows(); refreshPasswordStep(); });
   for (const n of ['host', 'port', 'user', 'tunnel']) F(n).addEventListener('change', refreshPasswordStep);
   F('password').addEventListener('input', () => {
     // A new password typed while "keep" is selected would be ignored on save; move to secure storage.

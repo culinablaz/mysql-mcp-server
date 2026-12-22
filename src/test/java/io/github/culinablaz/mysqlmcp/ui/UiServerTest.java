@@ -188,6 +188,7 @@ class UiServerTest {
         assertThat(page.body()).doesNotContain("<script>").contains("<script type=\"module\" src=\"/app.js\"></script>");
 
         assertThat(get("/app.js", Map.of()).header("Content-Type")).startsWith("text/javascript");
+        assertThat(get("/connection.js", Map.of()).body()).contains("export function schemaList");
         assertThat(get("/app.css", Map.of()).header("Content-Type")).startsWith("text/css");
         assertThat(get("/../pom.xml", Map.of()).status()).isEqualTo(404);
         assertThat(get("/ui/app.js", Map.of()).status()).isEqualTo(404);

@@ -18,8 +18,9 @@ import org.slf4j.LoggerFactory;
 
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.Limits;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.ChangeShape;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.GlobPattern;
+import io.github.culinablaz.mysqlmcp.dialect.Catalog;
+import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
+import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 
 /**
  * Collects a {@link ChangePreview} around a trial run of a write, on the write's own connection and
@@ -37,6 +38,7 @@ final class PreviewCapture {
     private static final Logger LOG = LoggerFactory.getLogger(PreviewCapture.class);
 
     private final Connection connection;
+    private final Catalog catalog;
     private final ConnectionProfile profile;
     private final ChangeShape shape;
     private final String schema;
@@ -45,11 +47,13 @@ final class PreviewCapture {
     private final List<List<Object>> beforeKeys = new ArrayList<>();
     private String failure;
 
-    PreviewCapture(Connection connection, ConnectionProfile profile, ChangeShape shape) {
+    PreviewCapture(Connection connection, ConnectionProfile profile, String defaultSchema, Catalog catalog,
+            ChangeShape shape) {
         this.connection = connection;
+        this.catalog = catalog;
         this.profile = profile;
         this.shape = shape;
-        this.schema = shape.target() == null ? null : shape.target().schemaOr(profile.database());
+        this.schema = shape.target() == null ? null : shape.target().schemaOr(defaultSchema);
     }
 
     /** Reads the rows an UPDATE or DELETE would touch, before it runs. */
@@ -150,7 +154,7 @@ final class PreviewCapture {
     private ChangePreview insert(long affected, List<String> generatedKeys) throws SQLException {
         String autoIncrement = autoIncrementColumn();
         if (autoIncrement == null || generatedKeys.isEmpty()) {
-            return ChangePreview.other("The table has no AUTO_INCREMENT column to find the new rows by; the values "
+            return ChangePreview.other("The table has no auto-increment or identity column to find the new rows by; the values "
                     + "are in the statement.");
         }
         List<List<Object>> keys = new ArrayList<>();
@@ -171,13 +175,13 @@ final class PreviewCapture {
     /** {@code SELECT * FROM t WHERE (k1, k2) IN ((?, ?), ...)}, in the order the keys were given. */
     private QueryResult byKey(List<String> columns, List<List<Object>> keys, List<List<Object>> rawOut)
             throws SQLException {
-        String target = quote(schema) + "." + quote(shape.target().name());
-        String tuple = columns.size() == 1 ? quote(columns.get(0))
-                : "(" + String.join(", ", columns.stream().map(PreviewCapture::quote).toList()) + ")";
+        String target = catalog.quote(schema) + "." + catalog.quote(shape.target().name());
+        String tuple = columns.size() == 1 ? catalog.quote(columns.get(0))
+                : "(" + String.join(", ", columns.stream().map(catalog::quote).toList()) + ")";
         String one = columns.size() == 1 ? "?" : "(" + String.join(", ", columns.stream().map(c -> "?").toList()) + ")";
         String sql = "SELECT * FROM " + target + " WHERE " + tuple + " IN ("
                 + String.join(", ", keys.stream().map(k -> one).toList()) + ") ORDER BY "
-                + String.join(", ", columns.stream().map(PreviewCapture::quote).toList());
+                + String.join(", ", columns.stream().map(catalog::quote).toList());
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             prepare(ps);
             ps.setMaxRows(MAX_ROWS + 1);
@@ -195,9 +199,7 @@ final class PreviewCapture {
 
     /** The primary key, else the first unique key on NOT NULL columns, else empty. */
     private List<String> keyColumns() throws SQLException {
-        String sql = "SELECT INDEX_NAME, COLUMN_NAME, NULLABLE FROM information_schema.STATISTICS "
-                + "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND NON_UNIQUE = 0 "
-                + "ORDER BY INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, SEQ_IN_INDEX";
+        String sql = catalog.uniqueKeyColumns();
         Map<String, List<String>> indexes = new LinkedHashMap<>();
         Map<String, Boolean> usable = new HashMap<>();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
@@ -223,8 +225,7 @@ final class PreviewCapture {
     }
 
     private String autoIncrementColumn() throws SQLException {
-        String sql = "SELECT COLUMN_NAME FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? "
-                + "AND EXTRA LIKE '%auto_increment%'";
+        String sql = catalog.generatedKeyColumn();
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
             prepare(ps);
             ps.setString(1, schema);
@@ -296,9 +297,5 @@ final class PreviewCapture {
             sb.append(v instanceof byte[] b ? "0x" + HexFormat.of().formatHex(b) : String.valueOf(v)).append('\u0000');
         }
         return sb.toString();
-    }
-
-    static String quote(String identifier) {
-        return "`" + identifier.replace("`", "``") + "`";
     }
 }

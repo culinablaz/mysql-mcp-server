@@ -1,10 +1,5 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
-import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
-import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
-import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
 import java.util.ArrayList;
@@ -14,14 +9,22 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema;
+
+import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
+import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
+import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.dialect.Catalog;
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 
 /** {@code describe_table}: columns, keys, indexes, foreign keys and row estimate of one table or view. */
 public final class DescribeTableTool extends AbstractTool {
 
     public static final String NAME = "describe_table";
-    private static final Pattern QUALIFIED = Pattern.compile("^`?([^`.]+)`?\\.`?([^`.]+)`?$");
+    /** {@code schema.table}, each part bare or in backticks (MySQL) or double quotes (PostgreSQL). */
+    private static final Pattern QUALIFIED = Pattern.compile("^([`\"]?)([^`\".]+)\\1\\.([`\"]?)([^`\".]+)\\3$");
 
     public DescribeTableTool(ToolContext context) {
         super(context);
@@ -48,13 +51,14 @@ public final class DescribeTableTool extends AbstractTool {
         String schema = call.optionalString("schema");
         Matcher qualified = QUALIFIED.matcher(table);
         if (schema == null && qualified.matches()) {
-            schema = qualified.group(1);
-            table = qualified.group(2);
-        } else if (table.startsWith("`") && table.endsWith("`") && table.length() > 2) {
+            schema = qualified.group(2);
+            table = qualified.group(4);
+        } else if (table.length() > 2 && (table.startsWith("`") && table.endsWith("`")
+                || table.startsWith("\"") && table.endsWith("\""))) {
             table = table.substring(1, table.length() - 1);
         }
         if (schema == null) {
-            schema = runtime.profile().database();
+            schema = runtime.policy().defaultSchema();
         }
         if (schema == null) {
             throw new InvalidArgumentException("Connection '" + runtime.name() + "' has no default schema: pass "
@@ -65,34 +69,16 @@ public final class DescribeTableTool extends AbstractTool {
         call.recordSql(schema + "." + table);
         String s = schema;
         String t = table;
-        String indexColumn = runtime.dialect().indexColumnExpression();
+        Catalog catalog = runtime.dialect().catalog();
         Map<String, Object> description = context.executor().inReadTransaction(runtime, connection -> {
             int timeout = runtime.profile().limits().readBackstopSeconds();
-            List<Map<String, Object>> info = query(connection.prepareStatement(
-                    "SELECT TABLE_TYPE AS table_type, ENGINE AS engine, TABLE_ROWS AS row_estimate, "
-                    + "TABLE_COMMENT AS comment FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?"),
-                    timeout, s, t);
+            List<Map<String, Object>> info = query(connection.prepareStatement(catalog.tableInfo()), timeout, s, t);
             if (info.isEmpty()) {
                 return null;
             }
-            List<Map<String, Object>> columns = query(connection.prepareStatement(
-                    "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS dflt, "
-                    + "COLUMN_KEY AS col_key, EXTRA AS extra, COLUMN_COMMENT AS comment FROM information_schema.COLUMNS "
-                    + "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION"), timeout, s, t);
-            List<Map<String, Object>> indexRows = query(connection.prepareStatement(
-                    "SELECT INDEX_NAME AS name, NON_UNIQUE AS non_unique, INDEX_TYPE AS type, "
-                    + indexColumn + " AS col FROM information_schema.STATISTICS "
-                    + "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY INDEX_NAME = 'PRIMARY' DESC, INDEX_NAME, "
-                    + "SEQ_IN_INDEX"), timeout, s, t);
-            List<Map<String, Object>> fkRows = query(connection.prepareStatement(
-                    "SELECT k.CONSTRAINT_NAME AS name, k.COLUMN_NAME AS col, k.REFERENCED_TABLE_SCHEMA AS ref_schema, "
-                    + "k.REFERENCED_TABLE_NAME AS ref_table, k.REFERENCED_COLUMN_NAME AS ref_col, "
-                    + "r.UPDATE_RULE AS on_update, r.DELETE_RULE AS on_delete "
-                    + "FROM information_schema.KEY_COLUMN_USAGE k JOIN information_schema.REFERENTIAL_CONSTRAINTS r "
-                    + "ON r.CONSTRAINT_SCHEMA = k.CONSTRAINT_SCHEMA AND r.CONSTRAINT_NAME = k.CONSTRAINT_NAME "
-                    + "AND r.TABLE_NAME = k.TABLE_NAME WHERE k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ? "
-                    + "AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION"),
-                    timeout, s, t);
+            List<Map<String, Object>> columns = query(connection.prepareStatement(catalog.columns()), timeout, s, t);
+            List<Map<String, Object>> indexRows = query(connection.prepareStatement(catalog.indexes()), timeout, s, t);
+            List<Map<String, Object>> fkRows = query(connection.prepareStatement(catalog.foreignKeys()), timeout, s, t);
             return build(s, t, info.get(0), columns, indexRows, fkRows);
         });
         if (description == null) {

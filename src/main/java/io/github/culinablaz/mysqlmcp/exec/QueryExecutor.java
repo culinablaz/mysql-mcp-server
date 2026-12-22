@@ -7,9 +7,7 @@ import java.sql.SQLException;
 import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -20,21 +18,19 @@ import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.ChangeShape;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Classification;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.GlobPattern;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementKind;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.TableRef;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.TableScan;
+import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
 
 /**
  * Runs statements that already passed the policy, inside the transaction wrapper for their tier:
  * <ul>
  *   <li>reads: read-only session, {@code START TRANSACTION READ ONLY}, always ROLLBACK;</li>
- *   <li>writes: one transaction with {@code sql_safe_updates=1} (off for a WHERE clause with a
- *       subquery, which it refuses even on a key), rolled back when too many rows
- *       change or on a dry run;</li>
+ *   <li>writes: one transaction, run by the driver ({@link ServerDialect#executeUpdate}, which keeps
+ *       MySQL's {@code sql_safe_updates}), rolled back when too many rows change or on a dry run;</li>
  *   <li>DDL: run as is (MySQL commits DDL immediately).</li>
  * </ul>
  * Every statement gets the JDBC query timeout; reads also get the server's own limit, which ends them first
@@ -43,11 +39,6 @@ import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.TableScan;
 public final class QueryExecutor {
 
     private static final Logger LOG = LoggerFactory.getLogger(QueryExecutor.class);
-    /** ER_UPDATE_WITHOUT_KEY_IN_SAFE_MODE */
-    private static final int SAFE_UPDATES_ERROR = 1175;
-    /** ER_WARNING_NOT_COMPLETE_ROLLBACK */
-    private static final int NOT_ROLLED_BACK = 1196;
-    private static final Set<String> TRANSACTIONAL_ENGINES = Set.of("innodb", "ndbcluster", "ndb");
 
     /** Work done on a connection inside a read-only transaction. */
     @FunctionalInterface
@@ -125,7 +116,7 @@ public final class QueryExecutor {
             throws SQLException, ConnectionUnavailableException {
         try (Connection connection = runtime.borrow()) {
             // Every borrow sets the session limits again, so a longer approved limit ends with this call.
-            runtime.dialect().resetSession(connection, limits, readOnly);
+            runtime.dialect().resetSession(connection, limits, readOnly, runtime.policy().defaultSchema());
             try (Statement s = connection.createStatement()) {
                 s.execute(readOnly ? "START TRANSACTION READ ONLY" : "START TRANSACTION");
             }
@@ -185,18 +176,22 @@ public final class QueryExecutor {
             long expectedAffected) throws SQLException, ConnectionUnavailableException, SqlRejectedException {
         ConnectionProfile profile = runtime.profile();
         try (Connection connection = runtime.borrow()) {
-            runtime.dialect().resetSession(connection, profile.limits(), false);
-            Set<TableRef> written = requireTransactionalTargets(connection, profile, c);
+            ServerDialect dialect = runtime.dialect();
+            dialect.resetSession(connection, profile.limits(), false, runtime.policy().defaultSchema());
+            Set<TableRef> written = dialect.requireRollback(connection, runtime.policy().defaultSchema(), c,
+                    profile.limits().queryTimeoutSeconds());
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
                 s.execute("START TRANSACTION");
                 boolean finished = false;
                 try {
-                    PreviewCapture preview = dryRun ? new PreviewCapture(connection, profile, ChangeShape.of(c)) : null;
+                    PreviewCapture preview = dryRun ? new PreviewCapture(connection, profile, runtime.policy().defaultSchema(),
+                            dialect.catalog(), runtime.policy().engine().changeShape(c)) : null;
                     if (preview != null) {
                         preview.before();
                     }
-                    List<Cascades.Effect> cascades = Cascades.of(connection, profile, c, written);
+                    List<Cascades.Effect> cascades = Cascades.of(connection, profile, dialect.catalog(),
+                            runtime.policy(), c, written);
                     long behindKeys = Cascades.rows(cascades);
                     String also = cascades.isEmpty() ? "" : " " + Cascades.describe(cascades);
                     long start = System.nanoTime();
@@ -206,7 +201,7 @@ public final class QueryExecutor {
                         s.execute(c.sql());
                         affected = Math.max(0, s.getLargeUpdateCount());
                     } else {
-                        affected = executeUpdate(s, c);
+                        affected = dialect.executeUpdate(s, runtime.policy().defaultSchema(), c);
                         try (ResultSet rs = s.getGeneratedKeys()) {
                             while (rs.next() && keys.size() < profile.limits().maxRows()) {
                                 keys.add(rs.getString(1));
@@ -217,7 +212,7 @@ public final class QueryExecutor {
                     if (affected + behindKeys > maxAffectedRows) {
                         s.execute("ROLLBACK");
                         finished = true;
-                        requireAllUndone(s);
+                        dialect.requireAllUndone(s);
                         return new WriteResult(affected, List.of(), false, dryRun,
                                 overLimit(profile, affected, behindKeys, maxAffectedRows), elapsedMs, null, cascades);
                     }
@@ -225,7 +220,7 @@ public final class QueryExecutor {
                         ChangePreview shown = preview.after(affected, keys);
                         s.execute("ROLLBACK");
                         finished = true;
-                        requireAllUndone(s);
+                        dialect.requireAllUndone(s);
                         return new WriteResult(affected, keys, false, true, "Dry run: " + affected
                                 + (affected == 1 ? " row" : " rows") + " would change. Rolled back." + also, elapsedMs, shown,
                                 cascades);
@@ -233,7 +228,7 @@ public final class QueryExecutor {
                     if (expectedAffected >= 0 && affected + behindKeys != expectedAffected) {
                         s.execute("ROLLBACK");
                         finished = true;
-                        requireAllUndone(s);
+                        dialect.requireAllUndone(s);
                         return new WriteResult(affected, List.of(), false, false, "Rolled back: it now changes "
                                 + (affected + behindKeys) + (affected + behindKeys == 1 ? " row" : " rows")
                                 + ", but the user approved "
@@ -272,36 +267,11 @@ public final class QueryExecutor {
                 + "around the limit: ask the user. Only they can raise maxAffectedRows, in the setup page.";
     }
 
-    /**
-     * Runs an INSERT, UPDATE, DELETE or REPLACE. {@code sql_safe_updates} also refuses a WHERE
-     * clause that compares the key with a subquery ({@code WHERE id IN (SELECT ...)}); such a
-     * statement is run again with it off for that one statement. The affected-row limit still
-     * applies, and a missing WHERE or a plain non-key condition is still refused.
-     */
-    private static long executeUpdate(Statement s, Classification c) throws SQLException {
-        try {
-            return s.executeLargeUpdate(c.sql(), Statement.RETURN_GENERATED_KEYS);
-        } catch (SQLException e) {
-            if (e.getErrorCode() != SAFE_UPDATES_ERROR || !ChangeShape.whereHasSubquery(c)) {
-                throw e;
-            }
-        }
-        // A separate statement, so the generated keys of the write stay readable from s.
-        try (Statement session = s.getConnection().createStatement()) {
-            session.execute("SET SESSION sql_safe_updates = 0");
-            try {
-                return s.executeLargeUpdate(c.sql(), Statement.RETURN_GENERATED_KEYS);
-            } finally {
-                session.execute("SET SESSION sql_safe_updates = 1");
-            }
-        }
-    }
-
     /** Runs a classified DDL statement and returns the server's warnings, if any. */
     public List<String> ddl(ProfileRuntime runtime, Classification c) throws SQLException, ConnectionUnavailableException {
         ConnectionProfile profile = runtime.profile();
         try (Connection connection = runtime.borrow()) {
-            runtime.dialect().resetSession(connection, profile.limits(), false);
+            runtime.dialect().resetSession(connection, profile.limits(), false, runtime.policy().defaultSchema());
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
                 s.execute(c.sql());
@@ -310,110 +280,6 @@ public final class QueryExecutor {
                     warnings.add(ErrorMessages.scrub(w.getMessage(), w.getErrorCode(), profile));
                 }
                 return warnings;
-            }
-        }
-    }
-
-    /**
-     * Writes and dry runs depend on ROLLBACK, which non-transactional engines such as MyISAM
-     * ignore. Refuse those targets instead of reporting a rollback that did not happen. A view is
-     * looked through to its tables; a target whose engine cannot be seen is refused too.
-     *
-     * @return the targets, with the tables behind views
-     */
-    private static Set<TableRef> requireTransactionalTargets(Connection connection, ConnectionProfile profile, Classification c)
-            throws SQLException, SqlRejectedException {
-        Set<TableRef> seen = new HashSet<>();
-        for (TableRef target : c.targets()) {
-            String schema = target.schemaOr(profile.database());
-            if (schema == null) {
-                continue; // the server refuses it: no database selected
-            }
-            boolean mayBeCte = target.schema() == null && c.cteNames().contains(target.name().toLowerCase(Locale.ROOT));
-            requireTransactional(connection, profile, new TableRef(schema, target.name()), null, mayBeCte, seen);
-        }
-        return seen;
-    }
-
-    /** @param view the view that led to {@code table}, or {@code null} when the statement names it */
-    private static void requireTransactional(Connection connection, ConnectionProfile profile, TableRef table,
-            TableRef view, boolean mayBeCte, Set<TableRef> seen) throws SQLException, SqlRejectedException {
-        if (!seen.add(table)) {
-            return;
-        }
-        String type = null;
-        String engine = null;
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT TABLE_TYPE, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?")) {
-            ps.setQueryTimeout(profile.limits().queryTimeoutSeconds());
-            ps.setString(1, table.schema());
-            ps.setString(2, table.name());
-            try (ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) {
-                    type = rs.getString(1);
-                    engine = rs.getString(2);
-                }
-            }
-        }
-        if (type == null) {
-            if (view != null) {
-                throw unseenEngine(view);
-            }
-            if (mayBeCte) {
-                return;
-            }
-            throw new SqlRejectedException("Table " + table + " was not found, or the account cannot see it. Use "
-                    + "search_objects to find the right name.");
-        }
-        if (type.equals("VIEW")) {
-            Set<TableRef> tables = viewTables(connection, profile, table);
-            if (tables.isEmpty()) {
-                throw unseenEngine(table);
-            }
-            for (TableRef t : tables) {
-                requireTransactional(connection, profile, t.withDefaultSchema(table.schema()), table, false, seen);
-            }
-            return;
-        }
-        if (engine == null || !TRANSACTIONAL_ENGINES.contains(engine.toLowerCase(Locale.ROOT))) {
-            throw new SqlRejectedException("Table " + table + (view == null ? "" : ", which view " + view + " reads,")
-                    + " uses the " + engine + " engine, which cannot roll back, so the affected-row limit and dry_run "
-                    + "cannot be enforced. This server does not write to such tables (a rule of this server, not a MySQL "
-                    + "permission).");
-        }
-    }
-
-    private static Set<TableRef> viewTables(Connection connection, ConnectionProfile profile, TableRef view)
-            throws SQLException {
-        try (PreparedStatement ps = connection.prepareStatement(
-                "SELECT VIEW_DEFINITION FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?")) {
-            ps.setQueryTimeout(profile.limits().queryTimeoutSeconds());
-            ps.setString(1, view.schema());
-            ps.setString(2, view.name());
-            try (ResultSet rs = ps.executeQuery()) {
-                String definition = rs.next() ? rs.getString(1) : null;
-                return definition == null ? Set.of() : TableScan.ofView(definition);
-            }
-        }
-    }
-
-    private static SqlRejectedException unseenEngine(TableRef view) {
-        return new SqlRejectedException("The account cannot see which tables view " + view + " writes to, so the "
-                + "server cannot tell whether a change could be rolled back. Write to the table itself, or tell the "
-                + "user: the account needs SHOW VIEW on the view and some privilege on its tables.");
-    }
-
-    /**
-     * After a ROLLBACK on {@code s}. The engine check covers the tables a statement names, but a trigger or a
-     * procedure can still change a table that cannot roll back; the server then says so in a warning, and the
-     * caller must not report that nothing changed.
-     */
-    private static void requireAllUndone(Statement s) throws SQLException {
-        for (SQLWarning w = s.getWarnings(); w != null; w = w.getNextWarning()) {
-            if (w.getErrorCode() == NOT_ROLLED_BACK) {
-                throw new SQLException("The change was rolled back, but not all of it: a trigger or procedure also "
-                        + "changed a table whose engine cannot roll back (such as MyISAM), and that part stays. "
-                        + "Tell the user.");
             }
         }
     }

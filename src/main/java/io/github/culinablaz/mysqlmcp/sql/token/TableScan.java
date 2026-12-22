@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
+package io.github.culinablaz.mysqlmcp.sql.token;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -6,6 +6,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
 
 
 /**
@@ -35,7 +37,7 @@ public final class TableScan {
      * @param tables names found in table positions
      * @param cteNames names defined by {@code WITH name AS (...)}, lower-cased
      */
-    record Result(Set<TableRef> tables, Set<String> cteNames) {
+    public record Result(Set<TableRef> tables, Set<String> cteNames) {
     }
 
     private static final class Frame {
@@ -46,22 +48,7 @@ public final class TableScan {
     private TableScan() {
     }
 
-    /**
-     * The tables a view's definition reads, as {@code information_schema.VIEWS} prints it: names with their
-     * schema, except the view's own CTEs. Empty when none can be found.
-     */
-    public static Set<TableRef> ofView(String definition) {
-        try {
-            Result r = scan(SqlLexer.tokenize(definition, true));
-            Set<TableRef> out = new LinkedHashSet<>(r.tables());
-            out.removeIf(t -> t.schema() == null && r.cteNames().contains(t.name().toLowerCase(Locale.ROOT)));
-            return out;
-        } catch (SqlRejectedException e) {
-            return Set.of();
-        }
-    }
-
-    static Result scan(List<Token> tokens) {
+    public static Result scan(List<Token> tokens) {
         Set<TableRef> tables = new LinkedHashSet<>();
         Set<String> ctes = new LinkedHashSet<>();
         Deque<Frame> frames = new ArrayDeque<>();
@@ -109,7 +96,8 @@ public final class TableScan {
                             frame.fromList = false;
                         }
                         case "FROM" -> {
-                            if (frame.select || (deleteStatement && frames.size() == 1)) {
+                            if (FromWords.isClause(tokens, i)
+                                    && (frame.select || (deleteStatement && frames.size() == 1))) {
                                 frame.fromList = true;
                                 tablePosition = true;
                             }
@@ -143,11 +131,11 @@ public final class TableScan {
     private static int readName(List<Token> tokens, int i, Set<TableRef> out) {
         Token first = tokens.get(i);
         if (i + 2 < tokens.size() && tokens.get(i + 1).is(TokenType.DOT) && isName(tokens.get(i + 2))) {
-            out.add(new TableRef(unquote(first), unquote(tokens.get(i + 2))));
+            out.add(new TableRef(name(first), name(tokens.get(i + 2))));
             return i + 2;
         }
         if (!first.isWord("DUAL") && !first.isWord("LATERAL")) {
-            out.add(new TableRef(null, unquote(first)));
+            out.add(new TableRef(null, name(first)));
         }
         return i;
     }
@@ -179,15 +167,11 @@ public final class TableScan {
             j--;
         }
         if (j >= 0 && isName(tokens.get(j))) {
-            out.add(unquote(tokens.get(j)).toLowerCase(Locale.ROOT));
+            out.add(name(tokens.get(j)).toLowerCase(Locale.ROOT));
         }
     }
 
-    private static String unquote(Token t) {
-        if (t.is(TokenType.DQ_STRING)) {
-            String body = t.text().substring(1, t.text().length() - 1);
-            return body.replace("\"\"", "\"");
-        }
-        return TableRef.unquote(t);
+    private static String name(Token t) {
+        return t.name();
     }
 }

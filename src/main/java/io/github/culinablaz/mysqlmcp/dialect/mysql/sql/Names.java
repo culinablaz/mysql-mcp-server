@@ -2,29 +2,22 @@ package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
 import java.util.List;
 
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
+import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
-/**
- * A table (or view) named in a statement.
- *
- * @param schema the qualifier as written, or {@code null} when unqualified
- * @param name the table name, unquoted
- */
-public record TableRef(String schema, String name) {
+/** Reads MySQL names: backtick quoting, one- and two-part names. */
+final class Names {
 
-    /** The schema MySQL will use: the qualifier, or {@code defaultSchema} when unqualified. */
-    public String schemaOr(String defaultSchema) {
-        return schema != null ? schema : defaultSchema;
-    }
-
-    public TableRef withDefaultSchema(String defaultSchema) {
-        return schema != null || defaultSchema == null ? this : new TableRef(defaultSchema, name);
+    private Names() {
     }
 
     /**
      * Parses a name such as {@code t}, {@code db.t} or {@code `my db`.`t`} as printed by
      * JSqlParser. Returns {@code null} when the text is not a one- or two-part name.
      */
-    public static TableRef parse(String qualifiedName) {
+    static TableRef parse(String qualifiedName) {
         List<Token> tokens;
         try {
             tokens = SqlLexer.tokenize(qualifiedName, true);
@@ -45,15 +38,7 @@ public record TableRef(String schema, String name) {
     }
 
     static String unquote(Token t) {
-        if (t.is(TokenType.QUOTED_IDENT)) {
-            String body = t.text().substring(1, t.text().length() - 1);
-            return body.replace("``", "`");
-        }
-        return t.text();
+        return t.name();
     }
 
-    @Override
-    public String toString() {
-        return schema == null ? "`" + name + "`" : "`" + schema + "`.`" + name + "`";
-    }
 }

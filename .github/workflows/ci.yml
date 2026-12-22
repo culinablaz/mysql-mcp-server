@@ -13,6 +13,7 @@ permissions:
 env:
   # The servers the integration tests run against, all side by side in this one job.
   IT_MYSQL_IMAGES: mysql:8.0,mysql:8.4,mariadb:10.11,mariadb:11.4
+  IT_POSTGRES_IMAGES: postgres:15,postgres:18
 
 jobs:
   verify:
@@ -50,7 +51,7 @@ jobs:
       - name: Pull the database images in the background
         if: steps.changes.outputs.docs_only != 'true'
         run: |
-          for image in ${IT_MYSQL_IMAGES//,/ }; do
+          for image in ${IT_MYSQL_IMAGES//,/ } ${IT_POSTGRES_IMAGES//,/ }; do
             nohup docker pull -q "$image" > /dev/null 2>&1 &
           done
 
@@ -63,7 +64,7 @@ jobs:
 
       - name: Unit, integration and end-to-end tests
         if: steps.changes.outputs.docs_only != 'true'
-        run: mvn -B -ntp verify -Dit.mysql.images=$IT_MYSQL_IMAGES
+        run: mvn -B -ntp verify -Dit.mysql.images=$IT_MYSQL_IMAGES -Dit.postgres.images=$IT_POSTGRES_IMAGES
 
       - name: Upload test reports
         if: failure()

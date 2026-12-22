@@ -28,7 +28,7 @@ public final class McpServerFactory {
      * Short guidance sent to the client in the initialize result. Some clients read only the start (Codex: the
      * first 512 characters), so the first part stands on its own; {@code McpServerFactoryTest} checks it.
      */
-    public static final String INSTRUCTIONS = "MySQL and MariaDB access through named connections. "
+    public static final String INSTRUCTIONS = "MySQL, MariaDB and PostgreSQL access through named connections. "
             + "Call list_connections first. Use search_objects to find tables and columns instead of guessing names, "
             + "and describe_table for a table's columns, keys and indexes. Always add LIMIT to queries; run "
             + "explain_query before heavy joins. Results are JSON text; a note field says what to do when rows were "

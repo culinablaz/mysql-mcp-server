@@ -12,6 +12,8 @@ import java.util.Objects;
 import io.github.culinablaz.mysqlmcp.config.ConfigException;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.mysqlmcp.config.SecretRef;
+import io.github.culinablaz.mysqlmcp.dialect.DialectDriver;
+import io.github.culinablaz.mysqlmcp.dialect.Dialects;
 
 /**
  * Between the setup page's connection form and a connection in config.yaml: the form a saved
@@ -20,9 +22,13 @@ import io.github.culinablaz.mysqlmcp.config.SecretRef;
  */
 final class ProfileForm {
 
-    private static final int DEFAULT_PORT = 3306;
-
     private ProfileForm() {
+    }
+
+    /** The port a connection of this type uses when none is set: its driver's (3306 for MySQL, 5432 for PostgreSQL). */
+    static int defaultPort(String type) {
+        String t = type == null || type.isBlank() ? Dialects.DEFAULT_TYPE : type.strip();
+        return Dialects.find(t).map(DialectDriver::defaultPort).orElse(3306);
     }
 
     /** A saved connection as the form shows it: limits apart, the password only described. */
@@ -97,7 +103,7 @@ final class ProfileForm {
         } else {
             putText(p, HOST, form.get(HOST));
             Integer port = integer(form.get(PORT), PORT);
-            if (port != null && port != DEFAULT_PORT) {
+            if (port != null && port != defaultPort(type)) {
                 p.put(PORT, port);
             }
         }
@@ -157,10 +163,15 @@ final class ProfileForm {
     }
 
     /**
-     * Whether host, port, tunnel or user in {@code form} differ from the saved connection. A tunnel
+     * Whether type, host, port, tunnel or user in {@code form} differ from the saved connection. A tunnel
      * command decides where the password goes, so changing it counts too.
      */
     static boolean addressChanged(Map<String, Object> saved, Map<String, Object> form) {
+        String savedType = type(saved);
+        String formType = type(form);
+        if (!savedType.equals(formType)) {
+            return true; // another kind of server, also behind the same tunnel command
+        }
         String savedTunnel = Objects.toString(saved.get(TUNNEL), "").strip();
         String formTunnel = Objects.toString(form.get(TUNNEL), "").strip();
         if (!savedTunnel.equals(formTunnel)) {
@@ -174,13 +185,20 @@ final class ProfileForm {
         Integer savedPort;
         Integer formPort;
         try {
-            savedPort = Objects.requireNonNullElse(integer(saved.get(PORT), PORT), DEFAULT_PORT);
-            formPort = Objects.requireNonNullElse(integer(form.get(PORT), PORT), DEFAULT_PORT);
+            savedPort = Objects.requireNonNullElse(integer(saved.get(PORT), PORT), defaultPort(savedType));
+            formPort = Objects.requireNonNullElse(integer(form.get(PORT), PORT), defaultPort(formType));
         } catch (ApiException e) {
             return true;
         }
         return !savedHost.equalsIgnoreCase(formHost) || !savedPort.equals(formPort)
                 || !Objects.equals(Objects.toString(saved.get(USER), ""), Objects.toString(form.get(USER), ""));
+    }
+
+    /** The driver's own name for the connection's type, so {@code postgresql} and {@code postgres} are the same. */
+    private static String type(Map<String, Object> connection) {
+        String type = Objects.toString(connection.get(TYPE), "").strip();
+        String known = type.isEmpty() ? Dialects.DEFAULT_TYPE : type;
+        return Dialects.find(known).map(DialectDriver::type).orElse(known);
     }
 
     static Integer integer(Object value, String field) throws ApiException {

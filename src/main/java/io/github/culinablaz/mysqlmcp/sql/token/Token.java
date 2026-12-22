@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
+package io.github.culinablaz.mysqlmcp.sql.token;
 
 import java.util.Locale;
 
@@ -34,5 +34,20 @@ public record Token(TokenType type, String text, int start, int end, boolean spa
     /** True for string-like literals whose content is data. */
     public boolean isLiteralText() {
         return type == TokenType.STRING || type == TokenType.DQ_STRING || type == TokenType.HEX_BIT_LITERAL;
+    }
+
+    /**
+     * The name a word or quoted name stands for, without its quotes: {@code `a``b`} and {@code "a""b"} are both
+     * {@code a`b} and {@code a"b}. Unquoted words come back as written.
+     */
+    public String name() {
+        if ((type == TokenType.QUOTED_IDENT || type == TokenType.DQ_STRING) && text.length() >= 2) {
+            char q = text.charAt(0);
+            if (q == '`' || q == '"') {
+                String body = text.substring(1, text.length() - 1);
+                return body.replace(String.valueOf(q) + q, String.valueOf(q));
+            }
+        }
+        return text;
     }
 }

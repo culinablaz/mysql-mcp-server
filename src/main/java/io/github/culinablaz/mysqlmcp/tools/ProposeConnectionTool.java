@@ -2,6 +2,7 @@ package io.github.culinablaz.mysqlmcp.tools;
 
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
+import io.github.culinablaz.mysqlmcp.dialect.Dialects;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.ConfigKeys;
 import io.github.culinablaz.mysqlmcp.config.SslMode;
@@ -38,13 +39,14 @@ public final class ProposeConnectionTool extends AbstractTool {
     private static Map<String, Map<String, Object>> fields() {
         Map<String, Map<String, Object>> f = new LinkedHashMap<>();
         f.put(DESCRIPTION, Schemas.string(null));
+        f.put(TYPE, Schemas.enumOf(null, Dialects.typeNames()));
         f.put(HOST, Schemas.string(null));
         f.put(PORT, Schemas.integer(null, 1, 65535));
         f.put(TUNNEL, Schemas.string("Instead of host/port: a kubectl/oc port-forward, ssh -N -L, cloud-sql-proxy "
                 + "or aws ssm start-session command with {port} for the local port, e.g. kubectl --kubeconfig "
                 + "~/.kube/staging.yaml -n db port-forward statefulset/mysql {port}:3306"));
         f.put(USER, Schemas.string(null));
-        f.put(DATABASE, Schemas.string("Default schema"));
+        f.put(DATABASE, Schemas.string("Default schema (postgres: the database to connect to)"));
         f.put(ACCESS, Schemas.enumOf(null, Arrays.stream(AccessLevel.values()).map(AccessLevel::configName).toList()));
         f.put(SCHEMAS, Schemas.arrayOf(Schemas.type("string")));
         f.put(DENY_TABLE_DATA, Schemas.arrayOf(Schemas.type("string")));

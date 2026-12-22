@@ -43,6 +43,17 @@ import net.sf.jsqlparser.statement.upsert.Upsert;
 import net.sf.jsqlparser.statement.upsert.UpsertType;
 import net.sf.jsqlparser.util.TablesNamesFinder;
 
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.FunctionCall;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.sql.Tier;
+import io.github.culinablaz.mysqlmcp.sql.token.FunctionCalls;
+import io.github.culinablaz.mysqlmcp.sql.token.TableScan;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
+import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
+
 
 /**
  * Decides what a statement is, independent of any connection profile.
@@ -119,7 +130,7 @@ public final class StatementClassifier {
         }
         checkTokens(tokens, kind);
         Set<String> identifiers = identifiers(tokens);
-        Set<FunctionCall> calls = FunctionCall.scan(tokens, kind);
+        Set<FunctionCall> calls = FunctionCalls.scan(tokens, kind);
         if (kind == StatementKind.SHOW) {
             return Classification.read(kind, executable, ShowAnalyzer.tables(tokens), identifiers, calls);
         }
@@ -430,7 +441,7 @@ public final class StatementClassifier {
             if (callsFunction && (t.is(TokenType.WORD) || t.is(TokenType.QUOTED_IDENT) || t.is(TokenType.DQ_STRING))) {
                 String name = (t.is(TokenType.DQ_STRING)
                         ? t.text().substring(1, t.text().length() - 1).replace("\"\"", "\"")
-                        : TableRef.unquote(t)).toUpperCase(Locale.ROOT);
+                        : Names.unquote(t)).toUpperCase(Locale.ROOT);
                 if (isDeniedFunction(name)) {
                     throw new SqlRejectedException(name + "() is not allowed: it sleeps, takes locks that outlive the "
                             + "statement, reads server files or changes server state.");
@@ -519,7 +530,7 @@ public final class StatementClassifier {
         for (Token t : tokens) {
             switch (t.type()) {
                 case WORD -> out.add(t.text().toLowerCase(Locale.ROOT));
-                case QUOTED_IDENT -> out.add(TableRef.unquote(t).toLowerCase(Locale.ROOT));
+                case QUOTED_IDENT -> out.add(Names.unquote(t).toLowerCase(Locale.ROOT));
                 case DQ_STRING -> {
                     String body = t.text().substring(1, t.text().length() - 1).replace("\"\"", "\"");
                     out.add(body.toLowerCase(Locale.ROOT));
@@ -564,7 +575,7 @@ public final class StatementClassifier {
             return null;
         }
         Token t = tokens.get(i);
-        return t.is(TokenType.WORD) || t.is(TokenType.QUOTED_IDENT) ? TableRef.unquote(t) : null;
+        return t.is(TokenType.WORD) || t.is(TokenType.QUOTED_IDENT) ? Names.unquote(t) : null;
     }
 
     // ---------------------------------------------------------------- EXPLAIN
@@ -868,7 +879,7 @@ public final class StatementClassifier {
     private static Set<TableRef> toRefs(Collection<String> names) {
         Set<TableRef> refs = new LinkedHashSet<>();
         for (String name : names) {
-            TableRef ref = TableRef.parse(name);
+            TableRef ref = Names.parse(name);
             if (ref == null) {
                 return null;
             }
@@ -955,10 +966,10 @@ public final class StatementClassifier {
                 && (delete.getUsingFromItemList() == null || delete.getUsingFromItemList().isEmpty())
                 && collect(delete.getTable(), from) && collectJoins(delete.getJoins(), from);
         for (Table target : known ? delete.getTables() : List.<Table>of()) {
-            TableRef name = TableRef.parse(target.getFullyQualifiedName());
+            TableRef name = Names.parse(target.getFullyQualifiedName());
             boolean found = false;
             for (Table t : from) {
-                TableRef table = TableRef.parse(t.getFullyQualifiedName());
+                TableRef table = Names.parse(t.getFullyQualifiedName());
                 if (name != null && table != null && names(name, table, t.getAlias())) {
                     out.add(table);
                     found = true;
@@ -974,7 +985,7 @@ public final class StatementClassifier {
 
     private static boolean names(TableRef name, TableRef table, Alias alias) {
         if (alias != null) {
-            TableRef a = TableRef.parse(alias.getName().strip());
+            TableRef a = Names.parse(alias.getName().strip());
             return a == null || a.name().equalsIgnoreCase(name.name());
         }
         return table.name().equalsIgnoreCase(name.name());
@@ -1011,7 +1022,7 @@ public final class StatementClassifier {
 
     private static void add(Set<TableRef> out, Table table) {
         if (table != null) {
-            TableRef ref = TableRef.parse(table.getFullyQualifiedName());
+            TableRef ref = Names.parse(table.getFullyQualifiedName());
             if (ref != null) {
                 out.add(ref);
             }
@@ -1034,7 +1045,7 @@ public final class StatementClassifier {
                         break;
                     }
                 }
-                return TableRef.parse(name.toString());
+                return Names.parse(name.toString());
             }
         }
         return null;

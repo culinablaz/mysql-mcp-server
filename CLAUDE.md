@@ -1,7 +1,7 @@
 # CLAUDE.md
 
 MCP server (Java 25, MCP Java SDK 2.1, no framework) that gives MCP clients guarded access to MySQL 8.0/8.4
-and MariaDB 10.11/11.4.
+and MariaDB 10.11/11.4, and PostgreSQL 15+.
 README.md is the project's front page: what it is, quick start, links. The details live in `docs/`:
 `security.md` (the layers and design choices), `configuration.md`, `setup.md` (setup page and editors) and
 `tools.md`. When a change alters behaviour a user can see, update the doc that describes it.
@@ -24,11 +24,12 @@ Before pushing, run everything once:
 mvn -q verify
 ```
 
-Unit tests (`*Test`) need nothing and take seconds. Integration tests (`*IT`) start MySQL 8.4 and MariaDB 11.4
-side by side with Testcontainers and skip themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so
+Unit tests (`*Test`) need nothing and take seconds (`ConnectionFormScriptTest` runs the setup page's
+`connection.js` in Node and skips itself without it). Integration tests (`*IT`) start MySQL 8.4 and MariaDB 11.4
+(and PostgreSQL 18 for `Postgres*IT`) side by side with Testcontainers and skip themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so
 run ITs through `verify`, not `test`. CI runs them on every pull request, and on `main`, against all four servers (MySQL 8.0 and 8.4,
-MariaDB 10.11 and 11.4), so there is no need to run those locally: push the branch and read the CI result. Pick
-images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11`; skip integration tests with `-DskipITs`.
+MariaDB 10.11 and 11.4) and PostgreSQL 15 and 18, so there is no need to run those locally: push the branch and read the CI result. Pick
+images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11` and `-Dit.postgres.images=postgres:15`; skip integration tests with `-DskipITs`.
 
 Test classes run side by side (JUnit parallel execution, `junit.parallel` in `pom.xml`); a class's methods run one
 after another. Integration test classes share one container per server, so a class that creates, drops or changes
@@ -63,9 +64,11 @@ a deleted path.
 | --- | --- |
 | `app` | `Main`, CLI flags, `LiveConfig` (applies config file changes to the running server) |
 | `config` | Config model, YAML loader and validation, secret resolvers, file permission checks |
-| `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `QuirkTable`, `GrantReport`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
-| `dialect.mysql` | The MySQL and MariaDB driver: JDBC URL and forced Connector/J settings, version probe, `MySqlQuirk` table, session guard, grant check, EXPLAIN syntax, error codes |
-| `dialect.mysql.sql` | The MySQL driver's safety engine: MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, per-profile policy. `exec`, `tools` and `db` still use its types (`SqlPolicy`, `Classification`, `TableRef`) directly; they get a neutral home with the second database family |
+| `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `Catalog` (the SQL behind `describe_table`, `search_objects` and previews), `QuirkTable`, `GrantReport`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
+| `dialect.mysql` | The MySQL and MariaDB driver: JDBC URL and forced Connector/J settings, version probe, `MySqlQuirk` table, session guard, grant check, catalog, EXPLAIN syntax, the write path's engine check and `sql_safe_updates` retry, error codes |
+| `dialect.mysql.sql` | The MySQL driver's `SqlEngine` (`MySqlEngine`): MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, masked columns, preview shapes |
+| `dialect.postgres` | The PostgreSQL driver: forced PgJDBC settings, session reset, `PostgresQuirk`, grant check, catalog, EXPLAIN, foreign-table check, generated keys; `dialect.postgres.sql` holds its `SqlEngine` (PostgreSQL lexer, classifier, function deny-list, preview shapes) |
+| `sql` | What every database shares: `SqlPolicy` (a profile's rules on top of a driver's `SqlEngine`), `Classification`, `TableRef`, `StatementKind`, `Tier`, `ChangeShape`; `sql.token` holds the token types, `TableScan`, `FunctionCalls` and `MaskedColumns` (with each driver's `MaskedColumns.Rules`) that both drivers' lexers feed |
 | `db` | Connection registry, HikariCP pools, tunnels, error scrubbing |
 | `exec` | Query executor (transaction wrappers, limits), value formatting, write previews |
 | `tools` | One class per MCP tool, with its schemas |
@@ -88,8 +91,8 @@ binds it as a `ServerDialect`, with the flags its quirk table sets for that vers
   allow-lists intersect, so a related product never inherits a looser default.
 - Every driver ships in the jar and is listed in `META-INF/services`; there are no third-party drivers.
 - A changed `type` counts as widening in `ConfigGuard`.
-- The catalog SQL in `describe_table`, `search_objects` and the write previews is still `information_schema` as
-  MySQL and MariaDB have it; it moves behind the driver with the second database family.
+- A driver supplies the SQL reading (`SqlEngine`) and the catalog SQL (`Catalog`); `SqlPolicy` and the tools stay
+  the same for every database, and the catalog's queries name their result columns as `Catalog` documents.
 
 ## Rules every change must keep
 
@@ -98,7 +101,9 @@ binds it as a `ServerDialect`, with the flags its quirk table sets for that vers
 - **Every new statement type or SQL rule comes with tests** in `StatementPolicyCorpusTest` (accepted and rejected
   cases), and in `ReadPathIT`/`WritePathIT` when it touches the database. `ServerOracleIT` runs every accepted
   read and write of that corpus, and mutants of them, on the real servers and compares the policy's reading with
-  the server's own (statement kind and digest); a lexer rule gets a probe there (`LEXER_PROBES`). Changes to `schemas`/`denyTableData`
+  the server's own (statement kind and digest); a lexer rule gets a probe there (`LEXER_PROBES`). For PostgreSQL
+  the same goes for `PostgresPolicyCorpusTest`, `PostgresReadIT`/`PostgresWriteIT` and `PostgresOracleIT` (plan,
+  tables and query identifier). Changes to `schemas`/`denyTableData`
   handling come with cases in `DataReachTest`; changes to masked columns (`MaskedColumns`) with cases in
   `StatementPolicyCorpusTest`.
 - **Table names are the union** of JSqlParser's finder and `TableScan`. Never drop the scan to make a statement

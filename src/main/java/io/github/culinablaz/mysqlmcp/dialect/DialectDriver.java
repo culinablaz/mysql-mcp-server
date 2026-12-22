@@ -7,7 +7,7 @@ import java.util.Properties;
 import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 
 /**
  * One family of databases (MySQL and MariaDB share one): how to connect, how to tell which server answered,
@@ -45,6 +45,22 @@ public interface DialectDriver {
      * client-side file access, and so on. The config can never set these.
      */
     Map<String, String> forcedProperties(ConnectionProfile profile);
+
+    /**
+     * Whether a profile's {@code database} is one of the schemas the {@code schemas} list names (MySQL, where they
+     * are the same thing) rather than a database that holds schemas (PostgreSQL).
+     */
+    default boolean databaseIsSchema() {
+        return true;
+    }
+
+    /**
+     * Why this driver cannot serve {@code profile} as configured, as a phrase that follows the profile's path in
+     * the config error ({@code "needs a database"}), or {@code null} when it can.
+     */
+    default String unsupported(ConnectionProfile profile) {
+        return null;
+    }
 
     /** A connection outside any pool, with {@link #forcedProperties}; {@code properties} carries user and password. */
     Connection connect(String url, Properties properties) throws SQLException;

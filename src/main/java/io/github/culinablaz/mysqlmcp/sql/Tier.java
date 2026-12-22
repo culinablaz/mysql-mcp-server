@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
+package io.github.culinablaz.mysqlmcp.sql;
 
 /** Risk tier of a statement, and of the tool that runs it. */
 public enum Tier {

@@ -1,4 +1,4 @@
-package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
+package io.github.culinablaz.mysqlmcp.sql;
 
 /**
  * A {@code denyTables} entry: {@code schema.table}, {@code *.table} or a bare {@code table}

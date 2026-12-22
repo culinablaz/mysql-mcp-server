@@ -4,6 +4,10 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
+import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
+
 
 /**
  * Finds the schemas and tables a SHOW statement refers to. JSqlParser does not cover most SHOW
@@ -152,9 +156,9 @@ final class ShowAnalyzer {
         if (i >= tokens.size() || !isName(tokens.get(i))) {
             return null;
         }
-        String first = TableRef.unquote(tokens.get(i));
+        String first = Names.unquote(tokens.get(i));
         if (i + 2 < tokens.size() && tokens.get(i + 1).is(TokenType.DOT) && isName(tokens.get(i + 2))) {
-            return new Name(new TableRef(first, TableRef.unquote(tokens.get(i + 2))), i + 3);
+            return new Name(new TableRef(first, Names.unquote(tokens.get(i + 2))), i + 3);
         }
         return new Name(new TableRef(null, first), i + 1);
     }

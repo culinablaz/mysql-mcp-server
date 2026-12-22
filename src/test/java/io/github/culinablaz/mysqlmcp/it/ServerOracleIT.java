@@ -19,17 +19,18 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import io.github.culinablaz.mysqlmcp.TestProfiles;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Classification;
+import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.MySqlEngine;
 import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlLexer;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlPolicy;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementClassifier;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementKind;
 import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.StatementPolicyCorpusTest;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Tier;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.Token;
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.TokenType;
 import io.github.culinablaz.mysqlmcp.it.MySqlServers.Server;
+import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.Tier;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
+import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
 /**
  * Checks the policy's reading of a statement against the server's own. The server is the oracle: for every
@@ -115,8 +116,8 @@ class ServerOracleIT {
             "SELECT 1 ; -- done",
             "SELECT 1 /* trailing */;");
 
-    private final SqlPolicy reads = new SqlPolicy(new StatementClassifier(), TestProfiles.readOnly("oracle"));
-    private final SqlPolicy writes = new SqlPolicy(new StatementClassifier(),
+    private final SqlPolicy reads = new SqlPolicy(new MySqlEngine(), TestProfiles.readOnly("oracle"));
+    private final SqlPolicy writes = new SqlPolicy(new MySqlEngine(),
             TestProfiles.builder("oracle-rw").access(AccessLevel.READ_WRITE).build());
 
     static Stream<Server> servers() {

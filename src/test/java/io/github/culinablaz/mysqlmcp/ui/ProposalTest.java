@@ -202,6 +202,15 @@ class ProposalTest {
     }
 
     @Test
+    void anotherDatabaseTypeIsAnotherAddress() throws Exception {
+        saveStaging();
+        api.propose("staging", "It is PostgreSQL.", Map.of("type", "postgres", "database", "app"));
+        assertThat(change("type")).containsEntry("from", "mysql").containsEntry("to", "postgres")
+                .containsEntry("flag", "address");
+        assertThat(shownProposal()).containsEntry("addressChanged", true);
+    }
+
+    @Test
     void aNewAddressNeedsThePasswordTypedAgain() throws Exception {
         saveStaging();
         Proposals.Pending p = api.propose("staging", "The database moved.", Map.of("host", "db2.example.net"));

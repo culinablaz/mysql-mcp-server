@@ -27,6 +27,8 @@ public final class ErrorMessages {
     private static final Pattern ACCOUNT = Pattern.compile("'[^'\\n]*'@'[^'\\n]*'|`[^`\\n]*`@`[^`\\n]*`");
     private static final Pattern JDBC_URL = Pattern.compile("jdbc:[a-z]+://\\S+", Pattern.CASE_INSENSITIVE);
     private static final Pattern CLIENT_HOST = Pattern.compile("Host '[^'\\n]*'");
+    /** PostgreSQL names the account in quotes: {@code for user "app"}, {@code role "app"}. */
+    private static final Pattern PG_ACCOUNT = Pattern.compile("\\b(user|role) \"[^\"\\n]*\"");
     private static final int MAX_LENGTH = 600;
 
     /**
@@ -40,7 +42,11 @@ public final class ErrorMessages {
             Pattern.compile("(Illegal \\S+ )'.*'( value found)", Pattern.DOTALL),
             Pattern.compile("(XPATH syntax error: )'.*'()", Pattern.DOTALL),
             Pattern.compile("(character string: )'.*'()", Pattern.DOTALL),
-            Pattern.compile("(illegal value )'.*'( when converting)", Pattern.DOTALL));
+            Pattern.compile("(illegal value )'.*'( when converting)", Pattern.DOTALL),
+            // PostgreSQL ends a message with the value in double quotes: invalid input syntax for type integer:
+            // "abc", invalid input value for enum mood: "x". Its DETAIL line, which quotes whole rows, is never sent.
+            // PgJDBC puts Hint, Position and Where on lines of their own after it.
+            Pattern.compile("(: )\".*?\"()(?=$|\\n  [A-Z][A-Za-z ]*: )", Pattern.DOTALL));
     /**
      * The errors behind those messages (duplicate entry, incorrect, truncated or illegal value, invalid
      * character string), for a server that words them another way, such as in another language.
@@ -83,7 +89,11 @@ public final class ErrorMessages {
             message = scrub(e.getMessage(), code, profile);
         }
         String state = e.getSQLState() == null ? "" : ", SQLSTATE " + e.getSQLState();
-        return code == 0 && state.isEmpty() ? message : "Error " + code + state + ": " + message;
+        if (code == 0) {
+            // PostgreSQL has no error numbers, only SQLSTATEs.
+            return state.isEmpty() ? message : "SQLSTATE " + e.getSQLState() + ": " + message;
+        }
+        return "Error " + code + state + ": " + message;
     }
 
     /** Whether {@code e} means the database could not be reached at all. */
@@ -144,6 +154,7 @@ public final class ErrorMessages {
         m = ACCOUNT.matcher(m).replaceAll("<account>");
         m = JDBC_URL.matcher(m).replaceAll("<jdbc-url>");
         m = CLIENT_HOST.matcher(m).replaceAll("Host <client>");
+        m = PG_ACCOUNT.matcher(m).replaceAll("$1 <account>");
         String host = profile.host();
         if (host != null && host.length() >= 2) {
             m = Pattern.compile(Pattern.quote(host), Pattern.CASE_INSENSITIVE).matcher(m).replaceAll("<host>");

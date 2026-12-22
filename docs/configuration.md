@@ -99,19 +99,19 @@ connection and check its grants.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `description` | empty | Shown by `list_connections` |
-| `type` | `mysql` | Which database: `mysql` (also MariaDB; `mariadb` means the same). The server finds out the product and version itself when it connects |
-| `host`, `port` | –, 3306 | Server address |
+| `type` | `mysql` | Which database: `mysql` (also MariaDB; `mariadb` means the same) or `postgres` (`postgresql` means the same, see [PostgreSQL](#postgresql)). The server finds out the product and version itself when it connects |
+| `host`, `port` | –, 3306 (5432 for `postgres`) | Server address |
 | `tunnel` | none | Instead of `host`/`port`: a command that forwards a local port to the server, with `{port}` where the local port goes (see Tunnels) |
-| `database` | none | Default schema for unqualified table names |
+| `database` | none | Default schema for unqualified table names. For `postgres`: the database to connect to (required) |
 | `user`, `password` | –, none | Account. `password` is a reference, see Secrets |
 | `access` | `read-only` | `read-only`, `read-write` or `ddl`; decides which tools accept the connection |
 | `allowDrop` | false | Allow `DROP`, `TRUNCATE`, `ALTER ... DROP` and engine changes that can lose rows (needs `ddl`) |
 | `allowCall` | false | Allow `CALL` in `execute_write` (needs `read-write` or `ddl`) |
 | `confirmChanges` | true when writable | Ask before each write or schema change, with a before/after preview ([security.md](security.md#approving-changes)) |
 | `requireReadOnlyGrants` | false | Refuse a `read-only` connection whose account can write. Without it, such an account gets a warning in the log and on the setup page |
-| `sslMode` | `PREFERRED` | Connector/J `sslMode` |
+| `sslMode` | `PREFERRED` | Connector/J `sslMode`. For `postgres` it maps to PgJDBC's `sslmode` (`VERIFY_IDENTITY` is `verify-full`) |
 | `allowPublicKeyRetrieval` | false | Needed for `caching_sha2_password` without TLS (local docker) |
-| `schemas` | all | Databases the agent may touch (`information_schema` is always readable) |
+| `schemas` | all | Databases the agent may touch (`information_schema` is always readable). For `postgres`: schemas in that database, and the first one is where unqualified names are looked up (else `public`) |
 | `denyTableData` | none | `schema.table` glob patterns, case-insensitive (`*.secrets` or bare `secrets` match any schema): the structure stays visible, statements that use the rows are refused. `denyTables` is read as the same list |
 | `maskColumns` | none | Column-name globs to mask in every table (`cfg_val`, not `app_config.cfg_val`): values come back as `***`, and statements may not use them except as columns a write sets |
 | `privacyReviewed` | false | You answered the offer of a privacy review: `list_connections` stops telling the agent to offer one while nothing is masked or blocked. It changes no access |
@@ -173,6 +173,35 @@ GRANT SELECT, SHOW VIEW ON orders.* TO 'mcp_ro'@'%';
 ```
 
 Do not give it `FILE`, `PROCESS`, `SUPER` or any write privilege.
+
+## PostgreSQL
+
+PostgreSQL 15 and later works with `type: postgres`, with the same keys and tools as MySQL. It is a beta: use
+a database account that has only the rights the agent needs, like the one below. What differs from MySQL is in [security.md](security.md#postgresql). On the setup page, pick **PostgreSQL** in a connection's
+first step; in the config file it looks like this:
+
+```yaml
+connections:
+  reporting:
+    type: postgres
+    host: db.internal
+    user: mcp_ro
+    password: ${env:PG_PASSWORD}
+    database: app            # the database to connect to
+    schemas: [sales, public] # unqualified names are looked up in sales
+```
+
+A read-only account:
+
+```sql
+CREATE ROLE mcp_ro LOGIN PASSWORD '...';
+GRANT CONNECT ON DATABASE app TO mcp_ro;
+GRANT USAGE ON SCHEMA sales TO mcp_ro;
+GRANT SELECT ON ALL TABLES IN SCHEMA sales TO mcp_ro;
+```
+
+Do not make it a superuser or give it `pg_read_server_files`, `pg_execute_server_program`,
+`pg_write_all_data` or ownership of tables: the grant check warns about each of them.
 
 ## Audit log
 

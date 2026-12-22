@@ -13,9 +13,10 @@ class DialectsTest {
     void findsTheDriverByTypeOrAliasIgnoringCase() {
         assertThat(Dialects.find("mysql")).get().extracting(DialectDriver::type).isEqualTo("mysql");
         assertThat(Dialects.find(" MariaDB ")).get().extracting(DialectDriver::type).isEqualTo("mysql");
-        assertThat(Dialects.find("postgres")).isEmpty();
+        assertThat(Dialects.find("PostgreSQL")).get().extracting(DialectDriver::type).isEqualTo("postgres");
+        assertThat(Dialects.find("oracle")).isEmpty();
         assertThat(Dialects.find(null)).isEmpty();
-        assertThat(Dialects.typeNames()).contains("mysql", "mariadb");
+        assertThat(Dialects.typeNames()).contains("mysql", "mariadb", "postgres", "postgresql");
     }
 
     @Test

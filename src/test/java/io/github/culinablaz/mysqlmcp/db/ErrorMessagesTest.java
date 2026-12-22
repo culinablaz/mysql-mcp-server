@@ -96,6 +96,14 @@ class ErrorMessagesTest {
                     + "' for column 'token' at row 1", "HY000", 1366), masked)).as(value)
                     .endsWith(": Incorrect integer value: '***' for column 'token' at row 1");
         }
+        // PostgreSQL quotes the value in double quotes at the end, before PgJDBC's Hint and Position lines.
+        for (String value : new String[] {"secret-token", "line one\nsecret-token", "a\" b"}) {
+            assertThat(ErrorMessages.describe(new SQLException("ERROR: invalid input syntax for type integer: \""
+                    + value + "\"\n  Position: 31", "22P02"), masked)).as(value)
+                    .endsWith("invalid input syntax for type integer: '***'").doesNotContain("secret");
+        }
+        assertThat(ErrorMessages.describe(new SQLException("ERROR: column \"token\" does not exist", "42703"), masked))
+                .contains("column \"token\" does not exist");
         // The same errors worded another way (a server set to another language) show no message at all.
         assertThat(ErrorMessages.describe(new SQLException("Doppelter Eintrag 'secret-token' f\u00fcr Schl\u00fcssel 'uq'",
                 "23000", 1062), masked)).contains("not shown").doesNotContain("secret-token");

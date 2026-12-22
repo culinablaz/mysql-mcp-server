@@ -329,6 +329,52 @@ changes wait for you and not to edit the file to get around it.
 The page applies only the file text you saw: if the file changes again before you click, it shows the
 new list instead.
 
+## PostgreSQL
+
+A `postgres` connection has the same tools, limits, data reach, masked columns, dry runs and approvals
+as a MySQL one. PostgreSQL support is a beta: its own reading of SQL is new, and it has not been tested against
+deliberate attempts to get around it. Give the connection an account with only the rights it needs, so that the
+database refuses whatever this server might miss. What differs:
+
+- **Its own reading of SQL.** A PostgreSQL lexer decides comments (nested `/* */`), quotes, `E''`
+  escapes and dollar-quoted strings; `U&` strings, `$1` parameters and a `;` inside a statement are
+  refused. A read is `SELECT`, `WITH`, `TABLE`, `VALUES`, `SHOW` or `EXPLAIN`, and may not contain
+  `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`, `INTO`, `CALL`, `LOCK`, `NOTIFY` or a locking `FOR`
+  clause. A write is `INSERT` (with `ON CONFLICT`), `UPDATE`, `DELETE` or `CALL`, and changes only the
+  table it names: a data-changing `WITH` clause, `RETURNING` and `MERGE` are refused. Schema changes
+  are `CREATE`, `ALTER` and `DROP` of tables, views and indexes, and `TRUNCATE`; `CASCADE`, temporary
+  tables, `OWNER TO`, `SET SCHEMA` and switching triggers or row security on or off are refused.
+- **A missing `WHERE` is refused.** PostgreSQL has no `sql_safe_updates`, so the server itself refuses an
+  `UPDATE` or `DELETE` without a `WHERE` clause. `WHERE true` says that every row is meant; the affected-row
+  limit and approvals still apply. Unlike MySQL's setting, this does not check that the condition uses a key.
+- **Writes roll back.** Every table rolls back on PostgreSQL, so dry runs and the affected-row limit
+  work everywhere except on foreign tables, whose rows live on another server: writes to those are
+  refused, also through a view or a partitioned table. A dry run's preview finds rows again by primary key, as on MySQL.
+- **Rows behind foreign keys** are counted as on MySQL, in every schema of the database, and `SET DEFAULT`
+  counts too. A table the account cannot read is named without a number.
+- **Masked columns** follow the same rules, plus what PostgreSQL adds: a table name or alias used as a
+  value (`to_jsonb(t)`, `t::text`, `t.to_jsonb`) and `t.*` inside an expression are the whole row, masked columns
+  included, so they are refused; so is a table alias that renames columns (`FROM t AS x(a, b)`), and
+  `RENAME old TO new` without `COLUMN` counts as a rename. Values PostgreSQL quotes in an error
+  (`invalid input syntax for type integer: "..."`) are hidden.
+- **Functions with side effects are refused**, by name: file and large-object access (`pg_read_file`,
+  `lo_export`), `dblink`, `set_config`, sequences (`setval`, and `nextval` in reads), advisory locks, signals to other
+  sessions, `pg_sleep` and functions that run SQL from a string (`query_to_xml`, `crosstab`). A call to
+  any other user-defined function makes the statement's reach unknown, so it is refused where reach is
+  limited, as on MySQL.
+- **Session reset on borrow** rolls back, runs `RESET ALL`, and sets `statement_timeout`,
+  `lock_timeout`, `idle_in_transaction_session_timeout` (and `transaction_timeout` on 17 and later),
+  `standard_conforming_strings`, a read-only default transaction and a `search_path` of the
+  connection's first schema plus `pg_temp`. Every read runs in a read-only transaction that rolls back.
+- **The catalog.** `pg_catalog` tables that hold copies of values (statistics, `pg_authid`, settings)
+  count as data and need the schema to be allowed; the ones that only describe structure or count how
+  often tables and indexes are used (`pg_stat_user_tables`) are readable.
+- **Grant check.** Superuser, `CREATEROLE`, `CREATEDB`, `REPLICATION`, `BYPASSRLS` and the file,
+  program and signal roles are warned about as risky; table write privileges, ownership and
+  `pg_write_all_data` count as write access.
+- PgJDBC is set to leave the `DETAIL` line out of error messages (it can quote a row's values) and
+  user and role names are scrubbed from the rest.
+
 ## Where the protection ends
 
 The agent only ever sees connection names. Host, port, user and JDBC URL never appear in tool output

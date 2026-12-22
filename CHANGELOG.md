@@ -5,6 +5,15 @@ does, it says so here.
 
 ## Unreleased
 
+### Added
+
+- PostgreSQL 15 and later, as a beta: set `type: postgres` on a connection, with a database account that has only
+  the rights it needs. Reads, writes (with dry runs, previews,
+  the affected-row limit and approvals), schema changes, masked columns, `EXPLAIN`, `describe_table`,
+  `search_objects` and the grant check work as for MySQL. The setup page has a database type choice in a
+  connection's first step, and your agent can propose PostgreSQL connections. See
+  [docs/configuration.md](docs/configuration.md#postgresql).
+
 ### Security
 
 - Rows deleted or changed in other tables through foreign keys (`ON DELETE CASCADE` and the like) now count

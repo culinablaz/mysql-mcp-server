@@ -7,7 +7,10 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-import io.github.culinablaz.mysqlmcp.approval.TextDirection;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.token.HiddenCharacters;
+import io.github.culinablaz.mysqlmcp.sql.token.Token;
+import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
 
 /**
@@ -56,26 +59,8 @@ public final class SqlLexer {
     public static List<Token> tokenize(String sql, boolean backslashEscapes) throws SqlRejectedException {
         checkCharacters(sql);
         List<Token> tokens = new SqlLexer(sql, backslashEscapes).run();
-        checkTextDirection(sql, tokens);
+        HiddenCharacters.check(sql, tokens);
         return tokens;
-    }
-
-    /** Characters that reorder the text around them belong in data; anywhere else they only disguise the SQL. */
-    private static void checkTextDirection(String sql, List<Token> tokens) throws SqlRejectedException {
-        int from = 0;
-        for (int i = 0; i <= tokens.size(); i++) {
-            Token t = i < tokens.size() ? tokens.get(i) : null;
-            if (t != null && !t.is(TokenType.STRING) && !t.is(TokenType.DQ_STRING)) {
-                continue;
-            }
-            for (int j = from; j < (t == null ? sql.length() : t.start()); j++) {
-                if (TextDirection.isControl(sql.charAt(j))) {
-                    throw new SqlRejectedException(String.format("The SQL contains the invisible character U+%04X, which "
-                            + "changes the direction of text, outside a string literal. Remove it.", (int) sql.charAt(j)));
-                }
-            }
-            from = t == null ? from : t.end();
-        }
     }
 
     private static void checkCharacters(String sql) throws SqlRejectedException {

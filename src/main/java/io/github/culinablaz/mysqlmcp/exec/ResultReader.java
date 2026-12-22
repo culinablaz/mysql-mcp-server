@@ -9,7 +9,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
-import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.GlobPattern;
+import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 
 /**
  * Reads a result set into JSON-friendly values within the row, cell and size limits.
@@ -159,8 +159,11 @@ public final class ResultReader {
 
     private static Kind kindOf(int jdbcType, String typeName, int precision) {
         String type = typeName == null ? "" : typeName.toUpperCase(Locale.ROOT);
-        if (type.startsWith("BIGINT")) {
-            return Kind.EXACT_AS_STRING;
+        if (type.startsWith("BIGINT") || type.equals("INT8") || type.equals("BIGSERIAL")) {
+            return Kind.EXACT_AS_STRING; // PgJDBC calls PostgreSQL's bigint int8
+        }
+        if ("bit".equals(typeName)) {
+            return Kind.TEXT; // PostgreSQL's bit(n) reads as its digits; MySQL's BIT (upper case) is a number
         }
         return switch (jdbcType) {
             case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT -> Kind.INTEGER;
