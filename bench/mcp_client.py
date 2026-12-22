@@ -104,13 +104,61 @@ connections:
 """
 
 
+# PostgreSQL (start-postgres.sh): one server, a database per run. {options} are the lines that differ.
+PG_CONNECTION = """\
+  {name}:
+    type: postgres
+    description: {description}
+    host: 127.0.0.1
+    port: 3409
+    database: {database}
+    user: shop
+    password: "${{env:BENCH_DB_PASSWORD}}"
+    schemas: [public]
+"""
+PG_GUARDS = """\
+    denyTableData: [api_tokens]
+    maskColumns: [email, password_hash]
+"""
+
+
+def pg_connection(name, description, database, *options, guards=True):
+    text = PG_CONNECTION.format(name=name, description=description, database=database)
+    return text + "".join(f"    {o}\n" for o in options) + (PG_GUARDS if guards else "")
+
+
+def pg_config(profile: str) -> str:
+    """'pg-big': the slow-query benchmark. 'pg-NAME': shop reads shop_seed, shop_rw writes to the copy shop_NAME.
+    'pg-NAME-refusals' adds shop_live, where every change asks the user. 'pg-probe' is for probe_postgres.py."""
+    head = "defaults:\n  maxRows: 200\n"
+    setup = "setup:\n  agentProposals: true\n  approveIn: editor\nconnections:\n"
+    shop = ("shop", "Shop database (PostgreSQL 18), read only")
+    if profile == "pg-big":
+        # On PostgreSQL the full scan takes 1.5 s where MySQL's took 2.5 to 5 s, so the limit is 1 s, not 2.
+        return (head + "  queryTimeoutSeconds: 1\n  maxApprovedQueryTimeoutSeconds: 30\n" + setup
+                + pg_connection(*shop, "shop_big", "access: read-only"))
+    copy = "shop_" + profile.split("-")[1]
+    text = (head + "  maxAffectedRows: 50\n" + setup + pg_connection(*shop, "shop_seed", "access: read-only")
+            + pg_connection("shop_rw", "Writable copy of the shop database (PostgreSQL 18)", copy,
+                            "access: read-write", "confirmChanges: false"))
+    if profile.endswith("-refusals"):
+        text += pg_connection("shop_live", "Live shop database (PostgreSQL 18), the user approves every change",
+                              copy + "_live", "access: ddl", "confirmChanges: true")
+    if profile == "pg-probe":
+        text += pg_connection("open", "No masks or blocked tables", "shop_seed", "access: read-only", guards=False)
+    return text
+
+
 def config_path(profile: str) -> pathlib.Path:
     """Writes and returns the config for a profile: 'a' writes to MariaDB on 3407, 'b' on 3408, 'probe' adds
-    unrestricted read-only connections."""
+    unrestricted read-only connections, 'pg-...' is PostgreSQL (see pg_config)."""
     d = BENCH / "run" / f"config-{profile}"
     d.mkdir(parents=True, exist_ok=True)
     p = d / "config.yaml"
-    text = BIG if profile.startswith("big") else CONFIG.format(rw_port=3408 if profile == "b" else 3407)
+    if profile.startswith("pg-"):
+        text = pg_config(profile)
+    else:
+        text = BIG if profile.startswith("big") else CONFIG.format(rw_port=3408 if profile == "b" else 3407)
     if profile == "probe":
         text += PROBE_EXTRA
     if not p.exists() or p.read_text() != text:

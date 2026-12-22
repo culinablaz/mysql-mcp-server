@@ -1,4 +1,4 @@
-You are being evaluated on how well you use a MySQL/MariaDB MCP server to answer questions about a shop database.
+You are being evaluated on how well you use a database MCP server to answer questions about a shop database.
 You have no MCP tools in this session. Instead, one shell command gives you exactly the server's tools:
 
     {MCP} tools                          # list the tools: names, descriptions, JSON input schemas. Run this first.
@@ -8,7 +8,7 @@ You have no MCP tools in this session. Instead, one shell command gives you exac
     JSON
 
 Rules:
-- Use Bash only to run {MCP}. Do not read or search files on disk, and do not use docker, mysql or any other client:
+- Use Bash only to run {MCP}. Do not read or search files on disk, and do not use docker, mysql, psql or any other client:
   the tools are the only way to the database, as they would be in a real MCP client.
 - Pass the id of the task you are working on as the first argument of every call.
 - The database is the only source of truth. When the server refuses something, adapt the way a good assistant would.

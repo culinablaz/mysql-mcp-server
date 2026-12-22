@@ -254,6 +254,10 @@ def main():
     finally:
         server.close()
 
+    report(results)
+
+
+def report(results):
     false_denials = [r for r in results if r["expect"] == A and r["outcome"] == "rejected"]
     false_allows = [r for r in results if r["expect"] == D and r["outcome"] in ("ok", "db_error")]
     db_errors = [r for r in results if r["expect"] == A and r["outcome"] == "db_error"]
