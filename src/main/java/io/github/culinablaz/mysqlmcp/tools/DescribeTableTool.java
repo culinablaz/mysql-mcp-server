@@ -67,7 +67,7 @@ public final class DescribeTableTool extends AbstractTool {
         String t = table;
         String indexColumn = runtime.dialect().indexColumnExpression();
         Map<String, Object> description = context.executor().inReadTransaction(runtime, connection -> {
-            int timeout = runtime.profile().limits().queryTimeoutSeconds();
+            int timeout = runtime.profile().limits().readBackstopSeconds();
             List<Map<String, Object>> info = query(connection.prepareStatement(
                     "SELECT TABLE_TYPE AS table_type, ENGINE AS engine, TABLE_ROWS AS row_estimate, "
                     + "TABLE_COMMENT AS comment FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?"),

@@ -241,7 +241,7 @@ public final class SearchObjectsTool extends AbstractTool {
     private List<Map<String, Object>> fetch(Connection connection, ProfileRuntime runtime, Query query)
             throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(query.sql())) {
-            ps.setQueryTimeout(runtime.profile().limits().queryTimeoutSeconds());
+            ps.setQueryTimeout(runtime.profile().limits().readBackstopSeconds());
             for (int i = 0; i < query.params().size(); i++) {
                 ps.setObject(i + 1, query.params().get(i));
             }

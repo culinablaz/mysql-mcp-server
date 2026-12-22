@@ -126,7 +126,7 @@ public final class RunQueryTool extends AbstractTool {
                 List<String> out = new ArrayList<>();
                 try (Statement s = connection.createStatement()) {
                     s.setEscapeProcessing(false);
-                    s.setQueryTimeout(runtime.profile().limits().queryTimeoutSeconds());
+                    s.setQueryTimeout(runtime.profile().limits().readBackstopSeconds());
                     try (ResultSet rs = s.executeQuery("EXPLAIN " + c.sql())) {
                         while (rs.next() && out.size() < 6) {
                             String fact = planFact(rs.getString("table"), rs.getString("type"), rs.getString("key"),

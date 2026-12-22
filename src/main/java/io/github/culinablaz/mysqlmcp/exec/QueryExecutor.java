@@ -37,7 +37,8 @@ import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.TableScan;
  *       change or on a dry run;</li>
  *   <li>DDL: run as is (MySQL commits DDL immediately).</li>
  * </ul>
- * Every statement gets the JDBC query timeout; reads also get {@code max_execution_time}.
+ * Every statement gets the JDBC query timeout; reads also get the server's own limit, which ends them first
+ * ({@link Limits#readBackstopSeconds}).
  */
 public final class QueryExecutor {
 
@@ -69,6 +70,7 @@ public final class QueryExecutor {
         return inRolledBackTransaction(runtime, true, limits, connection -> {
             try (Statement s = connection.createStatement()) {
                 prepare(s, limits);
+                s.setQueryTimeout(limits.readBackstopSeconds());
                 s.setMaxRows(maxRows + 1);
                 long start = System.nanoTime();
                 if (!s.execute(c.sql())) {
@@ -93,7 +95,7 @@ public final class QueryExecutor {
     public QueryResult runPrepared(Connection connection, Limits limits, ResultReader reader, String sql,
             List<?> params, int maxRows) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setQueryTimeout(limits.queryTimeoutSeconds());
+            ps.setQueryTimeout(limits.readBackstopSeconds());
             ps.setMaxRows(maxRows + 1);
             for (int i = 0; i < params.size(); i++) {
                 ps.setObject(i + 1, params.get(i));

@@ -264,6 +264,8 @@ class ReadPathIT {
             long seconds = (System.nanoTime() - start) / 1_000_000_000;
             assertThat(result.isError()).isTrue();
             assertThat(text(result)).contains("ran longer than 1 seconds", "do not split it");
+            // Ended by the server's own limit, not by the driver's KILL QUERY, which can hit the next statement.
+            assertThat(text(result)).containsAnyOf("Error 3024", "Error 1969");
             assertThat(text(tools.call("list_connections"))).contains("\"queryTimeoutSeconds\":1");
             assertThat(seconds).isLessThan(10);
         }
