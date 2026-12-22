@@ -184,7 +184,10 @@ class ReadPathIT {
                     "SELECT token AS t FROM integration_tokens",
                     "SELECT id FROM customers ORDER BY email",
                     "SELECT * FROM (SELECT * FROM integration_tokens) x",
-                    "SELECT * FROM integration_tokens ORDER BY 2")) {
+                    "SELECT * FROM integration_tokens ORDER BY 2",
+                    "SELECT TRIM('x' FROM token) AS t FROM integration_tokens",
+                    "SELECT STRAIGHT_JOIN id, token AS t FROM integration_tokens",
+                    "SELECT id AS joined_id, (SELECT 1 FROM DUAL) AS one, IF(1, token, 2) AS t FROM integration_tokens")) {
                 CallToolResult refused = tools.call("run_query", "connection", "ro", "sql", sql);
                 assertThat(refused.isError()).as(sql).isTrue();
                 assertThat(text(refused)).as(sql).contains("connection 'ro'").doesNotContain("secret-token");

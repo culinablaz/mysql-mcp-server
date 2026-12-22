@@ -48,9 +48,9 @@ final class MaskedColumns {
             "UNION", "UNIQUE", "UNSIGNED", "UPDATE", "USE", "USING", "VALUES", "VARBINARY", "VARCHAR", "VIRTUAL",
             "WHEN", "WHERE", "WINDOW", "WITH", "XOR", "ZEROFILL");
 
-    /** Words after which a name is a table (or view, index or CTE) name. */
-    private static final Set<String> TABLE_BEFORE = Set.of("FROM", "JOIN", "STRAIGHT_JOIN", "UPDATE", "INTO",
-            "TABLE", "TRUNCATE", "REFERENCES", "VIEW", "INDEX");
+    /** Words after which a name is a table (or view or index) name, besides FROM and JOIN. */
+    private static final Set<String> TABLE_BEFORE = Set.of("UPDATE", "INTO", "TABLE", "TRUNCATE",
+            "REFERENCES", "VIEW", "INDEX");
     /** Modifiers that may stand between UPDATE, INSERT, REPLACE or DELETE and the table. */
     private static final Set<String> WRITE_MODIFIERS = Set.of("LOW_PRIORITY", "DELAYED", "HIGH_PRIORITY", "IGNORE",
             "QUICK");
@@ -98,6 +98,7 @@ final class MaskedColumns {
         private final int[] depth;
         /** Tokens that are not column reads: table names, aliases, CTE names, the columns a write sets. */
         private final Set<Integer> excused = new HashSet<>();
+        private final Set<Integer> fromClauses = new HashSet<>();
 
         Scan(List<Token> tokens, StatementKind kind, List<GlobPattern> masks, String connection) {
             this.tokens = tokens;
@@ -160,7 +161,7 @@ final class MaskedColumns {
                     setOperation = true;
                 }
             }
-            boolean star = false;
+            boolean star = kind == StatementKind.TABLE; // TABLE t ORDER BY 3 sorts like SELECT * does
             Deque<Boolean> existsGroups = new ArrayDeque<>();
             for (int i = 0; i < tokens.size(); i++) {
                 Token t = tokens.get(i);
@@ -294,13 +295,16 @@ final class MaskedColumns {
         /** Table names (with their schema) and table aliases. */
         private void markTables() {
             boolean[] fromList = new boolean[tokens.size() + 1];
+            findFromClauses();
             Deque<Integer> derived = new ArrayDeque<>();
             for (int i = 0; i < tokens.size(); i++) {
                 Token t = tokens.get(i);
                 int d = depth[i];
-                if (t.is(TokenType.WORD)) {
+                if (t.is(TokenType.LPAREN)) {
+                    fromList[d + 1] = false; // a new group: what an earlier one at this depth held is over
+                } else if (t.is(TokenType.WORD)) {
                     String w = t.upper();
-                    if (w.equals("FROM") || w.contains("JOIN") || w.equals("USING") && !next(i, TokenType.LPAREN)) {
+                    if (fromClauses.contains(i) || isJoin(i) || w.equals("USING") && !next(i, TokenType.LPAREN)) {
                         fromList[d] = true;
                     } else if (FROM_LIST_END.contains(w) && !(w.equals("SET") && kind != StatementKind.UPDATE)) {
                         fromList[d] = false;
@@ -334,6 +338,38 @@ final class MaskedColumns {
             }
         }
 
+        /**
+         * The FROM words that start a list of tables: those of a SELECT or DELETE in the same parentheses. The
+         * FROM in {@code TRIM('x' FROM token)}, {@code EXTRACT(YEAR FROM born)} or {@code IS DISTINCT FROM} is
+         * part of an expression, and what follows it is read.
+         */
+        private void findFromClauses() {
+            boolean[] query = new boolean[tokens.size() + 1];
+            for (int i = 0; i < tokens.size(); i++) {
+                Token t = tokens.get(i);
+                if (t.is(TokenType.LPAREN)) {
+                    query[depth[i] + 1] = false;
+                } else if (i > 0 && tokens.get(i - 1).is(TokenType.DOT)) {
+                    continue; // u.from is a column
+                } else if (t.isWord("SELECT") || t.isWord("DELETE")) {
+                    query[depth[i]] = true;
+                } else if (t.isWord("FROM") && query[depth[i]] && !tokens.get(i - 1).isWord("DISTINCT")) {
+                    fromClauses.add(i);
+                }
+            }
+        }
+
+        /** JOIN and STRAIGHT_JOIN between tables, not a column's name nor {@code SELECT STRAIGHT_JOIN ...}. */
+        private boolean isJoin(int i) {
+            Token t = tokens.get(i);
+            if (i == 0 || tokens.get(i - 1).is(TokenType.DOT)) {
+                return false;
+            }
+            Token prev = tokens.get(i - 1);
+            return t.isWord("JOIN") || (t.isWord("STRAIGHT_JOIN")
+                    && !(prev.is(TokenType.WORD) && SELECT_MODIFIERS.contains(prev.upper())));
+        }
+
         /** Whether the token at {@code i} starts a table reference. */
         private boolean tablePosition(int i, boolean[] fromList) {
             if (i == 0) {
@@ -347,6 +383,12 @@ final class MaskedColumns {
                 return false;
             }
             String w = prev.upper();
+            if (w.equals("FROM")) {
+                return fromClauses.contains(i - 1);
+            }
+            if (w.equals("JOIN") || w.equals("STRAIGHT_JOIN")) {
+                return isJoin(i - 1);
+            }
             if (TABLE_BEFORE.contains(w)) {
                 return true;
             }

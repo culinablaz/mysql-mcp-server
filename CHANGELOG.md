@@ -13,6 +13,10 @@ does, it says so here.
   A write through a view now needs an account that can see the view's definition (`SHOW VIEW`) and its
   tables. If a trigger or procedure changes such a table, the agent is told that part was not undone.
 - The same aliases let an account with rights on the `mysql` schema change it. That is refused now.
+- A masked column could be read where a word in the statement was taken for the start of a table list:
+  `TRIM('x' FROM token)`, `EXTRACT(YEAR FROM born)`, `SELECT STRAIGHT_JOIN token`, after a column whose name
+  contains "join" (`SELECT joined_at, token`), and in an expression after a subquery. `TABLE t ORDER BY 3`
+  could sort by one. All are refused now.
 - `SHOW ... WHERE` with a subquery could read masked columns, and on MySQL rows of blocked tables, on any
   connection. It is refused on connections that limit databases, tables or columns.
 - A stored function could be called on such a connection by writing its name with an accent
