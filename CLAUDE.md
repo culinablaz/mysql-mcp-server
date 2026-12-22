@@ -72,10 +72,10 @@ a deleted path.
 | `db` | Connection registry, HikariCP pools, tunnels, error scrubbing |
 | `exec` | Query executor (transaction wrappers, limits), value formatting, write previews |
 | `tools` | One class per MCP tool, with its schemas |
-| `approval` | What the agent may ask of the user, shared by `tools`, `mcp` and `ui` so that `ui` never depends on `tools`: `SetupHost` (the setup page as the agent reaches it), `PrivacyReview`, `InvalidArgumentException` |
+| `approval` | What the agent may ask of the user, shared by `tools`, `mcp` and `ui` so that `ui` never depends on `tools`: `SetupHost` (the setup page as the agent reaches it), `ChangeDetails` (what the approval window says about a change), `PrivacyReview`, `InvalidArgumentException` |
 | `audit` | JSON-lines audit writer |
 | `mcp` | SDK wiring for the 2025-11-25 stdio server |
-| `ui` | Setup page (`setup`, or no command in a terminal, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, agent proposals. The page uses Web Awesome components and Font Awesome icons vendored under `src/main/resources/ui/wa` and `ui/icons`; regenerate them with `scripts/vendor-webawesome.mjs`, never load them from a CDN |
+| `ui` | Setup page (`setup`, or no command in a terminal, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, agent proposals. The page uses Web Awesome components, Font Awesome icons and the IBM Plex fonts vendored under `src/main/resources/ui/wa`, `ui/icons` and `ui/fonts`; regenerate them with `scripts/vendor-webawesome.mjs`, never load them from a CDN |
 | `ui.editors` | `ClientSetup`: writes the server into editors (Claude Code, Cursor, VS Code, Copilot CLI, Codex, Claude Desktop) |
 
 ## Database drivers

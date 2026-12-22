@@ -207,7 +207,7 @@ class PostgresReadIT {
             s.execute("CREATE TABLE sales.many AS SELECT g AS id, g % 100 AS k FROM generate_series(1, 5000) g");
             s.execute("ANALYZE sales.many");
             assertThat(driver.attach(driver.identify(c)).planFacts(c, "SELECT * FROM sales.many WHERE k = 1", 5))
-                    .containsExactly("many: reads every row, no index used, about 5,000 rows");
+                    .extracting(Object::toString).containsExactly("many: reads every row, no index used, about 5,000 rows");
         }
     }
 

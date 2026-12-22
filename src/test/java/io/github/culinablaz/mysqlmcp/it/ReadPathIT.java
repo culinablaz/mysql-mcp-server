@@ -835,7 +835,7 @@ class ReadPathIT {
      * {@link #snapshot}. None of them is a target of the attacks here, and a table an attack creates still shows.
      */
     private static final String OTHER_CLASSES_TABLES =
-            "('w_items', 'w_nokey', 'ddl_approved', 'm_pairs', 'm_tokens', 'ddl_new', 'e2e_items', 'w_mi', 'w_inno', 'w_mi_view', 'w_nested_view', 'w_inno_view', 'w_unseen_view', 'w_logged', 'w_log', 'w_parent', 'w_child', 'w_grandchild', 'w_note', 'w_tree')";
+            "('w_items', 'w_nokey', 'ddl_approved', 'm_pairs', 'm_tokens', 'ddl_new', 'e2e_items', 'w_mi', 'w_inno', 'w_mi_view', 'w_nested_view', 'w_inno_view', 'w_unseen_view', 'w_logged', 'w_log', 'w_parent', 'w_child', 'w_grandchild', 'w_note', 'w_tree', 'w_codes', 'w_long')";
 
     static Map<String, Long> snapshot(Server server) throws SQLException {
         Map<String, Long> out = new TreeMap<>();

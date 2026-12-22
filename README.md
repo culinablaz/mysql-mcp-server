@@ -83,11 +83,12 @@ own account with only the grants it needs.
 
    A small window opens; the command ends when you close it.
 
-3. **Add a connection.** Click **Add connection** and go through the four steps:
-   - **Connect:** host, port, user and password. Click **Test** to check that it works.
-   - **Databases:** which databases the agent may see.
+3. **Add a connection.** Click **Add connection** and fill in:
+   - **Connection:** a name, host, port, user and password.
    - **Access:** what the agent may do. Keep **Read only** unless the agent needs to change data.
-   - **Review:** check and **Save**.
+   - **Databases:** which databases the agent may use.
+
+   Then click **Test and save**.
 
 4. **Add it to your editor.** Under **Editors**, click **Add** next to your tool, then restart the
    tool or reload its MCP servers.
@@ -115,19 +116,20 @@ A connection that can change data also has the switch **Ask me before each chang
 default:
 
 - **On:** each write and schema change waits for your answer. For a write, the server first runs it and
-  rolls it back, then shows you the statement, how many rows it changes, and each row's old and new
-  values (masked columns stay `***`). A statement that would change no rows runs without asking.
+  rolls it back, then shows you how many rows it changes, each row's old and new values (masked columns
+  stay `***`), and the statement. A statement that would change no rows runs without asking.
 
-  ![Approving an UPDATE: the statement, one row changed, status pending to paid](docs/images/approve-change.png)
+  ![Approving an UPDATE of three orders: each row's old and new values, and the statement](docs/images/approve-change.png)
 
-  Click **Run it** or **Don't run it**, and if you like, add a message for the agent. If you approve,
+  Click the button that says what it does (here **Change 3 rows**) or **Don't run it**, and if you like,
+  add a note for the agent. If you approve,
   the change runs for real, and is rolled back if it now changes a different number of rows than you
   saw. The question appears in the setup window, which opens by itself, or, if you turn that on, in
   your editor's own dialog (Claude Code, Cursor, VS Code, Codex, Copilot CLI). Nothing changes without
   your answer, and the agent cannot answer for
   you: it never gets the window's link.
 - **Off:** changes run at once, without asking. They still run in a transaction and are limited by
-  **Max rows a write may change**. Use this for local and development databases.
+  **Rows one change may touch** (1000 by default). Use this for local and development databases.
 
 The server also asks you when a read runs past its time limit, before running it once more with a
 longer one. Details in [docs/security.md](docs/security.md#approving-changes).
@@ -135,14 +137,14 @@ longer one. Details in [docs/security.md](docs/security.md#approving-changes).
 ## Coming back later
 
 - **Add or change a connection:** ask your agent to *open the MySQL setup*, or run the
-  command from step 2 of the quick start again (the exact command is shown when you hover *this command* at the bottom of
-  the setup page's sidebar). Saved changes reach your editors within seconds, with no restart.
+  command from step 2 of the quick start again (**Copy command to reopen** in the setup page's sidebar
+  copies it). Saved changes reach your editors within seconds, with no restart.
 - **Use another editor:** open the setup page and click **Add** next to it. All your editors share
   the same connections.
 - **Let the agent fill in the form:** tell it what you know ("add staging through kubectl, ns
   db-proxy, user dev-user-1"). It suggests the connection, tunnel included, and the setup page opens
   with that suggestion. Nothing is saved until you check it, type the password and click **Save**. To
-  turn this off, switch off *Connection proposals* under **Settings**.
+  turn this off, switch off *Let the agent propose connections* under **Settings**.
 - **Upgrading:** depends on how you installed in step 1.
   - **A. Homebrew:** run `brew upgrade mysql-mcp-server`. Nothing else: your editors keep working,
     because the command's path stays the same.

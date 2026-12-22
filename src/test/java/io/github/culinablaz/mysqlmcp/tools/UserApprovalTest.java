@@ -1,12 +1,20 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import io.github.culinablaz.mysqlmcp.TestProfiles;
+import io.github.culinablaz.mysqlmcp.approval.ChangeDetails;
 import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
+import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
 import io.modelcontextprotocol.spec.McpSchema;
 import io.modelcontextprotocol.spec.McpSchema.ElicitResult.Action;
+import java.sql.SQLException;
+import java.sql.SQLTimeoutException;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -37,6 +45,7 @@ class UserApprovalTest {
         private final long afterMillis;
         final AtomicInteger opened = new AtomicInteger();
         final AtomicBoolean withdrawn = new AtomicBoolean();
+        final List<String> told = new ArrayList<>();
         boolean callWithdrawn;
 
         Window(boolean editorFirst, ChangeStatus status, long afterMillis) {
@@ -63,6 +72,11 @@ class UserApprovalTest {
                 return new Approval(ChangeStatus.EXPIRED, null);
             }
             return new Approval(status, "from the window");
+        }
+
+        @Override
+        public void changeRan(Change change, boolean ok, String message) {
+            told.add(ok + ": " + message);
         }
 
         @Override
@@ -203,6 +217,31 @@ class UserApprovalTest {
         window.callWithdrawn = true;
 
         assertThat(ask(window, answers(Action.ACCEPT, 400)).status()).isEqualTo(ChangeStatus.EXPIRED);
+        assertThat(window.told).containsExactly("false: The agent had stopped waiting, so it was not run.");
+    }
+
+    /** The page stays open after an approval, so it always hears how the change ended, also when it fails. */
+    @Test
+    void thePageHearsHowAnApprovedChangeEnded() throws Exception {
+        Window window = new Window(false, ChangeStatus.APPROVED, 0);
+        ConnectionProfile profile = TestProfiles.builder("c").host("db.internal", 3306).build();
+
+        assertThat(UserApproval.follow(window, CHANGE, profile, () -> 3, n -> null, n -> n + " rows")).isEqualTo(3);
+        assertThat(UserApproval.follow(window, CHANGE, profile, () -> 4, n -> "it changed", n -> null)).isEqualTo(4);
+        assertThatThrownBy(() -> UserApproval.follow(window, CHANGE, profile, () -> {
+            throw new SQLException("Cannot delete or update a parent row at db.internal", "23000", 1451);
+        }, n -> null, n -> null)).isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> UserApproval.follow(window, CHANGE, profile, () -> {
+            throw new SQLTimeoutException("timeout");
+        }, n -> null, n -> null)).isInstanceOf(SQLException.class);
+        assertThatThrownBy(() -> UserApproval.follow(window, CHANGE, profile, () -> {
+            throw new IllegalStateException("bug");
+        }, n -> null, n -> null)).isInstanceOf(IllegalStateException.class);
+
+        assertThat(window.told).hasSize(5).startsWith("true: 3 rows", "false: it changed");
+        assertThat(window.told.get(2)).startsWith("false: Error 1451").doesNotContain("db.internal");
+        assertThat(window.told.get(3)).isEqualTo("false: It ran past its time limit and was stopped.");
+        assertThat(window.told.get(4)).startsWith("false: It stopped with an internal error.").doesNotContain("bug");
     }
 
     /** Cursor runs the dialog's text together into one paragraph, so every part must still read in a line. */
@@ -254,7 +293,7 @@ class UserApprovalTest {
         assertThat(ddl).startsWith("Run this DROP TABLE on connection 'shop'? It deletes data and cannot be undone.")
                 .contains("Tables: shop.t (about 40 rows).");
         String slow = UserApproval.editorMessage(new SetupHost.Change("shop", "SELECT", "SELECT * FROM t", -1, null, null,
-                "It was stopped after the connection's 30-second limit.", null, 300));
+                "It was stopped after the connection's 30-second limit.", null, 300, ChangeDetails.NONE));
         assertThat(slow).startsWith("Let your agent's query on connection 'shop' run again, for up to 300 seconds? It was "
                 + "stopped after the connection's 30-second limit.").endsWith("Decline (or Cancel) leaves it stopped.");
     }

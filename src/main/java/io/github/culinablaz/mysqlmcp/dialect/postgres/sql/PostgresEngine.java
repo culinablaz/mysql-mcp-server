@@ -6,6 +6,7 @@ import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.ColumnChange;
 import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 import io.github.culinablaz.mysqlmcp.sql.SqlEngine;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
@@ -70,6 +71,15 @@ public final class PostgresEngine implements SqlEngine {
     @Override
     public ChangeShape changeShape(Classification write) {
         return PostgresChangeShapes.of(write);
+    }
+
+    @Override
+    public ColumnChange columnChange(Classification ddl) {
+        try {
+            return ddl.kind() == StatementKind.ALTER_TABLE ? ColumnChange.read(PostgresLexer.tokenize(ddl.sql())) : null;
+        } catch (SqlRejectedException e) {
+            return null;
+        }
     }
 
     @Override

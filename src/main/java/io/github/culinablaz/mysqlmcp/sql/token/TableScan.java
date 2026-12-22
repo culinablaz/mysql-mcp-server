@@ -2,9 +2,12 @@ package io.github.culinablaz.mysqlmcp.sql.token;
 
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import io.github.culinablaz.mysqlmcp.sql.TableRef;
@@ -30,14 +33,19 @@ public final class TableScan {
     private static final Set<String> NOT_QUERY_TABLE = Set.of("CREATE", "ALTER", "DROP", "TRUNCATE", "RENAME",
             "TEMPORARY", "LOCK", "OPTIMIZE", "ANALYZE", "CHECK", "REPAIR", "CHECKSUM", "SHOW", "FLUSH", "CACHE",
             "EXCHANGE", "IMPORT", "DISCARD");
+    /** Words that follow a table name without being its alias. */
+    private static final Set<String> NOT_AN_ALIAS = Set.of("ON", "USING", "JOIN", "INNER", "LEFT", "RIGHT", "CROSS",
+            "NATURAL", "FULL", "STRAIGHT_JOIN", "USE", "FORCE", "IGNORE", "PARTITION", "FETCH", "OFFSET", "TABLESAMPLE");
     /** Words that start a query where a table name could also stand. */
     private static final Set<String> QUERY_START = Set.of("SELECT", "WITH", "VALUES", "TABLE");
 
     /**
      * @param tables names found in table positions
      * @param cteNames names defined by {@code WITH name AS (...)}, lower-cased
+     * @param aliases the table behind each alias, lower-cased, for showing names to people; an alias that stands
+     *     for two different tables is left out. No check may depend on it.
      */
-    public record Result(Set<TableRef> tables, Set<String> cteNames) {
+    public record Result(Set<TableRef> tables, Set<String> cteNames, Map<String, TableRef> aliases) {
     }
 
     private static final class Frame {
@@ -51,6 +59,8 @@ public final class TableScan {
     public static Result scan(List<Token> tokens) {
         Set<TableRef> tables = new LinkedHashSet<>();
         Set<String> ctes = new LinkedHashSet<>();
+        Map<String, TableRef> aliases = new HashMap<>();
+        Set<String> twice = new HashSet<>();
         Deque<Frame> frames = new ArrayDeque<>();
         frames.push(new Frame());
         boolean deleteStatement = !tokens.isEmpty() && tokens.get(0).isWord("DELETE");
@@ -73,7 +83,9 @@ public final class TableScan {
                 }
                 boolean keyword = t.is(TokenType.WORD) && QUERY_START.contains(t.upper());
                 if (isName(t) && !keyword && !(i + 1 < tokens.size() && tokens.get(i + 1).is(TokenType.LPAREN))) {
+                    int first = i;
                     i = readName(tokens, i, tables);
+                    addAlias(tokens, first, i, aliases, twice);
                     continue;
                 }
                 // A query (SELECT, TABLE ...) or a function such as JSON_TABLE(...) or LATERAL (...):
@@ -120,7 +132,8 @@ public final class TableScan {
                 }
             }
         }
-        return new Result(tables, ctes);
+        aliases.keySet().removeAll(twice);
+        return new Result(tables, ctes, aliases);
     }
 
     private static boolean isName(Token t) {
@@ -138,6 +151,29 @@ public final class TableScan {
             out.add(new TableRef(null, name(first)));
         }
         return i;
+    }
+
+    /** Notes the alias after the table name that spans {@code first} to {@code last}: {@code t AS a}, {@code t a}. */
+    private static void addAlias(List<Token> tokens, int first, int last, Map<String, TableRef> aliases,
+            Set<String> twice) {
+        int i = last + 1;
+        boolean as = i < tokens.size() && tokens.get(i).isWord("AS");
+        if (as) {
+            i++;
+        }
+        if (i >= tokens.size() || !isName(tokens.get(i))) {
+            return;
+        }
+        Token alias = tokens.get(i);
+        if (!as && alias.is(TokenType.WORD)
+                && (NOT_AN_ALIAS.contains(alias.upper()) || FROM_LIST_END.contains(alias.upper()))) {
+            return;
+        }
+        TableRef table = new TableRef(last > first ? name(tokens.get(first)) : null, name(tokens.get(last)));
+        TableRef before = aliases.put(name(alias).toLowerCase(Locale.ROOT), table);
+        if (before != null && !before.equals(table)) {
+            twice.add(name(alias).toLowerCase(Locale.ROOT));
+        }
     }
 
     /** {@code TABLE t} as a query: at the start, after {@code (}, a set operator, AS, or INSERT's target. */

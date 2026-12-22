@@ -16,23 +16,29 @@ Run in a terminal with no command, it opens this page; run by an editor, whose s
 pipes, it is the MCP server. `setup` and `serve` say which one you want, whoever runs it: editors added
 from the page run `serve`, and `--ui` still works as another name for `setup`.
 
-The page has a sidebar with three sections, plus a fourth while a change waits for you:
+The page has a sidebar with three sections:
 
-- **Connections:** a table of your connections with what each one reaches, its access, the databases
-  it may use, its protections (masked columns, blocked tables, approval of changes) and the result of
-  the last test. Filter it by name or by access. Click a row for its details, **Test**, **Edit** or
-  **Delete**. **Add connection** opens a dialog with four steps: Connect (name, MySQL or MariaDB or
-  PostgreSQL, host and port or a tunnel command, user, password, Test; for PostgreSQL also the
-  database), Databases (for PostgreSQL: Schemas; after a test, pick them from a list), Access
-  (read only, read and write, or schema changes; masked columns and blocked tables) and Review.
-- **Approval:** a change your agent waits on (see [Approving changes](security.md#approving-changes)).
+- **Connections:** what each connection reaches, what the agent may do there, and the result of the last
+  test. The marks **R**, **W** and **S** stand for read, write and schema: filled runs at once, dashed asks
+  you first, grey is not allowed. Click a connection to open its page. **Add connection** opens the same
+  page empty. It has these sections:
+  - *Connection:* name, database type, host and port or a tunnel command, user and password. **Test**
+    checks them without saving.
+  - *Access:* Read only, Read and write, or Change the schema, and **Ask me before each change**.
+  - *Databases* (for PostgreSQL, *Schemas*): all the account can see, or only the ones you pick.
+  - *Privacy:* masked columns and blocked tables.
+  - *Limits:* for this connection only, in place of the ones under Settings.
 - **Editors:** add the server to the AI tools on this computer, or remove it, or copy the setup.
 - **Settings:** whether the agent may propose connections, the audit log, and the limits for every
   connection.
 
+When your agent waits for you to approve a change, the window shows only that request (see
+[Approving changes](security.md#approving-changes)).
+
 The page follows your system's light or dark mode. Its components ([Web Awesome](https://webawesome.com),
-MIT) and icons ([Font Awesome Free](https://fontawesome.com)) are served from the jar, so it loads
-nothing from the internet.
+MIT), icons ([Font Awesome Free](https://fontawesome.com)) and typeface
+([IBM Plex](https://github.com/IBM/plex), OFL) are served from the jar, so it loads nothing from the
+internet.
 
 It writes the same `config.yaml` you can edit by hand ([configuration.md](configuration.md)).
 
@@ -43,11 +49,12 @@ Closing the window stops the page a few seconds later (a reload keeps it running
 setup** at the bottom of the sidebar. `--no-browser` only prints the link;
 `--ui-port <n>` picks the port.
 
-**Passwords.** "Save it on this computer" puts each password in its own file,
+**Passwords.** *On this computer*, the default, puts each password in its own file,
 `~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account, and the config refers
 to it with `file:`. Keeping passwords out of `config.yaml` means the config is safe to show or paste.
-The page never sends a saved password back to the browser. Renaming a connection, or choosing "Save it
-on this computer" for a plain-text password, moves it without retyping. Under *Password storage and encryption* you can
+The page never sends a saved password back to the browser. Renaming a connection moves
+its password without retyping. If `config.yaml` holds a password as plain text, the page says so at the top,
+and **Move it to its own file** fixes it. Under *Password storage and encryption* you can
 instead read it from an environment variable, or choose *No password*.
 
 **Changes apply without a restart.** Your editor's running server picks up a saved change within two
@@ -61,21 +68,20 @@ You do not need the terminal again:
 
 - **Ask your agent** to *open the MySQL setup*. Its `open_setup` tool opens the page in a window on
   your screen. The agent never gets the page's link.
-- **Or run the same command.** Hover *this command* at the bottom of the sidebar: it shows the
-  command and the config file, and one click selects the whole command.
+- **Or run the same command.** **Copy command to reopen** at the bottom of the sidebar copies it.
 
 Every editor you added uses the same jar and the same `config.yaml`, so a connection you add shows up
 in all of them, with no editor setup to redo.
 
 If `config.yaml` was edited outside the page in a way that gives the agent more (a new connection,
-higher access, fewer masks, and so on), the page says so at the top; **Review changes** lists each one with its old and new value. **Apply them** if you
-made them; **Undo them** puts back what you last saved here. Until you choose, they do not take effect
+higher access, fewer masks, and so on), the page says so at the top, and **Look at them** lists each one.
+**Keep them** if you made them; **Undo them** puts back what you last saved here. Until you choose, they do not take effect
 and the page cannot save. See [Configuration](configuration.md#edits-made-outside-the-setup-page).
 
 Installed with Homebrew, editors run the `mysql-mcp-server` command, so `brew upgrade` needs nothing
 else. After you unpack a newer bundle, or move one, open the page from the new one. The Editors section
-marks editors that still point to the old one, or to a jar after you switched to a bundle or Homebrew
-("update it"); click **Update**.
+shows **Update** next to editors that still point to the old one, or to a jar after you switched to a
+bundle or Homebrew.
 
 ## Editors
 
@@ -100,8 +106,8 @@ which stays the same when `brew upgrade` installs a newer Java. Then restart the
   in a form the page cannot edit line by line (dotted keys or inline tables).
 - A different server already called `mysql` is never replaced without asking: the row says so and the
   button reads **Replace**.
-- **Show setup** shows exactly what would be written, so you can do it by hand. *Another tool, or set
-  it up by hand* has the plain command for any other MCP client (stdio transport).
+- **Set it up by hand** shows exactly what would be written, so you can do it yourself. **Another tool**
+  has the plain command for any other MCP client (stdio transport).
 - The page has to run from the jar to add itself; run from the build classes, it only shows the
   command.
 
@@ -180,11 +186,10 @@ server then starts without connections, offers only `list_connections`, `open_se
 `propose_connection`, and gains the other tools as soon as you save a connection. On a machine without a browser (Linux without a
 graphical session), the tool says so and the agent asks you to run `mysql-mcp-server` in a terminal.
 
-**Proposing a connection.** Unless you untick *Let the agent propose connections* under Settings
+**Proposing a connection.** Unless you turn off *Let the agent propose connections* under Settings
 (`setup.agentProposals: false`), `propose_connection` lets the agent fill in a connection for you:
 host, port or a tunnel command, user, database, access, databases, blocked tables, masked columns and
-TLS. The page opens with its suggestion, the agent's message in a box marked as unchecked, and a list
-of what changes. Changes that give the agent more are highlighted and need your tick. Nothing is saved
+TLS. The page opens with a list of what would change and the agent's reason, marked as unchecked. Changes that give the agent more are highlighted and need your tick. Nothing is saved
 until you type the password and save; **Reject** tells the agent no.
 
 The tool waits up to three minutes for your answer, then tells the agent to check `list_connections`

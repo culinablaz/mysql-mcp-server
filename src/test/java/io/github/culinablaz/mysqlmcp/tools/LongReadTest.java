@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import org.junit.jupiter.api.Test;
 
 import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
+import io.github.culinablaz.mysqlmcp.approval.ChangeDetails;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
 
 /** What the user and the agent are told about a read that ran past the time limit. */
@@ -23,7 +24,7 @@ class LongReadTest {
     void aLongReadIsNotAChange() {
         SetupHost.Change change = new SetupHost.Change("c", "UPDATE", "UPDATE t SET a = 1", 3, null, null, null, null);
         assertThat(change.longRead()).isFalse();
-        assertThat(new SetupHost.Change("c", "SELECT", "SELECT 1", -1, null, null, "stopped", null, 300).longRead())
+        assertThat(new SetupHost.Change("c", "SELECT", "SELECT 1", -1, null, null, "stopped", null, 300, ChangeDetails.NONE).longRead())
                 .isTrue();
     }
 }

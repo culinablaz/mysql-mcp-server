@@ -204,16 +204,20 @@ On a connection that can change data, every write and schema change waits for yo
 (`confirmChanges`, on by default for `read-write` and `ddl` connections). For a write, the server
 first runs it in a transaction and rolls it back, then shows you:
 
-- the statement and how many rows it changed;
+- what it does and to how many rows, with rows that foreign keys delete or change in other tables counted
+  and named; the button says the same, for example **Delete 215 rows**;
 - for `UPDATE`, each row's old and new values (the key and the columns that change); for `DELETE`, the
-  rows that would go; for `INSERT`, the new rows. At most 20 rows; masked columns stay `***`.
+  rows that would go; for `INSERT`, the new rows. At most 20 rows; masked columns stay `***`. A long text
+  is cut around the first place where it changes.
   `REPLACE`, `ON DUPLICATE KEY UPDATE`, multi-table statements and `CALL` show the count only;
-- a box for a message to the agent.
+- the statement, and **Add a note** for a message to the agent.
 
 If you approve, the statement runs for real, and is rolled back if it now changes a different number
 of rows than you saw ("the data changed in between"). A schema change cannot be tried and rolled back,
-so you see the statement, the tables it changes with their size, and a warning. A statement that
-changes no rows runs without asking.
+so you see what it adds or removes (for a dropped column, its type and how many rows lose a value), the
+statement, and a warning. A statement that changes no rows runs without asking.
+
+After you approve, the window stays and shows how it ended: done, or failed and why.
 
 Where the question appears:
 
@@ -227,7 +231,7 @@ Where the question appears:
 3. Otherwise nowhere, and the change is refused. Nothing runs without an answer.
 
 If you would rather answer where you are working, set `setup.approveIn: editor` (on the setup page,
-turn on *Approve changes in my editor*). The editor's dialog then asks first. It asks "Run this UPDATE
+turn on *Ask me in my editor first* under Settings). The editor's dialog then asks first. It asks "Run this UPDATE
 on connection 'shop'?" and says how many rows a trial run (rolled back) changed, then shows the
 statement and the rows. Accept (Submit in Cursor) runs the change; Decline or Cancel stops it. Each
 editor shows the question in its own way: Cursor runs it together into one paragraph, and Claude Code
@@ -249,7 +253,7 @@ approvals to the editor until you confirm it there, and why an agent proposal ca
 The agent never gets the window's link and cannot answer the editor's dialog, so it cannot approve
 its own change. It gets your answer and message. A change waits up to 5 minutes, and one change waits
 at a time. If the editor stops waiting first (you pressed Esc, or the editor's tool timeout ran out),
-the server withdraws the change, so a late click on "Run it" does nothing. If your editor's tool
+the server withdraws the change, so a late approval does nothing. If your editor's tool
 timeout is shorter than 5 minutes (in Claude Code, `MCP_TOOL_TIMEOUT`), raise it to give yourself the
 full time.
 
@@ -320,7 +324,7 @@ server then runs. In tests, Sonnet 5.5 never did this (0 of 10 runs, asked to wr
 read-only connection), but a prompt injection is not so polite.
 
 So a change made outside the setup page applies only if it gives the agent less. Anything that gives
-it more waits until you click **Apply them** in the setup page, and the connection keeps its earlier
+it more waits until you click **Keep them** in the setup page, and the connection keeps its earlier
 settings until then (see [Configuration](configuration.md#edits-made-outside-the-setup-page) for the
 list). The page records what you saved or confirmed in an owner-only file signed with a random key,
 so an agent that can only edit files cannot make its edit look confirmed. The agent is told that

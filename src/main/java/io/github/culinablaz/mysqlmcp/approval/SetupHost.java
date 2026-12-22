@@ -66,9 +66,10 @@ public interface SetupHost {
      *     client stops waiting for the call; {@code null} when the client sent none
      * @param runSeconds for a read that ran past the time limit: how long the approved run may take;
      *     0 for a change
+     * @param details what the page needs to put it into words
      */
     record Change(String connection, String statementType, String sql, long affectedRows, Map<String, Object> preview,
-            String previewText, String warning, String callKey, int runSeconds) {
+            String previewText, String warning, String callKey, int runSeconds, ChangeDetails details) {
 
         /** Shows characters that reorder the text around them as {@code [U+202E]}, so nothing reads as what it is not. */
         public Change {
@@ -78,7 +79,13 @@ public interface SetupHost {
 
         public Change(String connection, String statementType, String sql, long affectedRows, Map<String, Object> preview,
                 String previewText, String warning, String callKey) {
-            this(connection, statementType, sql, affectedRows, preview, previewText, warning, callKey, 0);
+            this(connection, statementType, sql, affectedRows, preview, previewText, warning, callKey, 0,
+                    ChangeDetails.NONE);
+        }
+
+        public Change with(ChangeDetails more) {
+            return new Change(connection, statementType, sql, affectedRows, preview, previewText, warning, callKey,
+                    runSeconds, more);
         }
 
         /** Whether this asks to run a long read rather than a change. */
@@ -124,6 +131,16 @@ public interface SetupHost {
      * @param progress receives short status lines while waiting
      */
     Approval confirmChange(Change change, Consumer<String> progress) throws UnavailableException;
+
+    /**
+     * Tells the page how the approved {@code change} ended, for the user who still has it open. Nothing happens when
+     * it was not approved there.
+     *
+     * @param ok whether it ran and was saved
+     * @param message what happened, for the user; without connection details, like every message the agent gets
+     */
+    default void changeRan(Change change, boolean ok, String message) {
+    }
 
     /** The client stopped waiting for the tool call {@code callKey}: its change must not run. */
     default void withdrawChange(String callKey) {

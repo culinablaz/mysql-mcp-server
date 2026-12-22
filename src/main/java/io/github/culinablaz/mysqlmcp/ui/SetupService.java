@@ -233,6 +233,11 @@ public final class SetupService implements SetupHost, AutoCloseable {
     }
 
     @Override
+    public void changeRan(Change change, boolean ok, String message) {
+        changes.ran(change, new ChangeApprovals.Outcome(ok, message));
+    }
+
+    @Override
     public void withdrawChange(String callKey) {
         if (callKey != null) {
             synchronized (withdrawn) {

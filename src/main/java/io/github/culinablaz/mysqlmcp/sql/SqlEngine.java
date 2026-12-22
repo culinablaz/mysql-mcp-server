@@ -30,6 +30,9 @@ public interface SqlEngine {
     /** The columns an UPDATE sets, without their table, spelled as {@link #nameKey} spells them. */
     Set<String> setColumns(Classification write);
 
+    /** The one column an ALTER TABLE adds or drops, or {@code null} when it does anything else. */
+    ColumnChange columnChange(Classification ddl);
+
     /**
      * How names from the server's catalog are compared: lower case by default. PostgreSQL keeps {@code "Users"}
      * and {@code users} apart.

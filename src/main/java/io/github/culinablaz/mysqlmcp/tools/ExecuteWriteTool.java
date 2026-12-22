@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeDetails;
 import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
@@ -7,12 +8,15 @@ import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.exec.ChangePreview;
 import io.github.culinablaz.mysqlmcp.exec.WriteResult;
+import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 import io.github.culinablaz.mysqlmcp.sql.Tier;
 import java.sql.SQLException;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 import io.modelcontextprotocol.spec.McpSchema;
@@ -79,7 +83,7 @@ public final class ExecuteWriteTool extends AbstractTool {
         SetupHost.Change change = new SetupHost.Change(runtime.name(), c.label(), sql.strip(), trial.affectedRows(),
                 preview == null ? null : preview.toMap(), preview == null ? null : preview.toText(),
                 trial.cascadesText(),
-                call.callKey());
+                call.callKey()).with(ChangeDetails.write(verb(runtime, c), tables(runtime, c), trial.cascadesMaps()));
         UserApproval.Outcome answer = UserApproval.ask(context, call, change);
         if (!answer.approved()) {
             call.statementType = c.label() + " (" + answer.status().wireName() + ")";
@@ -92,7 +96,28 @@ public final class ExecuteWriteTool extends AbstractTool {
         call.statementType = c.label() + " (approved)";
         // Approved for this many rows: if the data changed meanwhile, roll back rather than surprise the user.
         long expected = c.kind() == StatementKind.CALL ? -1 : trial.totalRows();
-        return result(call, context.executor().write(runtime, c, maxAffected, false, expected), answer);
+        WriteResult result = UserApproval.follow(context.setup(), change, runtime.profile(),
+                () -> context.executor().write(runtime, c, maxAffected, false, expected),
+                r -> r.committed() ? null : "The data changed while you were looking, so it would no longer change just "
+                        + "the rows you saw. It was rolled back.",
+                r -> null);
+        return result(call, result, answer);
+    }
+
+    /** What it does to rows, as {@link ChangeDetails} names it. */
+    private static String verb(ProfileRuntime runtime, Classification c) {
+        if (c.kind() == StatementKind.INSERT
+                && runtime.policy().engine().changeShape(c).kind() != ChangeShape.Kind.INSERT) {
+            return "upsert";
+        }
+        return c.kind().name().toLowerCase(Locale.ROOT);
+    }
+
+    private static List<String> tables(ProfileRuntime runtime, Classification c) {
+        return c.targets().stream().map(t -> {
+            String schema = t.schemaOr(runtime.policy().defaultSchema());
+            return schema == null ? t.name() : schema + "." + t.name();
+        }).toList();
     }
 
     private static CallToolResult notRun(String message, Map<String, Object> answer) {

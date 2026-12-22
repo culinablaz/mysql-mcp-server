@@ -9,6 +9,7 @@ import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.sql.token.InsertValues;
 import io.github.culinablaz.mysqlmcp.sql.token.Token;
 import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
@@ -41,7 +42,7 @@ final class PostgresChangeShapes {
         String prefix = sql.substring(0, tokens.get(verb).start()).strip();
         return switch (c.kind()) {
             case INSERT -> conflictUpdates(tokens, verb) ? ChangeShape.OTHER
-                    : new ChangeShape(ChangeShape.Kind.INSERT, target, null);
+                    : new ChangeShape(ChangeShape.Kind.INSERT, target, null, InsertValues.read(sql, tokens, verb));
             case UPDATE -> update(sql, tokens, verb, prefix, target);
             case DELETE -> delete(sql, tokens, verb, prefix, target);
             default -> ChangeShape.OTHER;

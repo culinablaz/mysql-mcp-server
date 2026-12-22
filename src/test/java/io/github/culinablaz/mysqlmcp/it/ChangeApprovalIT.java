@@ -43,6 +43,12 @@ class ChangeApprovalIT {
         final List<Change> shown = new ArrayList<>();
         Approval answer = new Approval(ChangeStatus.APPROVED, null);
         SqlAction meanwhile = () -> { };
+        final List<String> told = new ArrayList<>();
+
+        @Override
+        public void changeRan(Change change, boolean ok, String message) {
+            told.add(ok + ": " + message);
+        }
 
         @Override
         public boolean proposalsEnabled() {
@@ -108,6 +114,42 @@ class ChangeApprovalIT {
 
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
+    void anInsertThatGivesItsOwnKeysShowsTheNewRows(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS app.w_codes");
+            s.execute("CREATE TABLE app.w_codes (code VARCHAR(20), part INT, label VARCHAR(20) DEFAULT 'none', PRIMARY KEY (code, part))");
+            s.execute("INSERT INTO app.w_codes VALUES ('old', 1, 'there')");
+        }
+        try (ToolHarness tools = new ToolHarness(runtime(server, rw(server, false)))) {
+            CallToolResult insert = dryRun(tools, "INSERT INTO w_codes (part, code) VALUES (-1, 'it''s'), (2, \"b\")");
+            assertThat(preview(insert)).containsEntry("kind", "insert").containsEntry("keyColumns", List.of("code", "part"));
+            assertThat(preview(insert).get("rows").toString()).contains("[b, 2, none]", "[it's, -1, none]");
+
+            // A row that was there already is not shown as new, and a computed key is not guessed at.
+            CallToolResult ignored = dryRun(tools, "INSERT IGNORE INTO w_codes (code, part) VALUES ('old', 1), ('new', 1)");
+            assertThat(preview(ignored)).containsEntry("kind", "other");
+            CallToolResult computed = dryRun(tools, "INSERT INTO w_codes (code, part) VALUES (CONCAT('a', 'b'), 1)");
+            assertThat(preview(computed).get("note").toString()).contains("the values are in the statement");
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void aChangeDeepInALongValueIsShown(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS app.w_long");
+            s.execute("CREATE TABLE app.w_long (id INT PRIMARY KEY, body TEXT)");
+            s.execute("INSERT INTO app.w_long VALUES (1, CONCAT(REPEAT('a', 3000), 'live', REPEAT('b', 3000)))");
+        }
+        try (ToolHarness tools = new ToolHarness(runtime(server, rw(server, false)))) {
+            CallToolResult update = dryRun(tools, "UPDATE w_long SET body = REPLACE(body, 'live', 'test') WHERE id = 1");
+            assertThat(preview(update)).containsEntry("columns", List.of("id", "body"));
+            assertThat(preview(update).get("rows").toString()).contains("aliveb", "atestb").hasSizeLessThan(600);
+        }
+    }
+
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
     void thePreviewKeepsMasksAndSaysWhatItCannotShow(Server server) throws Exception {
         resetItems(server);
         try (Connection c = server.root(); Statement s = c.createStatement()) {
@@ -149,6 +191,9 @@ class ChangeApprovalIT {
             assertThat(asked.affectedRows()).isEqualTo(3);
             assertThat(asked.previewText()).contains("id = 1, v = 1 → 0.", "id = 2, v = 2 → 0.", "id = 3, v = 3 → 0.");
             assertThat(asked.preview()).containsEntry("kind", "update");
+            assertThat(asked.details().verb()).isEqualTo("update");
+            assertThat(asked.details().tables()).containsExactly("app.w_items");
+            assertThat(user.told).containsExactly("true: null");
         }
     }
 
@@ -207,6 +252,7 @@ class ChangeApprovalIT {
             CallToolResult result = write(tools, "UPDATE w_items SET v = 0 WHERE grp = 1");
             assertThat(structured(result)).containsEntry("committed", false).containsEntry("rolledBack", true);
             assertThat(text(result)).contains("it now changes 4 rows, but the user approved 3");
+            assertThat(user.told).singleElement().asString().startsWith("false: The data changed while you were looking");
             assertThat(count(server, "SELECT COUNT(*) FROM app.w_items WHERE v = 0")).isZero();
         }
     }
@@ -238,7 +284,7 @@ class ChangeApprovalIT {
         FakeUser user = new FakeUser();
         user.answer = new SetupHost.Approval(ChangeStatus.REJECTED, null);
         ProfileRuntime ddl = server.runtime(server.profile("ddl", "mcp_rw", "rw_pw", AccessLevel.DDL)
-                .confirmChanges(true).build(), "rw_pw");
+                .confirmChanges(true).allowDrop(true).build(), "rw_pw");
         try (ToolHarness tools = new ToolHarness(user, ddl)) {
             String create = "CREATE TABLE ddl_approved (id INT PRIMARY KEY)";
             CallToolResult rejected = tools.call("execute_ddl", "connection", "ddl", "sql", create);
@@ -259,6 +305,14 @@ class ChangeApprovalIT {
                     "ALTER TABLE ddl_approved ADD COLUMN note VARCHAR(10)");
             assertThat(structured(alter)).as(text(alter)).containsEntry("success", true);
             assertThat(user.shown.get(2).previewText()).isEqualTo("Tables it changes: app.ddl_approved (about 0 rows).");
+            assertThat(user.shown.get(2).details().summary()).isEqualTo("Add column note to ddl_approved");
+            assertThat(asked.details().summary()).isEqualTo("Create table ddl_approved");
+            assertThat(user.told).containsExactly("true: null", "true: null");
+            user.answer = new SetupHost.Approval(ChangeStatus.REJECTED, null);
+            tools.call("execute_ddl", "connection", "ddl", "sql", "ALTER TABLE ddl_approved DROP COLUMN note");
+            assertThat(user.shown.get(3).details().facts()).containsExactly(
+                    List.of("Removes", "the column ddl_approved.note (varchar(10))"),
+                    List.of("Deletes", "its value in about 0 rows"));
         }
     }
 

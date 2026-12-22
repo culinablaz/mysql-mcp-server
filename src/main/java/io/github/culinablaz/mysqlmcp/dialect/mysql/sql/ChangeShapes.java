@@ -10,6 +10,7 @@ import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
 import io.github.culinablaz.mysqlmcp.sql.TableRef;
+import io.github.culinablaz.mysqlmcp.sql.token.InsertValues;
 import io.github.culinablaz.mysqlmcp.sql.token.Token;
 import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
@@ -47,7 +48,8 @@ final class ChangeShapes {
         }
         String prefix = sql.substring(0, tokens.get(verb).start()).strip();
         return switch (c.kind()) {
-            case INSERT -> hasDuplicateKeyClause(tokens, verb) ? ChangeShape.OTHER : new ChangeShape(ChangeShape.Kind.INSERT, target, null);
+            case INSERT -> hasDuplicateKeyClause(tokens, verb) ? ChangeShape.OTHER : new ChangeShape(ChangeShape.Kind.INSERT, target,
+                    null, InsertValues.read(sql, tokens, verb));
             case UPDATE -> update(sql, tokens, verb, prefix, target);
             case DELETE -> delete(sql, tokens, verb, prefix, target);
             default -> ChangeShape.OTHER;

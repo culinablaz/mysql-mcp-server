@@ -2,6 +2,7 @@ package io.github.culinablaz.mysqlmcp.exec;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
@@ -37,6 +38,29 @@ class ChangePreviewTest {
                 List.of(List.of(9, "x".repeat(60) + "\nnext")), 0, "Masked columns (card) show *** and are not compared.");
         assertThat(insert.toText()).isEqualTo("Rows it would add:\nid = 9, note = " + "x".repeat(39) + "….\n"
                 + "Masked columns (card) show *** and are not compared.");
+    }
+
+    /** A change deep inside a long value must be in the part that is shown. */
+    @Test
+    void longValuesAreCutAroundTheirFirstDifference() {
+        String start = "a".repeat(500);
+        List<List<Object>> before = List.of(new ArrayList<>(Arrays.asList(1, start + "OLD" + "z".repeat(500), start, null)));
+        List<List<Object>> after = List.of(new ArrayList<>(Arrays.asList(1, start + "NEW" + "z".repeat(500), start, start)));
+
+        PreviewCapture.shorten(before, after, 200);
+
+        assertThat(before.get(0).get(1).toString()).hasSize(202).startsWith("…aaa").contains("aOLDz").endsWith("z…");
+        assertThat(after.get(0).get(1).toString()).hasSize(202).contains("aNEWz");
+        assertThat(before.get(0).get(2)).isEqualTo("a".repeat(200) + "…").isEqualTo(after.get(0).get(2));
+        assertThat(before.get(0).get(0)).isEqualTo(1);
+        assertThat(before.get(0).get(3)).isNull();
+        assertThat(after.get(0).get(3)).isEqualTo("a".repeat(200) + "…");
+
+        List<List<Object>> longer = List.of(new ArrayList<>(List.of(start + "😀x")));
+        List<List<Object>> shorter = List.of(new ArrayList<>(List.of(start)));
+        PreviewCapture.shorten(longer, shorter, 100);
+        assertThat(longer.get(0).get(0).toString()).endsWith("a😀x");
+        assertThat(shorter.get(0).get(0).toString()).startsWith("…").endsWith("a").doesNotContain("x");
     }
 
     @Test

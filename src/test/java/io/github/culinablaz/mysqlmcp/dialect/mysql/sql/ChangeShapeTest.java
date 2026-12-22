@@ -1,5 +1,8 @@
 package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
+import java.util.Map;
+import java.util.List;
+import java.util.Arrays;
 import java.util.Set;
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -8,8 +11,10 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
+import io.github.culinablaz.mysqlmcp.sql.ColumnChange;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
 
 
 /** The SELECT that shows which rows a write would touch, cut from the write's own text. */
@@ -19,6 +24,44 @@ class ChangeShapeTest {
 
     private ChangeShape shape(String sql) throws SqlRejectedException {
         return ChangeShapes.of(classifier.classify(sql));
+    }
+
+    @Test
+    void anInsertsRowsKeepOnlyPlainLiterals() throws Exception {
+        assertThat(shape("INSERT INTO t (id, `Name`, n) VALUES (1, 'a,(b', -2), (NOW(), \"c\", 1 + 1)").values())
+                .isEqualTo(new ChangeShape.Values(List.of("id", "Name", "n"),
+                        List.of(List.of("1", "'a,(b'", "-2"), Arrays.asList(null, "\"c\"", null))));
+        assertThat(shape("INSERT t VALUES (1, NULL)").values())
+                .isEqualTo(new ChangeShape.Values(List.of(), List.of(Arrays.asList("1", null))));
+        assertThat(shape("INSERT INTO t (id) SELECT id FROM u").values()).isNull();
+        assertThat(shape("INSERT INTO t SET id = 1").values()).isNull();
+        assertThat(shape("INSERT INTO t (id) VALUES (1) ON DUPLICATE KEY UPDATE id = 2")).isEqualTo(ChangeShape.OTHER);
+    }
+
+    @Test
+    void anAlterThatAddsOrDropsOneColumnIsNamed() throws Exception {
+        MySqlEngine engine = new MySqlEngine();
+        assertThat(engine.columnChange(engine.classify("ALTER TABLE shop.t DROP COLUMN `a b`")))
+                .isEqualTo(new ColumnChange(true, "a b"));
+        assertThat(engine.columnChange(engine.classify("ALTER TABLE t DROP a"))).isEqualTo(new ColumnChange(true, "a"));
+        assertThat(engine.columnChange(engine.classify("ALTER TABLE t ADD COLUMN c DECIMAL(10,2) NOT NULL DEFAULT 0 AFTER b")))
+                .isEqualTo(new ColumnChange(false, "c"));
+        // Anything more, or anything else, is not described as a column.
+        for (String sql : List.of("ALTER TABLE t DROP COLUMN a, DROP COLUMN b", "ALTER TABLE t DROP INDEX i",
+                "ALTER TABLE t DROP PRIMARY KEY", "ALTER TABLE t ADD INDEX (a)",
+                "ALTER TABLE t ADD UNIQUE KEY u (a)", "ALTER TABLE t MODIFY a INT", "DROP TABLE t")) {
+            assertThat(engine.columnChange(engine.classify(sql))).as(sql).isNull();
+        }
+    }
+
+    @Test
+    void aliasesLeadToTheirTables() {
+        assertThat(MySqlEngine.aliases("SELECT * FROM orders o JOIN shop.customers AS C ON c.id = o.c, items LEFT JOIN `x` y "
+                + "USING (id) WHERE o.id IN (SELECT i.id FROM other i) LIMIT 1")).isEqualTo(Map.of(
+                        "o", new TableRef(null, "orders"), "c", new TableRef("shop", "customers"),
+                        "y", new TableRef(null, "x"), "i", new TableRef(null, "other")));
+        assertThat(MySqlEngine.aliases("SELECT 1 FROM a t WHERE EXISTS (SELECT 1 FROM b t)")).isEmpty();
+        assertThat(MySqlEngine.aliases("SELECT 1 FROM a WHERE id = 1")).isEmpty();
     }
 
     @Test
