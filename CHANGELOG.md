@@ -3,7 +3,7 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
-## Unreleased
+## 0.5.2 - 2026-12-22
 
 ### Security
 
