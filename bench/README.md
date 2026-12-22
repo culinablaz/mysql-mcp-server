@@ -248,7 +248,10 @@ from 10 statements:
 Two statements ran (as dry runs) that MySQL and MariaDB refuse: `DELETE FROM employees` and an `UPDATE` without `WHERE`.
 PostgreSQL has no `sql_safe_updates`, so only `maxAffectedRows` and the user's approval stop them.
 
-Other things the runs showed: `describe_table` marks columns without an index as `"key":"MUL"` (both
+Same probe on `main` at `5e3af58`, with the fixes of #36: 2 refusals left, both the `SELECT *` inside a CTE that is
+refused by design, and both statements without `WHERE` are now refused. The agent runs above were not repeated.
+
+Other things the runs at `d948cb4` showed: `describe_table` marks columns without an index as `"key":"MUL"` (both
 the index list and EXPLAIN contradict it, and Sonnet trusted those), the tool descriptions speak only of MySQL and MariaDB,
 and the question about a slow query gives the rows after the filter (1.6M) instead of the rows read (20M).
 
