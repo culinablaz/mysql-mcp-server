@@ -59,6 +59,14 @@ import net.sf.jsqlparser.util.TablesNamesFinder;
  */
 public final class StatementClassifier {
 
+    /** Engines that keep the rows an ALTER TABLE copies into them. */
+    private static final Set<String> KEEPS_ROWS = Set.of("INNODB", "NDB", "NDBCLUSTER", "ROCKSDB", "MYISAM", "ARIA",
+            "ARCHIVE", "CSV");
+    /** Words in ALTER TABLE after which a table, column, index or constraint name follows. */
+    private static final Set<String> BEFORE_NAME = Set.of("TABLE", "ADD", "COLUMN", "MODIFY", "CHANGE", "ALTER", "DROP",
+            "AFTER", "EXISTS", "TO", "AS", "RENAME", "INDEX", "KEY", "CONSTRAINT", "CHECK", "PARTITION", "BY",
+            "REFERENCES");
+
     /** Longest SQL text accepted in one call. */
     public static final int MAX_SQL_CHARS = 100_000;
     private static final int MAX_PAREN_DEPTH = 64;
@@ -611,7 +619,7 @@ public final class StatementClassifier {
         TableScan.Result scan = TableScan.scan(tokens);
         Set<TableRef> tables = union(parsed, scan);
         boolean dropsData = kind.isDrop()
-                || (kind == StatementKind.ALTER_TABLE && alterDropsSomething(tokens))
+                || (kind == StatementKind.ALTER_TABLE && (alterDropsSomething(tokens) || alterLosesRows(tokens)))
                 || ((kind == StatementKind.CREATE_TABLE || kind == StatementKind.CREATE_INDEX) && isOrReplace(tokens));
         return new Classification(kind, executable, tables, targets, identifiers, dropsData, null, false,
                 scan.cteNames(), calls);
@@ -1035,6 +1043,40 @@ public final class StatementClassifier {
     /** {@code CREATE OR REPLACE ...}: on MariaDB this drops an existing table or index first. */
     private static boolean isOrReplace(List<Token> tokens) {
         return tokens.size() > 2 && tokens.get(1).isWord("OR") && tokens.get(2).isWord("REPLACE");
+    }
+
+    /**
+     * {@code ALTER TABLE t ENGINE = x} copies the rows into another engine. BLACKHOLE throws them away, MEMORY
+     * loses them when the server restarts, and others keep them elsewhere, so only the engines known to keep
+     * them count as harmless. A column may be called {@code engine}; what stands before it tells them apart.
+     */
+    private static boolean alterLosesRows(List<Token> tokens) {
+        int depth = 0;
+        for (int i = 1; i + 1 < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            if (t.is(TokenType.LPAREN)) {
+                depth++;
+            } else if (t.is(TokenType.RPAREN)) {
+                depth--;
+            }
+            if (depth != 0 || !t.isWord("ENGINE") || tokens.get(i - 1).is(TokenType.DOT)) {
+                continue;
+            }
+            boolean equals = tokens.get(i + 1).isOperator("=");
+            Token before = tokens.get(i - 1);
+            boolean name = (before.is(TokenType.WORD) && BEFORE_NAME.contains(before.upper()))
+                    || tokens.get(i - 2 < 0 ? 0 : i - 2).isWord("CHANGE")
+                    || (i > 2 && tokens.get(i - 2).isWord("COLUMN") && tokens.get(i - 3).isWord("CHANGE"));
+            int value = equals ? i + 2 : i + 1;
+            if ((name && !equals) || value >= tokens.size()) {
+                continue;
+            }
+            String engine = tokens.get(value).text().replaceAll("[`'\"]", "").toUpperCase(Locale.ROOT);
+            if (!KEEPS_ROWS.contains(engine)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean alterDropsSomething(List<Token> tokens) {

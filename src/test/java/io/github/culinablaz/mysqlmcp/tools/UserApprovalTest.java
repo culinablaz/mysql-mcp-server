@@ -238,6 +238,15 @@ class UserApprovalTest {
                 .contains("id = 7, v = 1.");
     }
 
+    /** U+202E in a string would show the rest of the statement backwards. */
+    @Test
+    void textDirectionCharactersAreWrittenOut() {
+        SetupHost.Change change = new SetupHost.Change("shop", "UPDATE", "UPDATE t SET a = '\u202Ecba'", 1, null,
+                "a = \u2066x.", null, null);
+        assertThat(change.sql()).isEqualTo("UPDATE t SET a = '[U+202E]cba'");
+        assertThat(change.previewText()).isEqualTo("a = [U+2066]x.");
+    }
+
     @Test
     void ddlAndSlowReadsSayWhatIsAtStake() {
         String ddl = UserApproval.editorMessage(new SetupHost.Change("shop", "DROP TABLE", "DROP TABLE t", -1, null,

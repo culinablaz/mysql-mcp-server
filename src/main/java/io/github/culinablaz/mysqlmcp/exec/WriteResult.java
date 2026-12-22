@@ -14,13 +14,24 @@ import java.util.Map;
  * @param message one-line summary
  * @param elapsedMs time spent running the statement
  * @param preview on a dry run, what it would change; otherwise {@code null}
+ * @param cascades rows it changes in other tables through foreign keys
  */
 public record WriteResult(long affectedRows, List<String> generatedKeys, boolean committed, boolean dryRun,
-        String message, long elapsedMs, ChangePreview preview) {
+        String message, long elapsedMs, ChangePreview preview, List<Cascades.Effect> cascades) {
 
     public WriteResult(long affectedRows, List<String> generatedKeys, boolean committed, boolean dryRun,
             String message, long elapsedMs) {
-        this(affectedRows, generatedKeys, committed, dryRun, message, elapsedMs, null);
+        this(affectedRows, generatedKeys, committed, dryRun, message, elapsedMs, null, List.of());
+    }
+
+    /** Every row it changes: its own and the counted ones behind foreign keys. */
+    public long totalRows() {
+        return affectedRows + Cascades.rows(cascades);
+    }
+
+    /** What it changes through foreign keys, in a sentence, or {@code null}. */
+    public String cascadesText() {
+        return Cascades.describe(cascades);
     }
 
     public Map<String, Object> toStructured() {
@@ -30,6 +41,9 @@ public record WriteResult(long affectedRows, List<String> generatedKeys, boolean
         out.put("committed", committed);
         out.put("rolledBack", !committed);
         out.put("dryRun", dryRun);
+        if (!cascades.isEmpty()) {
+            out.put("throughForeignKeys", cascades.stream().map(Cascades.Effect::toMap).toList());
+        }
         out.put("message", message);
         out.put("elapsedMs", elapsedMs);
         if (preview != null) {

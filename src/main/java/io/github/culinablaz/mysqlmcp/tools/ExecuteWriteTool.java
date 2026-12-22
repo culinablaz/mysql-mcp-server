@@ -67,7 +67,7 @@ public final class ExecuteWriteTool extends AbstractTool {
         }
         // Ask first: a trial run that is rolled back shows the user what would change.
         WriteResult trial = context.executor().write(runtime, c, maxAffected, true);
-        if (trial.affectedRows() > maxAffected) {
+        if (trial.totalRows() > maxAffected) {
             return result(call, trial, null);
         }
         if (trial.affectedRows() == 0 && c.kind() != StatementKind.CALL) {
@@ -77,7 +77,8 @@ public final class ExecuteWriteTool extends AbstractTool {
         }
         ChangePreview preview = trial.preview();
         SetupHost.Change change = new SetupHost.Change(runtime.name(), c.label(), sql.strip(), trial.affectedRows(),
-                preview == null ? null : preview.toMap(), preview == null ? null : preview.toText(), null,
+                preview == null ? null : preview.toMap(), preview == null ? null : preview.toText(),
+                trial.cascadesText(),
                 call.callKey());
         UserApproval.Outcome answer = UserApproval.ask(context, call, change);
         if (!answer.approved()) {
@@ -90,7 +91,7 @@ public final class ExecuteWriteTool extends AbstractTool {
         }
         call.statementType = c.label() + " (approved)";
         // Approved for this many rows: if the data changed meanwhile, roll back rather than surprise the user.
-        long expected = c.kind() == StatementKind.CALL ? -1 : trial.affectedRows();
+        long expected = c.kind() == StatementKind.CALL ? -1 : trial.totalRows();
         return result(call, context.executor().write(runtime, c, maxAffected, false, expected), answer);
     }
 
