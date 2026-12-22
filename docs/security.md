@@ -81,7 +81,9 @@ MariaDB sequence changes (`NEXT VALUE FOR`, `NEXTVAL`, `SETVAL`). Writes to tabl
 back (such as MyISAM or Aria) are rejected, because the affected-row limit and `dry_run` depend on
 rollback. Writes run with `sql_safe_updates`, so an `UPDATE` or `DELETE` without a key condition is
 refused. That setting also refuses a key compared with a subquery (`WHERE id IN (SELECT ...)`); such a
-statement is run again with it off for that one statement, still under the affected-row limit.
+statement is run again with it off for that one statement, still under the affected-row limit. A write
+over the limit is rolled back, and the agent is told to ask you rather than split it. The limit counts
+each write on its own, so on a connection with `confirmChanges: false` it does not cap several in a row.
 
 Anything the parser does not understand is rejected. JSqlParser does not cover all MySQL syntax, so
 some valid statements are refused (for example `SELECT HIGH_PRIORITY 1`); the known cases are listed

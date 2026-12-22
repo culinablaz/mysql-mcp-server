@@ -208,10 +208,8 @@ public final class QueryExecutor {
                     if (affected > maxAffectedRows) {
                         s.execute("ROLLBACK");
                         finished = true;
-                        return new WriteResult(affected, List.of(), false, dryRun, "Rolled back: the statement changed "
-                                + affected + " rows, more than the limit of " + maxAffectedRows + ". Narrow the WHERE "
-                                + "clause, or raise max_affected_rows (the connection allows up to "
-                                + profile.limits().maxAffectedRows() + ").", elapsedMs);
+                        return new WriteResult(affected, List.of(), false, dryRun,
+                                overLimit(profile, affected, maxAffectedRows), elapsedMs);
                     }
                     if (dryRun) {
                         ChangePreview shown = preview.after(affected, keys);
@@ -239,6 +237,23 @@ public final class QueryExecutor {
                 }
             }
         }
+    }
+
+    /**
+     * What the agent is told about a write over the row limit. Over the connection's own limit the user decides:
+     * without saying so, agents split the change into batches that each fit. A lower limit the agent set for this
+     * call is its own to raise.
+     */
+    private static String overLimit(ConnectionProfile profile, long affected, int maxAffectedRows) {
+        int allowed = profile.limits().maxAffectedRows();
+        String changed = "Rolled back: the statement changed " + affected + " rows, more than the limit of ";
+        if (affected <= allowed) {
+            return changed + maxAffectedRows + " set for this call. If it should change that many, raise "
+                    + "max_affected_rows (the connection allows up to " + allowed + "); if not, correct the WHERE clause.";
+        }
+        return changed + allowed + " per write on connection '" + profile.name() + "'. If it matches rows you did not "
+                + "mean, correct the WHERE clause. If it needs them all, do not split it into smaller writes to get "
+                + "around the limit: ask the user. Only they can raise maxAffectedRows, in the setup page.";
     }
 
     /**

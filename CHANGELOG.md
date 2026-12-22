@@ -3,6 +3,15 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## Unreleased
+
+### Changed
+
+- When a write changes more rows than the connection's `maxAffectedRows`, the agent is now told to ask
+  you instead of splitting the change into smaller writes. The old message said to narrow the `WHERE`
+  clause, and some agents took that as advice to split. This is guidance for the agent: the limit
+  itself still counts each write separately.
+
 ## 0.5.1 - 2026-12-21
 
 The first release with these changes: 0.5.0 was tagged but never published.

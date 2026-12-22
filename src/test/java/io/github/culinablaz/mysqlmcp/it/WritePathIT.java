@@ -188,12 +188,15 @@ class WritePathIT {
             assertThat(result.isError()).isFalse();
             assertThat(structured(result)).containsEntry("affectedRows", 3L).containsEntry("committed", false)
                     .containsEntry("rolledBack", true);
-            assertThat(text(result)).contains("more than the limit of 2");
+            assertThat(text(result)).contains("more than the limit of 2 per write on connection 'rw'",
+                    "do not split it", "ask the user");
             assertThat(count(server, "SELECT COUNT(*) FROM app.w_items WHERE v = 0")).isZero();
 
             CallToolResult lower = tools.call("execute_write", "connection", "rw", "sql",
                     "DELETE FROM w_items WHERE grp = 2", "max_affected_rows", 1);
             assertThat(structured(lower)).containsEntry("rolledBack", true);
+            assertThat(text(lower)).contains("the limit of 1 set for this call", "allows up to 2")
+                    .doesNotContain("ask the user");
             assertThat(count(server, "SELECT COUNT(*) FROM app.w_items")).isEqualTo(5);
         }
     }
