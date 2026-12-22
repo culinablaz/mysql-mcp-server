@@ -741,6 +741,9 @@ function addressChanged() {
   });
 }
 
+const keepChoice = () => $('#f-storage wa-radio[value="keep"]');
+
+/** When the address changed, the saved password must be typed again. */
 function refreshPasswordStep() {
   if (!addressChanged()) {
     if (wiz.addressNote) setupStorage(wiz.existing);

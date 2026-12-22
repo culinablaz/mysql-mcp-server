@@ -24,7 +24,8 @@ Before pushing, run everything once:
 mvn -q verify
 ```
 
-Unit tests (`*Test`) need nothing and take seconds. Integration tests (`*IT`) start MySQL 8.4 and MariaDB 11.4
+Unit tests (`*Test`) need nothing and take seconds (`ConnectionFormScriptTest` runs the setup page's
+`connection.js` in Node and skips itself without it). Integration tests (`*IT`) start MySQL 8.4 and MariaDB 11.4
 (and PostgreSQL 18 for `Postgres*IT`) side by side with Testcontainers and skip themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so
 run ITs through `verify`, not `test`. CI runs them on every pull request, and on `main`, against all four servers (MySQL 8.0 and 8.4,
 MariaDB 10.11 and 11.4) and PostgreSQL 15 and 18, so there is no need to run those locally: push the branch and read the CI result. Pick

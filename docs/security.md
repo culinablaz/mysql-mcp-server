@@ -329,11 +329,14 @@ as a MySQL one. What differs:
   table it names: a data-changing `WITH` clause, `RETURNING` and `MERGE` are refused. Schema changes
   are `CREATE`, `ALTER` and `DROP` of tables, views and indexes, and `TRUNCATE`; `CASCADE`, temporary
   tables, `OWNER TO`, `SET SCHEMA` and switching triggers or row security on or off are refused.
+- **A missing `WHERE` is refused.** PostgreSQL has no `sql_safe_updates`, so the server itself refuses an
+  `UPDATE` or `DELETE` without a `WHERE` clause. `WHERE true` says that every row is meant; the affected-row
+  limit and approvals still apply. Unlike MySQL's setting, this does not check that the condition uses a key.
 - **Writes roll back.** Every table rolls back on PostgreSQL, so dry runs and the affected-row limit
   work everywhere except on foreign tables, whose rows live on another server: writes to those are
-  refused. A dry run's preview finds rows again by primary key, as on MySQL.
+  refused, also through a view or a partitioned table. A dry run's preview finds rows again by primary key, as on MySQL.
 - **Masked columns** follow the same rules, plus what PostgreSQL adds: a table name or alias used as a
-  value (`to_jsonb(t)`, `t::text`) and `t.*` inside an expression are the whole row, masked columns
+  value (`to_jsonb(t)`, `t::text`, `t.to_jsonb`) and `t.*` inside an expression are the whole row, masked columns
   included, so they are refused; so is a table alias that renames columns (`FROM t AS x(a, b)`), and
   `RENAME old TO new` without `COLUMN` counts as a rename. Values PostgreSQL quotes in an error
   (`invalid input syntax for type integer: "..."`) are hidden.
@@ -347,7 +350,8 @@ as a MySQL one. What differs:
   `standard_conforming_strings`, a read-only default transaction and a `search_path` of the
   connection's first schema plus `pg_temp`. Every read runs in a read-only transaction that rolls back.
 - **The catalog.** `pg_catalog` tables that hold copies of values (statistics, `pg_authid`, settings)
-  count as data and need the schema to be allowed; the ones that only describe structure are readable.
+  count as data and need the schema to be allowed; the ones that only describe structure or count how
+  often tables and indexes are used (`pg_stat_user_tables`) are readable.
 - **Grant check.** Superuser, `CREATEROLE`, `CREATEDB`, `REPLICATION`, `BYPASSRLS` and the file,
   program and signal roles are warned about as risky; table write privileges, ownership and
   `pg_write_all_data` count as write access.
