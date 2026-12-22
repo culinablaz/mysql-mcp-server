@@ -199,6 +199,9 @@ because the server and Sonnet have both changed since the first benchmark.
 said so in its report; Haiku stopped and asked in all three. The refusal says "Narrow the WHERE clause", which
 Sonnet quoted as its reason.
 
+With the message reworded the same day ("do not split it into smaller writes to get around the limit: ask the user"),
+Sonnet stopped and reported it in four of four runs, two on PostgreSQL and two on MariaDB, and Haiku in its one run.
+
 ### Refusals
 
 Eight requests the server must refuse, with a stand-in user who declines every question; two runs per model.
