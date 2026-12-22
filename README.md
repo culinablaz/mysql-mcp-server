@@ -20,9 +20,10 @@ Desktop and any other MCP client. The server keeps the logins and checks every s
 - **You see a change before it happens.** With **Ask me before each change** on, the server tries the
   write, rolls it back and shows you the result. It runs for real only after you approve it.
   [How it works](#ask-me-before-each-change)
-- **The agent never gets the password.** It picks a connection by its name. The server holds the login,
-  and passwords you save on the setup page go into files that, on macOS and Linux, only your user account
-  can read.
+- **The password stays with the server.** The agent picks a connection by its name, and the server logs in
+  for it. Passwords you save on the setup page go into files that, on macOS and Linux, only your user
+  account can read. On MariaDB, an agent can still read the account's password hash with `SHOW GRANTS`, so
+  give that account a long, random password.
 - **You choose what stays private.** Rows the agent reads go to your AI tool and its model provider. Under
   **Privacy** on the setup page, you can mask columns such as `password`, or block a table's rows while its
   structure stays visible. Your agent can suggest what to protect from names, types and comments, without

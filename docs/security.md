@@ -21,7 +21,7 @@ This server takes a different stance:
   [reporting](../SECURITY.md).
 - **The agent never holds the keys.** It picks a connection by name. The server never tells it the host,
   port, user, password or JDBC URL, and it cannot approve its own proposals or changes. (It can still ask
-  the database who it is logged in as, for example with `SHOW GRANTS`.)
+  the database about the account; see [where the protection ends](#where-the-protection-ends).)
 - **You decide, the agent suggests.** The agent may propose a connection, blocked tables or masks;
   nothing takes effect until you approve it in the setup page.
 - **No row is read to decide what is private.** The privacy review works from names, types and
@@ -385,7 +385,8 @@ database refuses whatever this server might miss. What differs:
 The agent picks connections by name. The server keeps the host, port, user and JDBC URL out of what it
 reports and out of error messages; full details go to stderr and the audit log. The database itself can
 still answer questions about the account and the server, for example `SHOW GRANTS` or `SELECT @@hostname`.
-Neither ever gives away the password.
+On MariaDB, `SHOW GRANTS` also returns the account's password hash. The hash is not the password, but a
+weak password can be guessed from it, so give the account a long, random one.
 
 That keeps the credentials out of the model's context. It does not stop an agent that can run shell
 commands or read files as you: such an agent can read `config.yaml` and the password files, or run
