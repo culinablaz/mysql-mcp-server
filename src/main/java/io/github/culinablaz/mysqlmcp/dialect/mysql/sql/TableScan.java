@@ -19,7 +19,7 @@ import java.util.Set;
  * table from {@code schemas} and {@code denyTables}. It may also report names that are not
  * tables, which only ever makes the policy stricter.
  */
-final class TableScan {
+public final class TableScan {
 
     /** Words that end a FROM list at the same depth. */
     private static final Set<String> FROM_LIST_END = Set.of("WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW",
@@ -44,6 +44,21 @@ final class TableScan {
     }
 
     private TableScan() {
+    }
+
+    /**
+     * The tables a view's definition reads, as {@code information_schema.VIEWS} prints it: names with their
+     * schema, except the view's own CTEs. Empty when none can be found.
+     */
+    public static Set<TableRef> ofView(String definition) {
+        try {
+            Result r = scan(SqlLexer.tokenize(definition, true));
+            Set<TableRef> out = new LinkedHashSet<>(r.tables());
+            out.removeIf(t -> t.schema() == null && r.cteNames().contains(t.name().toLowerCase(Locale.ROOT)));
+            return out;
+        } catch (SqlRejectedException e) {
+            return Set.of();
+        }
     }
 
     static Result scan(List<Token> tokens) {

@@ -358,6 +358,8 @@ public class StatementPolicyCorpusTest {
                 Arguments.of("DROP TABLE t", "does not allow DDL"),
                 Arguments.of("INSERT INTO mysql.user (user) VALUES ('x')", "system schema"),
                 Arguments.of("DELETE FROM sys.sys_config", "system schema"),
+                Arguments.of("DELETE u FROM mysql.user u WHERE u.User = 'x'", "system schema"),
+                Arguments.of("UPDATE t JOIN (mysql.user u) ON u.User = t.a SET u.User = 'x' WHERE t.id = 1", "system schema"),
                 Arguments.of("UPDATE t SET a = SLEEP(5) WHERE id = 1", "SLEEP()"),
                 Arguments.of("INSERT INTO t SELECT * FROM u INTO OUTFILE '/tmp/x'", "OUTFILE"),
                 Arguments.of("CALL p()", "CALL is not enabled"),
