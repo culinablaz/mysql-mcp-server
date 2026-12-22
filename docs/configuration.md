@@ -105,7 +105,7 @@ connection and check its grants.
 | `database` | none | Default schema for unqualified table names |
 | `user`, `password` | –, none | Account. `password` is a reference, see Secrets |
 | `access` | `read-only` | `read-only`, `read-write` or `ddl`; decides which tools accept the connection |
-| `allowDrop` | false | Allow `DROP`, `TRUNCATE` and `ALTER ... DROP` (needs `ddl`) |
+| `allowDrop` | false | Allow `DROP`, `TRUNCATE`, `ALTER ... DROP` and engine changes that can lose rows (needs `ddl`) |
 | `allowCall` | false | Allow `CALL` in `execute_write` (needs `read-write` or `ddl`) |
 | `confirmChanges` | true when writable | Ask before each write or schema change, with a before/after preview ([security.md](security.md#approving-changes)) |
 | `requireReadOnlyGrants` | false | Refuse a `read-only` connection whose account can write. Without it, such an account gets a warning in the log and on the setup page |

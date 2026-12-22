@@ -185,8 +185,8 @@ table.diff td { font-family: var(--mono); font-size: .85rem; white-space: nowrap
 table.diff th.key, table.diff td.key { color: var(--wa-color-text-quiet); }
 table.diff th.key::after { content: ' (key)'; text-transform: none; letter-spacing: 0; font-weight: 400; }
 table.diff td.changed { background: color-mix(in srgb, var(--wa-color-warning-fill-quiet) 55%, transparent); }
-table.diff .old { background: var(--wa-color-danger-fill-quiet); color: var(--wa-color-danger-on-quiet); text-decoration: line-through; padding: 1px 5px; border-radius: 4px; }
-table.diff .new { background: var(--wa-color-success-fill-quiet); color: var(--wa-color-success-on-quiet); padding: 1px 5px; border-radius: 4px; font-weight: 600; }
+table.diff .old { unicode-bidi: isolate; background: var(--wa-color-danger-fill-quiet); color: var(--wa-color-danger-on-quiet); text-decoration: line-through; padding: 1px 5px; border-radius: 4px; }
+table.diff .new { unicode-bidi: isolate; background: var(--wa-color-success-fill-quiet); color: var(--wa-color-success-on-quiet); padding: 1px 5px; border-radius: 4px; font-weight: 600; }
 table.diff .arrow { color: var(--wa-color-text-quiet); margin: 0 .4rem; }
 table.diff .null { font-style: italic; opacity: .75; }
 table.diff tr.removed td { background: color-mix(in srgb, var(--wa-color-danger-fill-quiet) 70%, transparent); color: var(--wa-color-danger-on-quiet); }
