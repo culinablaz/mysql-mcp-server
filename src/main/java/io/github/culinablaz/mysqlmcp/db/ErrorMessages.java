@@ -38,6 +38,7 @@ public final class ErrorMessages {
             Pattern.compile("(value: )'.*'( for (?:column|function) )", Pattern.DOTALL),
             Pattern.compile("(value: )'.*'()$", Pattern.DOTALL),
             Pattern.compile("(Illegal \\S+ )'.*'( value found)", Pattern.DOTALL),
+            Pattern.compile("(XPATH syntax error: )'.*'()", Pattern.DOTALL),
             Pattern.compile("(character string: )'.*'()", Pattern.DOTALL),
             Pattern.compile("(illegal value )'.*'( when converting)", Pattern.DOTALL));
     /**

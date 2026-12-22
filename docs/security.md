@@ -79,7 +79,10 @@ management, `LOAD DATA`, `HANDLER`, `PREPARE`/`EXECUTE`, `DO`, `KILL`, `SELECT .
 `performance_schema` schemas. Reads also reject `FOR UPDATE`, `FOR SHARE`, `LOCK IN SHARE MODE` and
 MariaDB sequence changes (`NEXT VALUE FOR`, `NEXTVAL`, `SETVAL`). Writes to tables that cannot roll
 back (such as MyISAM or Aria) are rejected, because the affected-row limit and `dry_run` depend on
-rollback. Writes run with `sql_safe_updates`, so an `UPDATE` or `DELETE` without a key condition is
+rollback. That holds for a table behind a view or an alias too: the server looks through the view to its
+tables, and refuses the write when the account cannot see them (it needs `SHOW VIEW` on the view and some
+privilege on its tables). If a trigger or a procedure changes a table that cannot roll back, the agent is told
+that this part was not undone. Writes run with `sql_safe_updates`, so an `UPDATE` or `DELETE` without a key condition is
 refused. That setting also refuses a key compared with a subquery (`WHERE id IN (SELECT ...)`); such a
 statement is run again with it off for that one statement, still under the affected-row limit. A write
 over the limit is rolled back, and the agent is told to ask you rather than split it. The limit counts
@@ -143,12 +146,17 @@ ones that only describe structure (`TABLES`, `COLUMNS`, `STATISTICS`, constraint
 similar). Without that, a histogram in `information_schema.COLUMN_STATISTICS` or MariaDB's
 `mysql.column_stats` would show values from a blocked table or a masked column.
 
+**`SHOW` with a subquery.** `SHOW TABLES WHERE (SELECT ...)` reads rows like a query, and shows them through
+the lines it lists or an error message. A connection with any of these settings refuses it; `LIKE` and a
+plain `WHERE` still work.
+
 **Stored functions.** A stored function reads whatever its author wrote, and the statement that calls
 it names none of those tables: `SELECT app.get_token(42)` could return a row from a blocked table. So
 a connection with any of these settings refuses calls to stored functions: every call written with its
 schema (`app.fn(...)`), and a bare `fn(...)` when the server lists `fn` as a stored function of the
 connection's database that the account may run (the list is read from the server and refreshed every
-30 seconds). Built-in functions are not affected. A stored function that shares its name with a
+30 seconds). The servers ignore accents in these names (`gét_token` runs `get_token`), so the check does
+too. Built-in functions are not affected. A stored function that shares its name with a
 built-in one is refused as well, although MySQL and MariaDB run the built-in one for a bare call:
 there is no list of built-in names to check against, so the rule errs on the side of refusing. Loadable
 functions (UDFs) are covered only when the account can read `mysql.func`. Views, triggers and
