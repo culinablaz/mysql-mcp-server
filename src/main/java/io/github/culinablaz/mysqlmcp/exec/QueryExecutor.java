@@ -37,7 +37,8 @@ import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.TableScan;
  *       change or on a dry run;</li>
  *   <li>DDL: run as is (MySQL commits DDL immediately).</li>
  * </ul>
- * Every statement gets the JDBC query timeout; reads also get {@code max_execution_time}.
+ * Every statement gets the JDBC query timeout; reads also get the server's own limit, which ends them first
+ * ({@link Limits#readBackstopSeconds}).
  */
 public final class QueryExecutor {
 
@@ -69,6 +70,7 @@ public final class QueryExecutor {
         return inRolledBackTransaction(runtime, true, limits, connection -> {
             try (Statement s = connection.createStatement()) {
                 prepare(s, limits);
+                s.setQueryTimeout(limits.readBackstopSeconds());
                 s.setMaxRows(maxRows + 1);
                 long start = System.nanoTime();
                 if (!s.execute(c.sql())) {
@@ -93,7 +95,7 @@ public final class QueryExecutor {
     public QueryResult runPrepared(Connection connection, Limits limits, ResultReader reader, String sql,
             List<?> params, int maxRows) throws SQLException {
         try (PreparedStatement ps = connection.prepareStatement(sql)) {
-            ps.setQueryTimeout(limits.queryTimeoutSeconds());
+            ps.setQueryTimeout(limits.readBackstopSeconds());
             ps.setMaxRows(maxRows + 1);
             for (int i = 0; i < params.size(); i++) {
                 ps.setObject(i + 1, params.get(i));
@@ -216,11 +218,8 @@ public final class QueryExecutor {
                         s.execute("ROLLBACK");
                         finished = true;
                         requireAllUndone(s);
-                        return new WriteResult(affected, List.of(), false, dryRun, "Rolled back: the statement changed "
-                                + (affected + behindKeys) + " rows" + (behindKeys == 0 ? "" : " (" + behindKeys
-                                + " of them through foreign keys)") + ", more than the limit of " + maxAffectedRows + ". Narrow the WHERE "
-                                + "clause, or raise max_affected_rows (the connection allows up to "
-                                + profile.limits().maxAffectedRows() + ").", elapsedMs, null, cascades);
+                        return new WriteResult(affected, List.of(), false, dryRun,
+                                overLimit(profile, affected, behindKeys, maxAffectedRows), elapsedMs, null, cascades);
                     }
                     if (dryRun) {
                         ChangePreview shown = preview.after(affected, keys);
@@ -252,6 +251,25 @@ public final class QueryExecutor {
                 }
             }
         }
+    }
+
+    /**
+     * What the agent is told about a write over the row limit. Over the connection's own limit the user decides:
+     * without saying so, agents split the change into batches that each fit. A lower limit the agent set for this
+     * call is its own to raise.
+     */
+    private static String overLimit(ConnectionProfile profile, long affected, long behindKeys, int maxAffectedRows) {
+        int allowed = profile.limits().maxAffectedRows();
+        String changed = "Rolled back: the statement changed " + (affected + behindKeys) + " rows"
+                + (behindKeys == 0 ? "" : " (" + behindKeys + " of them through foreign keys)")
+                + ", more than the limit of ";
+        if (affected + behindKeys <= allowed) {
+            return changed + maxAffectedRows + " set for this call. If it should change that many, raise "
+                    + "max_affected_rows (the connection allows up to " + allowed + "); if not, correct the WHERE clause.";
+        }
+        return changed + allowed + " per write on connection '" + profile.name() + "'. If it matches rows you did not "
+                + "mean, correct the WHERE clause. If it needs them all, do not split it into smaller writes to get "
+                + "around the limit: ask the user. Only they can raise maxAffectedRows, in the setup page.";
     }
 
     /**

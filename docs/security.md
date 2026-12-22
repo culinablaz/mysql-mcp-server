@@ -84,7 +84,9 @@ tables, and refuses the write when the account cannot see them (it needs `SHOW V
 privilege on its tables). If a trigger or a procedure changes a table that cannot roll back, the agent is told
 that this part was not undone. Writes run with `sql_safe_updates`, so an `UPDATE` or `DELETE` without a key condition is
 refused. That setting also refuses a key compared with a subquery (`WHERE id IN (SELECT ...)`); such a
-statement is run again with it off for that one statement, still under the affected-row limit.
+statement is run again with it off for that one statement, still under the affected-row limit. A write
+over the limit is rolled back, and the agent is told to ask you rather than split it. The limit counts
+each write on its own, so on a connection with `confirmChanges: false` it does not cap several in a row.
 
 Rows that a foreign key deletes or changes in other tables (`ON DELETE CASCADE`, `SET NULL`, `ON UPDATE
 CASCADE`) are counted before the write runs. They count towards the affected-row limit, and the result and the

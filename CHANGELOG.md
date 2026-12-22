@@ -14,6 +14,19 @@ does, it says so here.
 - Invisible characters that change the direction of text are refused outside string literals, and written out in
   the approval request, so a statement cannot look like another one.
 
+### Changed
+
+- When a write changes more rows than the connection's `maxAffectedRows`, the agent is now told to ask
+  you instead of splitting the change into smaller writes. The old message said to narrow the `WHERE`
+  clause, and some agents took that as advice to split. This is guidance for the agent: the limit
+  itself still counts each write separately.
+
+### Fixed
+
+- After a read hit the time limit, the next query could fail with "Query execution was interrupted" (error 1317).
+  The database driver's own timeout was set to the same second, and its stop command could arrive late and hit the
+  next query. It now waits 2 seconds longer, so the server's limit ends the read first.
+
 ## 0.5.2 - 2026-12-22
 
 ### Security
