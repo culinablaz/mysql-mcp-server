@@ -3,7 +3,11 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
-## Unreleased
+## 0.7.0 - 2026-12-22
+
+### Added
+
+- A password written in `config.yaml` as plain text can be moved to its own file with one click.
 
 ### Changed
 
@@ -17,10 +21,6 @@ does, it says so here.
   lose a value. Approving a longer read shows how each table is read and about how many rows.
 - In an approval, long values are cut around the first place where they change, so a change deep in a long text is
   visible, and an `INSERT` that gives its own keys shows its new rows.
-
-### Added
-
-- A password written in `config.yaml` as plain text can be moved to its own file with one click.
 
 ## 0.6.0 - 2026-12-22
 
