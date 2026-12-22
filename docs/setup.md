@@ -16,6 +16,8 @@ Run in a terminal with no command, it opens this page; run by an editor, whose s
 pipes, it is the MCP server. `setup` and `serve` say which one you want, whoever runs it: editors added
 from the page run `serve`, and `--ui` still works as another name for `setup`.
 
+![The Connections page: "local" can write and asks first, "production" is read only with two masked columns and one blocked table](images/setup-connections.png)
+
 The page has a sidebar with three sections:
 
 - **Connections:** what each connection reaches, what the agent may do there, and the result of the last
@@ -50,8 +52,8 @@ setup** at the bottom of the sidebar. `--no-browser` only prints the link;
 `--ui-port <n>` picks the port.
 
 **Passwords.** *On this computer*, the default, puts each password in its own file,
-`~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account, and the config refers
-to it with `file:`. Keeping passwords out of `config.yaml` means the config is safe to show or paste.
+`~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account (on Windows, with the
+rights of that folder), and the config refers to it with `file:`. Keeping passwords out of `config.yaml` means the config is safe to show or paste.
 The page never sends a saved password back to the browser. Renaming a connection moves
 its password without retyping. If `config.yaml` holds a password as plain text, the page says so at the top,
 and **Move it to its own file** fixes it. Under *Password storage and encryption* you can
@@ -84,6 +86,8 @@ shows **Update** next to editors that still point to the old one, or to a jar af
 bundle or Homebrew.
 
 ## Editors
+
+![The Editors page: Claude Code, Cursor, VS Code and Codex, each with an Add button](images/setup-editors.png)
 
 **Add** under Editors writes the server into the tool's own settings with an absolute path, so tools
 started from the Dock or Start menu (which do not see your shell's PATH) still find it. Installed with

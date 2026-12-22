@@ -19,8 +19,9 @@ This server takes a different stance:
   refused, even when it is harmless. The ordinary statements an agent needs must still run: a safe
   statement that is refused is a bug, just as one that slips through is, and both are worth
   [reporting](../SECURITY.md).
-- **The agent never holds the keys.** It sees connection names, never the host, port, user, password
-  or JDBC URL, and it cannot approve its own proposals or changes.
+- **The agent never holds the keys.** It picks a connection by name. The server never tells it the host,
+  port, user, password or JDBC URL, and it cannot approve its own proposals or changes. (It can still ask
+  the database who it is logged in as, for example with `SHOW GRANTS`.)
 - **You decide, the agent suggests.** The agent may propose a connection, blocked tables or masks;
   nothing takes effect until you approve it in the setup page.
 - **No row is read to decide what is private.** The privacy review works from names, types and
@@ -215,7 +216,7 @@ first runs it in a transaction and rolls it back, then shows you:
 If you approve, the statement runs for real, and is rolled back if it now changes a different number
 of rows than you saw ("the data changed in between"). A schema change cannot be tried and rolled back,
 so you see what it adds or removes (for a dropped column, its type and how many rows lose a value), the
-statement, and a warning. A statement that changes no rows runs without asking.
+statement, and a warning. If the trial run of a write changes no rows, nothing is run and you are not asked.
 
 After you approve, the window stays and shows how it ended: done, or failed and why.
 
@@ -381,8 +382,10 @@ database refuses whatever this server might miss. What differs:
 
 ## Where the protection ends
 
-The agent only ever sees connection names. Host, port, user and JDBC URL never appear in tool output
-or error messages; full details go to stderr and the audit log.
+The agent picks connections by name. The server keeps the host, port, user and JDBC URL out of what it
+reports and out of error messages; full details go to stderr and the audit log. The database itself can
+still answer questions about the account and the server, for example `SHOW GRANTS` or `SELECT @@hostname`.
+Neither ever gives away the password.
 
 That keeps the credentials out of the model's context. It does not stop an agent that can run shell
 commands or read files as you: such an agent can read `config.yaml` and the password files, or run
