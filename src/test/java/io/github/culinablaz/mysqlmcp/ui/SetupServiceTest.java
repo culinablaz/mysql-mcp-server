@@ -25,6 +25,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeDetails;
 import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
@@ -358,6 +359,32 @@ class SetupServiceTest {
         assertThat(api("GET", link, "/api/changes/" + id, token, null).body()).containsEntry("status", "approved");
         assertThat(api("POST", link, "/api/changes/" + id + "/reject", token, Map.of()).code()).isEqualTo(409);
         assertThat(api("GET", link, "/api/state", token, null).body()).doesNotContainKey("change");
+    }
+
+    @Test
+    void thePageIsToldHowTheApprovedChangeEnded() throws Exception {
+        SetupService s = setup(url -> opened.add(url), Duration.ofSeconds(1), Duration.ofSeconds(20));
+        SetupHost.Change change = CHANGE.with(ChangeDetails.write("update", List.of("shop.products"),
+                List.of(Map.of("table", "shop.prices\u202E", "effect", "deleted", "rows", 4))));
+        CompletableFuture<SetupHost.Approval> answer = confirmLater(s, change);
+        String link = awaitLink(1);
+        String path = "/api/changes/" + changeId(link);
+        String token = signIn(link);
+
+        Map<String, Object> shown = api("GET", link, path, token, null).body();
+        assertThat(shown).containsEntry("verb", "update").containsEntry("tables", List.of("shop.products"));
+        assertThat(shown.get("cascades").toString()).contains("shop.prices[U+202E]");
+
+        s.changeRan(change, true, "too early");
+        api("POST", link, path + "/approve", token, Map.of());
+        answer.get(5, TimeUnit.SECONDS);
+        assertThat(api("GET", link, path, token, null).body()).containsEntry("status", "approved")
+                .doesNotContainKey("outcome");
+        s.changeRan(CHANGE, true, "another change");
+        assertThat(api("GET", link, path, token, null).body()).doesNotContainKey("outcome");
+        s.changeRan(change, false, "Rolled back.");
+        assertThat(api("GET", link, path, token, null).body())
+                .containsEntry("outcome", Map.of("ok", false, "message", "Rolled back."));
     }
 
     @Test

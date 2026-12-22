@@ -462,11 +462,14 @@ final class UiApi {
         ChangeApprovals.Pending p = changes == null ? null : changes.waiting(id);
         Map<String, Object> out = new LinkedHashMap<>();
         if (p == null) {
-            ChangeStatus ended = changes == null ? null : changes.ended(id);
+            ChangeApprovals.Ended ended = changes == null ? null : changes.ended(id);
             if (ended == null) {
                 throw new ApiException(404, "This change is not known here.");
             }
-            out.put("status", ended.wireName());
+            out.put("status", ended.status().wireName());
+            if (ended.outcome() != null) {
+                out.put("outcome", ended.outcome().toMap());
+            }
             return out;
         }
         SetupHost.Change c = p.change();
@@ -480,6 +483,7 @@ final class UiApi {
         out.put("previewText", c.previewText());
         out.put("warning", c.warning());
         out.put("runSeconds", c.runSeconds());
+        out.putAll(c.details().toMap());
         out.put("secondsLeft", Math.max(0, Duration.between(Instant.now(), p.expires()).toSeconds()));
         return out;
     }
@@ -493,13 +497,13 @@ final class UiApi {
         }
         ChangeStatus answer = approve ? ChangeStatus.APPROVED : ChangeStatus.REJECTED;
         if (changes == null || !changes.finish(id, new ChangeApprovals.Decision(answer, note))) {
-            ChangeStatus ended = changes == null ? null : changes.ended(id);
+            ChangeApprovals.Ended ended = changes == null ? null : changes.ended(id);
             throw new ApiException(409, "This change is no longer waiting"
-                    + (ended == null ? "" : switch (ended) {
+                    + (ended == null ? "" : switch (ended.status()) {
                         case EXPIRED -> ": it waited too long, so the agent was told nobody answered";
                         case WITHDRAWN -> ": the agent stopped waiting for it";
                         case DISMISSED -> ": its window was closed, so the agent was told it was not approved";
-                        default -> ": it was already " + ended.wireName();
+                        default -> ": it was already " + ended.status().wireName();
                     }) + ". Nothing was run.");
         }
         return Map.of("status", answer.wireName());

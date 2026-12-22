@@ -251,6 +251,8 @@ class PostgresWriteIT {
                     .containsEntry("affectedRows", 2L).containsEntry("approval", "approved");
             assertThat(user.shown.get(0).affectedRows()).isEqualTo(2);
             assertThat(user.shown.get(0).previewText()).contains("yes");
+            assertThat(user.shown.get(0).details().tables()).containsExactly("work.w_ask");
+            assertThat(user.told).containsExactly("true: null");
 
             user.answer = new SetupHost.Approval(ChangeStatus.REJECTED, null);
             CallToolResult rejected = tools.call("execute_write", "connection", "pg", "sql",

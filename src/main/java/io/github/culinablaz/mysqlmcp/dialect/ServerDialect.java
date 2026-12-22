@@ -59,11 +59,10 @@ public interface ServerDialect {
     Catalog catalog();
 
     /**
-     * What the server's plan for a SELECT expects to read, one short line per table ("orders: reads every row,
-     * no index used, about 19,400,000 rows"), for the question whether a slow read may run longer. Runs inside a
+     * What the server's plan for a SELECT expects to read, one step per table, for the question whether a slow read may run longer. Runs inside a
      * read-only transaction on {@code connection}.
      */
-    List<String> planFacts(Connection connection, String select, int timeoutSeconds) throws SQLException;
+    List<PlanStep> planFacts(Connection connection, String select, int timeoutSeconds) throws SQLException;
 
     /**
      * Refuses a write whose targets cannot roll back (MySQL's MyISAM and other non-transactional engines):

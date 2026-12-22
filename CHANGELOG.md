@@ -3,6 +3,25 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## Unreleased
+
+### Changed
+
+- The setup page has a new design. Each connection has one page in place of the details panel and the four-step
+  dialog, *Ask me before each change* stands out, and the list shows with the marks R, W and S what runs at once
+  and what asks you first.
+- The approval window shows only the request, always in the same order: what changes, what happens if you run it,
+  the rows, the statement. The button says what it does, for example "Delete 215 rows", with rows deleted through
+  foreign keys counted. After you approve, the window shows whether the change was saved or why it failed.
+- Approving a schema change shows what it adds or removes, for example a dropped column's type and how many rows
+  lose a value. Approving a longer read shows how each table is read and about how many rows.
+- In an approval, long values are cut around the first place where they change, so a change deep in a long text is
+  visible, and an `INSERT` that gives its own keys shows its new rows.
+
+### Added
+
+- A password written in `config.yaml` as plain text can be moved to its own file with one click.
+
 ## 0.6.0 - 2026-12-22
 
 ### Added

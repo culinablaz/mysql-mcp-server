@@ -34,7 +34,7 @@ tools. So the server only takes such an edit as it is when it gives the agent le
   going from `window` to `editor`.
 
 Until you answer, the connection keeps its earlier settings (a new one is not loaded, and its `cmd:`
-password does not run). The setup page lists the waiting changes at the top, with **Apply them** and
+password does not run). The setup page lists the waiting changes at the top, with **Keep them** and
 **Undo them**, and cannot save anything else until you choose. The agent's `list_connections` says
 that changes wait for you.
 
@@ -152,7 +152,8 @@ the real host, not 127.0.0.1.
 
 - `file:/path/to/secret`: a file (trailing newlines removed; the server warns if others can read it).
   This is what the setup page writes: one file per connection,
-  `~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account. That is the same
+  `~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account (on Windows, with the
+  rights of that folder). That is the same
   protection `~/.pgpass`, `~/.my.cnf`, kubeconfig and `~/.aws/credentials` rely on.
 - `${env:NAME}`: an environment variable.
 - `cmd:<command>`: a command that prints the password, run with `/bin/sh -c` (`cmd.exe /c` on

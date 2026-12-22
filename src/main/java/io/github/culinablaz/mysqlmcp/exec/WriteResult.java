@@ -34,6 +34,11 @@ public record WriteResult(long affectedRows, List<String> generatedKeys, boolean
         return Cascades.describe(cascades);
     }
 
+    /** The same table by table: {@code table}, {@code effect} and {@code rows}. */
+    public List<Map<String, Object>> cascadesMaps() {
+        return cascades.stream().map(Cascades.Effect::toMap).toList();
+    }
+
     public Map<String, Object> toStructured() {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("affectedRows", affectedRows);
@@ -42,7 +47,7 @@ public record WriteResult(long affectedRows, List<String> generatedKeys, boolean
         out.put("rolledBack", !committed);
         out.put("dryRun", dryRun);
         if (!cascades.isEmpty()) {
-            out.put("throughForeignKeys", cascades.stream().map(Cascades.Effect::toMap).toList());
+            out.put("throughForeignKeys", cascadesMaps());
         }
         out.put("message", message);
         out.put("elapsedMs", elapsedMs);

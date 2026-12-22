@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.tools;
 
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -12,6 +13,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
@@ -19,7 +21,11 @@ import org.slf4j.LoggerFactory;
 
 import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
+import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
+import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
+import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
 import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
+import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 
 /**
  * Asks the user to approve a change on a connection with {@code confirmChanges}: in the setup page
@@ -83,7 +89,46 @@ final class UserApproval {
         Outcome o = setup.approvesInEditor() ? editorFirst(setup, editor, progress, change, tooFast, quiet)
                 : windowFirst(setup, editor, progress, change, tooFast);
         // Accepted after the client stopped waiting for the call: nobody would see the result, so it does not run.
-        return o.approved() && setup.withdrawn(change.callKey()) ? new Outcome(ChangeStatus.EXPIRED, null) : o;
+        if (o.approved() && setup.withdrawn(change.callKey())) {
+            setup.changeRan(change, false, "The agent had stopped waiting, so it was not run.");
+            return new Outcome(ChangeStatus.EXPIRED, null);
+        }
+        return o;
+    }
+
+    /** Running a change the user approved. */
+    @FunctionalInterface
+    interface Run<T> {
+        T run() throws SQLException, ConnectionUnavailableException, SqlRejectedException;
+    }
+
+    /**
+     * Runs an approved {@code change} and tells the setup page, where the user may still have it open, how it went.
+     *
+     * @param failure why the result means that nothing was saved, or {@code null} when it was
+     * @param done what to tell the user when it was
+     */
+    static <T> T follow(SetupHost setup, SetupHost.Change change, ConnectionProfile profile, Run<T> run,
+            Function<T, String> failure, Function<T, String> done)
+            throws SQLException, ConnectionUnavailableException, SqlRejectedException {
+        boolean ok = false;
+        String message = "It stopped with an internal error. Details are in the server's log.";
+        try {
+            T result = run.run();
+            String why = failure.apply(result);
+            ok = why == null;
+            message = ok ? done.apply(result) : why;
+            return result;
+        } catch (SQLException e) {
+            message = ErrorMessages.isTimeout(e, profile) ? "It ran past its time limit and was stopped."
+                    : ErrorMessages.describe(e, profile);
+            throw e;
+        } catch (ConnectionUnavailableException | SqlRejectedException e) {
+            message = e.getMessage();
+            throw e;
+        } finally {
+            setup.changeRan(change, ok, message);
+        }
     }
 
     private static Outcome windowFirst(SetupHost setup, Editor editor, Consumer<String> progress,

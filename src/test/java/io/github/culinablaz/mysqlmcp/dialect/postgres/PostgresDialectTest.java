@@ -41,11 +41,11 @@ class PostgresDialectTest {
 
     @Test
     void thePlanIsDescribedInWords() {
-        assertThat(PostgresDialect.planFact("page_views", "Seq Scan", null, 19_400_000L))
-                .isEqualTo("page_views: reads every row, no index used, about 19,400,000 rows");
-        assertThat(PostgresDialect.planFact("p", "Index Scan", "idx_pv_customer", 40_000L))
-                .isEqualTo("p: uses index idx_pv_customer, about 40,000 rows");
-        assertThat(PostgresDialect.planFact(null, "Hash Join", null, 5L)).isNull();
+        assertThat(PostgresDialect.planFact("page_views", "page_views", "Seq Scan", null, 19_400_000L))
+                .hasToString("page_views: reads every row, no index used, about 19,400,000 rows");
+        assertThat(PostgresDialect.planFact("page_views", "p", "Index Scan", "idx_pv_customer", 40_000L))
+                .hasToString("page_views (p): uses index idx_pv_customer, about 40,000 rows");
+        assertThat(PostgresDialect.planFact(null, null, "Hash Join", null, 5L)).isNull();
     }
 
     @Test

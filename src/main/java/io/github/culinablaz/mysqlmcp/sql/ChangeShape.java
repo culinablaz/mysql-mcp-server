@@ -1,5 +1,7 @@
 package io.github.culinablaz.mysqlmcp.sql;
 
+import java.util.List;
+
 /**
  * Where the rows of a write are, so the user can be shown what it would change before it runs.
  *
@@ -11,8 +13,22 @@ package io.github.culinablaz.mysqlmcp.sql;
  * @param kind what the statement does to rows
  * @param target the one table it changes, or {@code null} for {@link Kind#OTHER}
  * @param rowsSql for UPDATE and DELETE, a SELECT of the rows it would touch; otherwise {@code null}
+ * @param values for {@code INSERT ... VALUES}, the rows it names; otherwise {@code null}
  */
-public record ChangeShape(Kind kind, TableRef target, String rowsSql) {
+public record ChangeShape(Kind kind, TableRef target, String rowsSql, Values values) {
+
+    public ChangeShape(Kind kind, TableRef target, String rowsSql) {
+        this(kind, target, rowsSql, null);
+    }
+
+    /**
+     * The rows of an {@code INSERT ... VALUES}.
+     *
+     * @param columns the columns it lists, or none when it leaves them out
+     * @param rows each value as the statement spells it when it is a plain literal, otherwise {@code null}
+     */
+    public record Values(List<String> columns, List<List<String>> rows) {
+    }
 
     /** What a write does to rows, as far as a preview can show it. */
     public enum Kind { UPDATE, DELETE, INSERT, OTHER }

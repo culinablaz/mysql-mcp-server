@@ -201,8 +201,11 @@ class UiServerTest {
         assertThat(lib.header("Content-Type")).startsWith("text/javascript");
         assertThat(lib.header("Content-Security-Policy")).contains("default-src 'none'");
         assertThat(get("/wa/styles/webawesome.css", Map.of()).header("Content-Type")).startsWith("text/css");
-        assertThat(get("/icons/check.svg", Map.of()).header("Content-Type")).startsWith("image/svg+xml");
+        assertThat(get("/icons/plus.svg", Map.of()).header("Content-Type")).startsWith("image/svg+xml");
         assertThat(get("/icons/system/xmark.svg", Map.of()).status()).isEqualTo(200);
+
+        assertThat(get("/fonts/sans-latin-400.woff2", Map.of()).header("Content-Type")).isEqualTo("font/woff2");
+        assertThat(get("/fonts/LICENSE-sans.txt", Map.of()).status()).isEqualTo(404);
 
         assertThat(get("/wa/LICENSE.md", Map.of()).status()).isEqualTo(404);
         assertThat(get("/wa/../app.js", Map.of()).status()).isEqualTo(404);

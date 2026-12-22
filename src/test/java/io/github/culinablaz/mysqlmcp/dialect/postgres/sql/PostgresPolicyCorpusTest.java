@@ -16,6 +16,7 @@ import io.github.culinablaz.mysqlmcp.TestProfiles;
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.sql.ChangeShape;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.ColumnChange;
 import io.github.culinablaz.mysqlmcp.sql.SqlPolicy;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
@@ -349,6 +350,19 @@ class PostgresPolicyCorpusTest {
                 .isEqualTo(ChangeShape.OTHER);
         assertThat(shape("INSERT INTO orders (id) VALUES (1) ON CONFLICT (id) DO UPDATE SET total = 0"))
                 .isEqualTo(ChangeShape.OTHER);
+    }
+
+    @Test
+    void namesTheColumnAnAlterAddsOrDropsAndTheRowsOfAnInsert() throws Exception {
+        assertThat(engine.columnChange(engine.classify("ALTER TABLE orders DROP COLUMN IF EXISTS \"Total\"")))
+                .isEqualTo(new ColumnChange(true, "Total"));
+        assertThat(engine.columnChange(engine.classify("ALTER TABLE orders ADD COLUMN IF NOT EXISTS note text")))
+                .isEqualTo(new ColumnChange(false, "note"));
+        assertThat(engine.columnChange(engine.classify("ALTER TABLE orders ALTER COLUMN total DROP DEFAULT"))).isNull();
+        assertThat(engine.columnChange(engine.classify("ALTER TABLE orders ALTER COLUMN total DROP NOT NULL"))).isNull();
+        assertThat(shape("INSERT INTO orders (id, note) VALUES (7, 'x'), (8, now())").values())
+                .isEqualTo(new ChangeShape.Values(List.of("id", "note"),
+                        List.of(List.of("7", "'x'"), java.util.Arrays.asList("8", null))));
     }
 
     private ChangeShape shape(String sql) throws SqlRejectedException {

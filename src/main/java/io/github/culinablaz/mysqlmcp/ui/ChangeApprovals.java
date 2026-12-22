@@ -42,11 +42,30 @@ final class ChangeApprovals {
     record Pending(String id, SetupHost.Change change, Instant expires, CompletableFuture<Decision> decision) {
     }
 
+    /** What running an approved change did, for the page that approved it. */
+    record Outcome(boolean ok, String message) {
+
+        Map<String, Object> toMap() {
+            Map<String, Object> out = new LinkedHashMap<>();
+            out.put("ok", ok);
+            out.put("message", message);
+            return out;
+        }
+    }
+
+    /**
+     * How a change ended.
+     *
+     * @param outcome what running it did, or {@code null} while it runs or when it was not approved
+     */
+    record Ended(SetupHost.Change change, ChangeStatus status, Outcome outcome) {
+    }
+
     private Pending current;
     /** How recent changes ended, so a page that was open for one can say what happened. */
-    private final Map<String, ChangeStatus> ended = new LinkedHashMap<>() {
+    private final Map<String, Ended> ended = new LinkedHashMap<>() {
         @Override
-        protected boolean removeEldestEntry(Map.Entry<String, ChangeStatus> eldest) {
+        protected boolean removeEldestEntry(Map.Entry<String, Ended> eldest) {
             return size() > REMEMBERED;
         }
     };
@@ -73,7 +92,7 @@ final class ChangeApprovals {
     }
 
     /** How the change {@code id} ended, or {@code null} if it is waiting or unknown. */
-    synchronized ChangeStatus ended(String id) {
+    synchronized Ended ended(String id) {
         return ended.get(id);
     }
 
@@ -84,9 +103,15 @@ final class ChangeApprovals {
         }
         Pending p = current;
         current = null;
-        ended.put(p.id(), decision.status());
+        ended.put(p.id(), new Ended(p.change(), decision.status(), null));
         p.decision().complete(decision);
         return true;
+    }
+
+    /** An approved change ran, or could not; a change that was not approved here is ignored. */
+    synchronized void ran(SetupHost.Change change, Outcome outcome) {
+        ended.replaceAll((id, e) -> e.change() == change && e.status() == ChangeStatus.APPROVED
+                ? new Ended(change, e.status(), outcome) : e);
     }
 
     /** The client stopped waiting for the tool call {@code callKey}: end its change unanswered. */

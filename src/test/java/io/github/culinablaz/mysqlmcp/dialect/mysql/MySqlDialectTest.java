@@ -10,10 +10,14 @@ import static io.github.culinablaz.mysqlmcp.dialect.mysql.MySqlQuirk.STATEMENT_T
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.util.Map;
+
 import org.junit.jupiter.api.Test;
 
 import io.github.culinablaz.mysqlmcp.dialect.Explain;
+import io.github.culinablaz.mysqlmcp.dialect.PlanStep;
 import io.github.culinablaz.mysqlmcp.dialect.ServerIdentity;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
 import io.github.culinablaz.mysqlmcp.dialect.ServerVersion;
 
 class MySqlDialectTest {
@@ -96,12 +100,16 @@ class MySqlDialectTest {
 
     @Test
     void thePlanIsDescribedInWords() {
-        assertThat(MySqlDialect.planFact("page_views", "ALL", null, 19_400_000L))
-                .isEqualTo("page_views: reads every row, no index used, about 19,400,000 rows");
-        assertThat(MySqlDialect.planFact("p", "index", "idx_pv_customer", "20000000"))
-                .isEqualTo("p: reads the whole index idx_pv_customer, about 20,000,000 rows");
-        assertThat(MySqlDialect.planFact("p", "ref", "idx_pv_customer", 40_000L))
-                .isEqualTo("p: uses index idx_pv_customer, about 40,000 rows");
-        assertThat(MySqlDialect.planFact(null, null, null, null)).isNull();
+        assertThat(MySqlDialect.planFact("page_views", Map.of(), "ALL", null, 19_400_000L))
+                .hasToString("page_views: reads every row, no index used, about 19,400,000 rows");
+        assertThat(MySqlDialect.planFact("p", Map.of(), "index", "idx_pv_customer", "20000000"))
+                .hasToString("p: reads the whole index idx_pv_customer, about 20,000,000 rows");
+        assertThat(MySqlDialect.planFact("p", Map.of(), "ref", "idx_pv_customer", 40_000L))
+                .hasToString("p: uses index idx_pv_customer, about 40,000 rows");
+        assertThat(MySqlDialect.planFact(null, Map.of(), null, null, null)).isNull();
+
+        PlanStep aliased = MySqlDialect.planFact("O", Map.of("o", new TableRef("shop", "orders")), "ALL", null, 3000L);
+        assertThat(aliased).isEqualTo(new PlanStep("orders", "O", "reads every row, no index used", 3000));
+        assertThat(aliased).hasToString("orders (O): reads every row, no index used, about 3,000 rows");
     }
 }

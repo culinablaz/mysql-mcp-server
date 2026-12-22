@@ -75,9 +75,10 @@ public final class UiServer implements AutoCloseable {
             "html", "text/html; charset=utf-8",
             "css", "text/css; charset=utf-8",
             "js", "text/javascript; charset=utf-8",
-            "svg", "image/svg+xml");
-    /** The vendored component library and icons, served as files under {@code /ui/wa} and {@code /ui/icons}. */
-    private static final Pattern LIBRARY = Pattern.compile("/(?:wa|icons)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\\.(?:js|css|svg)");
+            "svg", "image/svg+xml",
+            "woff2", "font/woff2");
+    /** The vendored component library, icons and fonts, served as files under {@code /ui/wa}, {@code /ui/icons} and {@code /ui/fonts}. */
+    private static final Pattern LIBRARY = Pattern.compile("/(?:wa|icons|fonts)/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_.-]+\\.(?:js|css|svg|woff2)");
     private static final String CSP = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
             + "connect-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 

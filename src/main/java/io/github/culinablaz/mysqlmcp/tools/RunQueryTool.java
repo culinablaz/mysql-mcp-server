@@ -4,10 +4,12 @@ import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema;
 
+import io.github.culinablaz.mysqlmcp.approval.ChangeDetails;
 import io.github.culinablaz.mysqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.mysqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.mysqlmcp.approval.SetupHost;
@@ -15,6 +17,7 @@ import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ErrorMessages;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.mysqlmcp.dialect.PlanStep;
 import io.github.culinablaz.mysqlmcp.exec.QueryResult;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
@@ -74,14 +77,15 @@ public final class RunQueryTool extends AbstractTool {
     }
 
     private CallToolResult askForLongerRun(Invocation call, ProfileRuntime runtime, Classification c, int maxRows,
-            SQLException timeout) throws SQLException, ConnectionUnavailableException {
+            SQLException timeout) throws SQLException, ConnectionUnavailableException, SqlRejectedException {
         Limits limits = runtime.profile().limits();
         int longer = limits.maxApprovedQueryTimeoutSeconds();
-        List<String> plan = planFacts(runtime, c);
+        List<PlanStep> plan = planFacts(runtime, c);
         String stopped = "It was stopped after the connection's " + limits.queryTimeoutSeconds() + "-second limit.";
-        String planText = plan.isEmpty() ? null : "What the plan expects to read (estimates):\n- " + String.join("\n- ", plan);
+        String planText = plan.isEmpty() ? null : "What the plan expects to read (estimates):\n- " + plan.stream().map(PlanStep::toString).collect(Collectors.joining("\n- "));
         SetupHost.Change ask = new SetupHost.Change(runtime.name(), c.label(), c.sql().strip(), -1, null, planText,
-                stopped, call.callKey(), longer);
+                stopped, call.callKey(), longer,
+                ChangeDetails.read(plan.stream().map(PlanStep::toMap).toList()));
         UserApproval.Outcome answer = UserApproval.ask(context, call, ask);
         if (answer.status() == ChangeStatus.UNAVAILABLE) {
             throw timeout; // nobody to ask: the usual timeout message
@@ -93,7 +97,10 @@ public final class RunQueryTool extends AbstractTool {
         call.statementType = c.label() + " (longer run approved)";
         QueryResult result;
         try {
-            result = context.executor().query(runtime, c, maxRows, limits.withQueryTimeout(longer));
+            long start = System.nanoTime();
+            result = UserApproval.follow(context.setup(), ask, runtime.profile(),
+                    () -> context.executor().query(runtime, c, maxRows, limits.withQueryTimeout(longer)), r -> null,
+                    r -> "It finished in " + seconds(System.nanoTime() - start) + ".");
         } catch (SQLException e) {
             if (ErrorMessages.isTimeout(e, runtime.profile())) {
                 return error("The user let this statement run for up to " + longer + " seconds, and it was stopped "
@@ -112,8 +119,13 @@ public final class RunQueryTool extends AbstractTool {
         return data(out);
     }
 
+    private static String seconds(long nanos) {
+        long s = Math.max(1, Math.round(nanos / 1e9));
+        return s == 1 ? "1 second" : s + " seconds";
+    }
+
     /** What EXPLAIN says each table read will cost, in words; empty when there is no plan to show. */
-    private List<String> planFacts(ProfileRuntime runtime, Classification c) {
+    private List<PlanStep> planFacts(ProfileRuntime runtime, Classification c) {
         if (c.kind() != StatementKind.SELECT) {
             return List.of();
         }

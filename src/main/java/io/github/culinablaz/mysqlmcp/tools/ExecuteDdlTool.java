@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.stream.Collectors;
 
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema;
@@ -16,6 +17,8 @@ import io.github.culinablaz.mysqlmcp.db.ConnectionUnavailableException;
 import io.github.culinablaz.mysqlmcp.db.ProfileRuntime;
 import io.github.culinablaz.mysqlmcp.exec.QueryResult;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
+import io.github.culinablaz.mysqlmcp.sql.ColumnChange;
+import io.github.culinablaz.mysqlmcp.sql.SqlEngine;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.TableRef;
 import io.github.culinablaz.mysqlmcp.sql.Tier;
@@ -28,6 +31,7 @@ import io.github.culinablaz.mysqlmcp.sql.Tier;
 public final class ExecuteDdlTool extends AbstractTool {
 
     public static final String NAME = "execute_ddl";
+    private static final int MAX_COLUMNS = 5000;
     static final String NOTE = "DDL commits immediately and cannot be rolled back.";
 
     public ExecuteDdlTool(ToolContext context) {
@@ -57,10 +61,16 @@ public final class ExecuteDdlTool extends AbstractTool {
         Classification c = runtime.policy().check(sql, Tier.DDL);
         call.statementType = c.label();
         UserApproval.Outcome approval = null;
+        SetupHost.Change change = null;
         if (runtime.profile().confirmChanges()) {
-            SetupHost.Change change = new SetupHost.Change(runtime.name(), c.label(), sql.strip(), -1, null,
-                    tablesLine(runtime, c), c.dropsData() ? "It deletes data and cannot be undone." : NOTE,
-                    call.callKey());
+            List<SchemaChange.Table> tables = tables(runtime, c);
+            ColumnChange column = runtime.policy().engine().columnChange(c);
+            String line = tables.isEmpty() ? null : "Tables it changes: "
+                    + tables.stream().map(SchemaChange.Table::line).collect(Collectors.joining(", ")) + ".";
+            change = new SetupHost.Change(runtime.name(), c.label(), sql.strip(), -1, null,
+                    line, c.dropsData() ? "It deletes data and cannot be undone." : NOTE,
+                    call.callKey())
+                    .with(SchemaChange.describe(c, tables, column, columnType(runtime, tables, column)));
             approval = UserApproval.ask(context, call, change);
             if (!approval.approved()) {
                 call.statementType = c.label() + " (" + approval.status().wireName() + ")";
@@ -78,7 +88,9 @@ public final class ExecuteDdlTool extends AbstractTool {
             call.statementType = c.label() + " (approved)";
         }
         long start = System.nanoTime();
-        List<String> warnings = context.executor().ddl(runtime, c);
+        List<String> warnings = change == null ? context.executor().ddl(runtime, c)
+                : UserApproval.follow(context.setup(), change, runtime.profile(),
+                        () -> context.executor().ddl(runtime, c), r -> null, r -> null);
         long elapsedMs = (System.nanoTime() - start) / 1_000_000;
         Map<String, Object> structured = new LinkedHashMap<>();
         structured.put("success", true);
@@ -97,29 +109,42 @@ public final class ExecuteDdlTool extends AbstractTool {
         return success(structured);
     }
 
-    /** "Tables it changes: app.orders (about 1200 rows)." from the server's row estimates. */
-    private String tablesLine(ProfileRuntime runtime, Classification c) {
-        List<String> parts = new ArrayList<>();
+    /** The tables it names, with the server's row estimates. */
+    private List<SchemaChange.Table> tables(ProfileRuntime runtime, Classification c) {
+        List<SchemaChange.Table> out = new ArrayList<>();
         for (TableRef t : c.targets()) {
             String schema = t.schemaOr(runtime.policy().defaultSchema());
-            if (schema == null) {
-                parts.add(t.name());
-                continue;
-            }
-            String name = schema + "." + t.name();
-            try {
-                QueryResult r = context.executor().metadata(runtime, runtime.dialect().catalog().rowEstimate(),
-                        List.of(schema, t.name()), 1);
-                if (r.rows().isEmpty()) {
-                    parts.add(name + " (does not exist yet)");
-                } else {
-                    Object rows = r.rows().get(0).get(0);
-                    parts.add(name + (rows == null ? "" : " (about " + rows + " rows)"));
+            Boolean exists = null;
+            Long rows = null;
+            if (schema != null) {
+                try {
+                    QueryResult r = context.executor().metadata(runtime, runtime.dialect().catalog().rowEstimate(),
+                            List.of(schema, t.name()), 1);
+                    exists = !r.rows().isEmpty();
+                    Object estimate = exists ? r.rows().get(0).get(0) : null;
+                    rows = estimate == null ? null : Long.valueOf(estimate.toString());
+                } catch (SQLException | ConnectionUnavailableException e) {
+                    exists = null; // the question is worth asking without the estimate
                 }
-            } catch (SQLException | ConnectionUnavailableException e) {
-                parts.add(name);
             }
+            out.add(new SchemaChange.Table(schema, t.name(), exists, rows));
         }
-        return parts.isEmpty() ? null : "Tables it changes: " + String.join(", ", parts) + ".";
+        return out;
+    }
+
+    /** The type of the one column it drops, or {@code null}. */
+    private String columnType(ProfileRuntime runtime, List<SchemaChange.Table> tables, ColumnChange column) {
+        if (column == null || !column.drops() || tables.size() != 1 || tables.get(0).schema() == null) {
+            return null;
+        }
+        SqlEngine engine = runtime.policy().engine();
+        try {
+            QueryResult r = context.executor().metadata(runtime, runtime.dialect().catalog().columns(),
+                    List.of(tables.get(0).schema(), tables.get(0).name()), MAX_COLUMNS);
+            return r.rows().stream().filter(row -> engine.nameKey(String.valueOf(row.get(0)))
+                    .equals(engine.nameKey(column.column()))).map(row -> String.valueOf(row.get(1))).findFirst().orElse(null);
+        } catch (SQLException | ConnectionUnavailableException e) {
+            return null;
+        }
     }
 }

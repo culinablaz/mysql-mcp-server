@@ -14,11 +14,11 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLWarning;
 import java.sql.Statement;
-import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -28,6 +28,7 @@ import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.dialect.Catalog;
 import io.github.culinablaz.mysqlmcp.dialect.Explain;
 import io.github.culinablaz.mysqlmcp.dialect.GrantReport;
+import io.github.culinablaz.mysqlmcp.dialect.PlanStep;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 import io.github.culinablaz.mysqlmcp.dialect.ServerIdentity;
 import io.github.culinablaz.mysqlmcp.dialect.mysql.sql.MySqlEngine;
@@ -172,14 +173,15 @@ final class MySqlDialect implements ServerDialect {
     }
 
     @Override
-    public List<String> planFacts(Connection connection, String select, int timeoutSeconds) throws SQLException {
-        List<String> out = new ArrayList<>();
+    public List<PlanStep> planFacts(Connection connection, String select, int timeoutSeconds) throws SQLException {
+        List<PlanStep> out = new ArrayList<>();
+        Map<String, TableRef> aliases = MySqlEngine.aliases(select); // EXPLAIN names a table by its alias
         try (Statement s = connection.createStatement()) {
             s.setEscapeProcessing(false);
             s.setQueryTimeout(timeoutSeconds);
             try (ResultSet rs = s.executeQuery("EXPLAIN " + select)) {
                 while (rs.next() && out.size() < 6) {
-                    String fact = planFact(rs.getString("table"), rs.getString("type"), rs.getString("key"),
+                    PlanStep fact = planFact(rs.getString("table"), aliases, rs.getString("type"), rs.getString("key"),
                             rs.getObject("rows"));
                     if (fact != null) {
                         out.add(fact);
@@ -190,18 +192,19 @@ final class MySqlDialect implements ServerDialect {
         return out;
     }
 
-    /** One line of {@link #planFacts} from a row of the traditional EXPLAIN table. */
-    static String planFact(String table, String type, String key, Object rows) {
+    /** One step of {@link #planFacts} from a row of the traditional EXPLAIN table. */
+    static PlanStep planFact(String table, Map<String, TableRef> aliases, String type, String key, Object rows) {
         if (table == null || rows == null) {
             return null;
         }
-        String count = NumberFormat.getIntegerInstance(Locale.ROOT).format(Long.parseLong(rows.toString()));
         String how = switch (type == null ? "" : type) {
             case "ALL" -> "reads every row, no index used";
             case "index" -> "reads the whole index " + key;
             default -> key == null ? "reads rows" : "uses index " + key;
         };
-        return table + ": " + how + ", about " + count + " rows";
+        TableRef behind = aliases.get(table.toLowerCase(Locale.ROOT));
+        return new PlanStep(behind == null ? table : behind.name(), behind == null ? null : table, how,
+                Long.parseLong(rows.toString()));
     }
 
     /** ER_UPDATE_WITHOUT_KEY_IN_SAFE_MODE */

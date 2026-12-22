@@ -7,7 +7,6 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
-import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -24,6 +23,7 @@ import io.github.culinablaz.mysqlmcp.config.Limits;
 import io.github.culinablaz.mysqlmcp.dialect.Catalog;
 import io.github.culinablaz.mysqlmcp.dialect.Explain;
 import io.github.culinablaz.mysqlmcp.dialect.GrantReport;
+import io.github.culinablaz.mysqlmcp.dialect.PlanStep;
 import io.github.culinablaz.mysqlmcp.dialect.ServerDialect;
 import io.github.culinablaz.mysqlmcp.dialect.ServerIdentity;
 import io.github.culinablaz.mysqlmcp.sql.Classification;
@@ -157,7 +157,7 @@ final class PostgresDialect implements ServerDialect {
     }
 
     @Override
-    public List<String> planFacts(Connection connection, String select, int timeoutSeconds) throws SQLException {
+    public List<PlanStep> planFacts(Connection connection, String select, int timeoutSeconds) throws SQLException {
         String plan;
         try (Statement s = connection.createStatement()) {
             s.setEscapeProcessing(false);
@@ -167,7 +167,7 @@ final class PostgresDialect implements ServerDialect {
                 plan = rs.next() ? rs.getString(1) : null;
             }
         }
-        List<String> out = new ArrayList<>();
+        List<PlanStep> out = new ArrayList<>();
         if (plan != null) {
             try {
                 JsonNode root = JSON.readTree(plan);
@@ -179,7 +179,7 @@ final class PostgresDialect implements ServerDialect {
         return out;
     }
 
-    private static void collect(Connection connection, JsonNode node, List<String> out) throws SQLException {
+    private static void collect(Connection connection, JsonNode node, List<PlanStep> out) throws SQLException {
         if (node == null || node.isMissingNode() || out.size() >= 6) {
             return;
         }
@@ -191,7 +191,7 @@ final class PostgresDialect implements ServerDialect {
             Long all = rowEstimate(connection, node.path("Schema").asString(null), table);
             rows = all == null ? rows : Long.valueOf(Math.max(all, rows));
         }
-        String fact = planFact(table, type, node.path("Index Name").asString(null), rows);
+        PlanStep fact = planFact(table, node.path("Alias").asString(null), type, node.path("Index Name").asString(null), rows);
         if (fact != null) {
             out.add(fact);
         }
@@ -212,18 +212,17 @@ final class PostgresDialect implements ServerDialect {
         }
     }
 
-    /** One line of {@link #planFacts} from a plan node. */
-    static String planFact(String table, String nodeType, String index, Long rows) {
+    /** One step of {@link #planFacts} from a plan node. */
+    static PlanStep planFact(String table, String alias, String nodeType, String index, Long rows) {
         if (table == null || rows == null) {
             return null;
         }
-        String count = NumberFormat.getIntegerInstance(Locale.ROOT).format(rows);
         String how = switch (nodeType == null ? "" : nodeType) {
             case "Seq Scan" -> "reads every row, no index used";
             case "Index Only Scan", "Index Scan", "Bitmap Heap Scan" -> index == null ? "uses an index" : "uses index " + index;
             default -> "reads rows";
         };
-        return table + ": " + how + ", about " + count + " rows";
+        return new PlanStep(table, table.equals(alias) ? null : alias, how, rows);
     }
 
     /**
