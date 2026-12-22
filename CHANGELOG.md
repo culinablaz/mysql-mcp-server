@@ -3,16 +3,15 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
-## Unreleased
+## 0.6.0 - 2026-12-22
 
 ### Added
 
-- PostgreSQL 15 and later, as a beta: set `type: postgres` on a connection, with a database account that has only
-  the rights it needs. Reads, writes (with dry runs, previews,
-  the affected-row limit and approvals), schema changes, masked columns, `EXPLAIN`, `describe_table`,
-  `search_objects` and the grant check work as for MySQL. The setup page has a database type choice in a
-  connection's first step, and your agent can propose PostgreSQL connections. See
-  [docs/configuration.md](docs/configuration.md#postgresql).
+- PostgreSQL 15 and later, as a beta: set `type: postgres` on a connection, with a database account that
+  has only the rights it needs. Reads, writes (with dry runs, previews, the affected-row limit and
+  approvals), schema changes, masked columns, `EXPLAIN`, `describe_table`, `search_objects` and the grant
+  check work as for MySQL. The setup page has a database type choice in a connection's first step, and your
+  agent can propose PostgreSQL connections. See [docs/configuration.md](docs/configuration.md#postgresql).
 
 ### Security
 
