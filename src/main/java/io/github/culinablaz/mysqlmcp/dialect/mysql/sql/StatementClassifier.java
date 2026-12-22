@@ -1,5 +1,6 @@
 package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
@@ -13,6 +14,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import net.sf.jsqlparser.JSQLParserException;
+import net.sf.jsqlparser.expression.Alias;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.schema.Table;
 import net.sf.jsqlparser.statement.DescribeStatement;
@@ -31,6 +33,7 @@ import net.sf.jsqlparser.statement.execute.Execute;
 import net.sf.jsqlparser.statement.insert.Insert;
 import net.sf.jsqlparser.statement.select.FromItem;
 import net.sf.jsqlparser.statement.select.Join;
+import net.sf.jsqlparser.statement.select.ParenthesedFromItem;
 import net.sf.jsqlparser.statement.select.Select;
 import net.sf.jsqlparser.statement.select.TableStatement;
 import net.sf.jsqlparser.statement.select.Values;
@@ -885,14 +888,18 @@ public final class StatementClassifier {
             case REPLACE -> add(out, ((Upsert) st).getTable());
             case UPDATE -> {
                 Update update = (Update) st;
-                add(out, update.getTable());
-                addJoins(out, update.getStartJoins());
-                addJoins(out, update.getJoins());
+                List<Table> named = new ArrayList<>();
+                boolean known = collect(update.getTable(), named) & collectJoins(update.getStartJoins(), named)
+                        & collectJoins(update.getJoins(), named);
+                named.forEach(t -> add(out, t));
+                if (!known) {
+                    addAll(out, all);
+                }
             }
             case DELETE -> {
                 Delete delete = (Delete) st;
-                if (delete.getTables() != null && !delete.getTables().isEmpty()) {
-                    delete.getTables().forEach(t -> add(out, t));
+                if (isMultiTableDelete(delete, tokens)) {
+                    deleteTargets(out, delete, all);
                 } else {
                     add(out, delete.getTable());
                 }
@@ -915,16 +922,94 @@ public final class StatementClassifier {
         return out;
     }
 
-    private static void addJoins(Set<TableRef> out, List<Join> joins) {
-        if (joins == null) {
-            return;
-        }
-        for (Join join : joins) {
-            FromItem item = join.getFromItem();
-            if (item instanceof Table table) {
-                add(out, table);
+    /** {@code DELETE a FROM ...} and {@code DELETE FROM a USING ...}, where {@code a} may be an alias. */
+    private static boolean isMultiTableDelete(Delete delete, List<Token> tokens) {
+        return (delete.getTables() != null && !delete.getTables().isEmpty())
+                || (delete.getUsingFromItemList() != null && !delete.getUsingFromItemList().isEmpty())
+                || (delete.getJoins() != null && !delete.getJoins().isEmpty())
+                || deletesUsing(tokens);
+    }
+
+    /** {@code DELETE FROM a USING ...}, not a {@code JOIN ... USING (col)} or a subquery's. */
+    private static boolean deletesUsing(List<Token> tokens) {
+        int depth = 0;
+        for (int i = 0; i + 1 < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            if (t.is(TokenType.LPAREN)) {
+                depth++;
+            } else if (t.is(TokenType.RPAREN)) {
+                depth--;
+            } else if (depth == 0 && t.isWord("USING") && !tokens.get(i + 1).is(TokenType.LPAREN)) {
+                return true;
             }
         }
+        return false;
+    }
+
+    /**
+     * The tables a multi-table DELETE deletes from. It names them by alias when they have one
+     * ({@code DELETE u FROM mysql.user u}), so each name is looked up in the FROM list. A name that is not
+     * found there, or a FROM list with something in it this does not know, makes every table a target:
+     * the checks on targets then see too many tables, never too few.
+     */
+    private static void deleteTargets(Set<TableRef> out, Delete delete, Set<TableRef> all) {
+        List<Table> from = new ArrayList<>();
+        boolean known = delete.getTables() != null && !delete.getTables().isEmpty()
+                && (delete.getUsingFromItemList() == null || delete.getUsingFromItemList().isEmpty())
+                && collect(delete.getTable(), from) && collectJoins(delete.getJoins(), from);
+        for (Table target : known ? delete.getTables() : List.<Table>of()) {
+            TableRef name = Names.parse(target.getFullyQualifiedName());
+            boolean found = false;
+            for (Table t : from) {
+                TableRef table = Names.parse(t.getFullyQualifiedName());
+                if (name != null && table != null && names(name, table, t.getAlias())) {
+                    out.add(table);
+                    found = true;
+                }
+            }
+            known &= found;
+        }
+        if (!known) {
+            addAll(out, all);
+            add(out, delete.getTable());
+        }
+    }
+
+    private static boolean names(TableRef name, TableRef table, Alias alias) {
+        if (alias != null) {
+            TableRef a = Names.parse(alias.getName().strip());
+            return a == null || a.name().equalsIgnoreCase(name.name());
+        }
+        return table.name().equalsIgnoreCase(name.name());
+    }
+
+    private static void addAll(Set<TableRef> out, Set<TableRef> all) {
+        if (all != null) {
+            out.addAll(all);
+        }
+    }
+
+    /** Adds the tables of a FROM item that a write could change; false when it holds something unknown. */
+    private static boolean collect(FromItem item, List<Table> out) {
+        if (item == null || item instanceof Select) {
+            return true; // a derived table cannot be changed
+        }
+        if (item instanceof Table table) {
+            out.add(table);
+            return true;
+        }
+        if (item instanceof ParenthesedFromItem group) {
+            return collect(group.getFromItem(), out) & collectJoins(group.getJoins(), out);
+        }
+        return false;
+    }
+
+    private static boolean collectJoins(List<Join> joins, List<Table> out) {
+        boolean known = true;
+        for (Join join : joins == null ? List.<Join>of() : joins) {
+            known &= collect(join.getFromItem(), out);
+        }
+        return known;
     }
 
     private static void add(Set<TableRef> out, Table table) {

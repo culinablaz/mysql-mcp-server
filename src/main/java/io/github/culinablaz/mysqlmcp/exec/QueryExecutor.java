@@ -174,7 +174,8 @@ public final class QueryExecutor {
         try (Connection connection = runtime.borrow()) {
             ServerDialect dialect = runtime.dialect();
             dialect.resetSession(connection, profile.limits(), false, runtime.policy().defaultSchema());
-            dialect.requireRollback(connection, runtime.policy().defaultSchema(), c);
+            dialect.requireRollback(connection, runtime.policy().defaultSchema(), c,
+                    profile.limits().queryTimeoutSeconds());
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
                 s.execute("START TRANSACTION");
@@ -203,6 +204,7 @@ public final class QueryExecutor {
                     if (affected > maxAffectedRows) {
                         s.execute("ROLLBACK");
                         finished = true;
+                        dialect.requireAllUndone(s);
                         return new WriteResult(affected, List.of(), false, dryRun, "Rolled back: the statement changed "
                                 + affected + " rows, more than the limit of " + maxAffectedRows + ". Narrow the WHERE "
                                 + "clause, or raise max_affected_rows (the connection allows up to "
@@ -212,12 +214,14 @@ public final class QueryExecutor {
                         ChangePreview shown = preview.after(affected, keys);
                         s.execute("ROLLBACK");
                         finished = true;
+                        dialect.requireAllUndone(s);
                         return new WriteResult(affected, keys, false, true, "Dry run: " + affected
                                 + (affected == 1 ? " row" : " rows") + " would change. Rolled back.", elapsedMs, shown);
                     }
                     if (expectedAffected >= 0 && affected != expectedAffected) {
                         s.execute("ROLLBACK");
                         finished = true;
+                        dialect.requireAllUndone(s);
                         return new WriteResult(affected, List.of(), false, false, "Rolled back: it now changes "
                                 + affected + (affected == 1 ? " row" : " rows") + ", but the user approved "
                                 + expectedAffected + ". The data changed in between, so nothing was changed. Run it "

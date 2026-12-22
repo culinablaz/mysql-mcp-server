@@ -70,8 +70,15 @@ public interface ServerDialect {
      *
      * @param defaultSchema the profile's default schema, for unqualified targets
      */
-    void requireRollback(Connection connection, String defaultSchema, Classification write)
+    void requireRollback(Connection connection, String defaultSchema, Classification write, int timeoutSeconds)
             throws SQLException, SqlRejectedException;
+
+    /**
+     * Called after a ROLLBACK on {@code s}: throws when the server says that part of the change stays (a trigger
+     * or procedure changed a table that cannot roll back), so that nobody is told nothing changed.
+     */
+    default void requireAllUndone(Statement s) throws SQLException {
+    }
 
     /**
      * Runs an INSERT, UPDATE, DELETE or similar inside the write's transaction and returns how many rows it

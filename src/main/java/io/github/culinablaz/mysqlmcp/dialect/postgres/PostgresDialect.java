@@ -227,24 +227,35 @@ final class PostgresDialect implements ServerDialect {
 
     /**
      * Every PostgreSQL table rolls back, but a foreign table's rows live in another server, which a ROLLBACK here
-     * may not reach. Writes to foreign tables are refused.
+     * may not reach. Writes to foreign tables are refused, also through a view or a partitioned table.
      */
     @Override
-    public void requireRollback(Connection connection, String defaultSchema, Classification write)
+    public void requireRollback(Connection connection, String defaultSchema, Classification write, int timeoutSeconds)
             throws SQLException, SqlRejectedException {
-        String sql = "SELECT c.relkind FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n "
-                + "ON n.oid = c.relnamespace WHERE n.nspname = ? AND c.relname = ?";
+        String sql = """
+                WITH RECURSIVE reached(oid) AS (
+                  SELECT c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+                  WHERE n.nspname = ? AND c.relname = ?
+                  UNION
+                  SELECT next.oid FROM reached r CROSS JOIN LATERAL (
+                    SELECT d.refobjid FROM pg_catalog.pg_rewrite w JOIN pg_catalog.pg_depend d ON d.objid = w.oid
+                    WHERE w.ev_class = r.oid AND d.classid = 'pg_catalog.pg_rewrite'::regclass
+                      AND d.refclassid = 'pg_catalog.pg_class'::regclass
+                    UNION ALL
+                    SELECT i.inhrelid FROM pg_catalog.pg_inherits i WHERE i.inhparent = r.oid) next(oid))
+                SELECT 1 FROM reached r JOIN pg_catalog.pg_class c ON c.oid = r.oid WHERE c.relkind = 'f' LIMIT 1""";
         for (TableRef target : write.targets()) {
             String schema = target.schemaOr(defaultSchema);
             if (schema == null) {
                 continue;
             }
             try (PreparedStatement ps = connection.prepareStatement(sql)) {
+                ps.setQueryTimeout(timeoutSeconds);
                 ps.setString(1, schema);
                 ps.setString(2, target.name());
                 try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next() && "f".equals(rs.getString(1))) {
-                        throw new SqlRejectedException("Table " + new TableRef(schema, target.name()) + " is a "
+                    if (rs.next()) {
+                        throw new SqlRejectedException("Table " + new TableRef(schema, target.name()) + " is or uses a "
                                 + "foreign table, whose rows a rollback here may not reach, so the affected-row limit "
                                 + "and dry_run cannot be enforced. This server does not write to such tables.");
                     }

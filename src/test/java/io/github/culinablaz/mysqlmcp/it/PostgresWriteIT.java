@@ -129,6 +129,8 @@ class PostgresWriteIT {
             }
             assertThat(text(tools.call("execute_write", "connection", "pg", "sql",
                     "UPDATE remote_customers SET name = 'x' WHERE id = 1"))).contains("foreign table");
+            assertThat(text(tools.call("execute_write", "connection", "pg", "sql",
+                    "UPDATE remote_view SET name = 'x' WHERE id = 1"))).contains("foreign table");
         }
         assertThat(count(server, "SELECT count(*) FROM work.w_refused")).isEqualTo(3);
         assertThat(count(server, "SELECT count(*) FROM public.customers")).isEqualTo(customers);

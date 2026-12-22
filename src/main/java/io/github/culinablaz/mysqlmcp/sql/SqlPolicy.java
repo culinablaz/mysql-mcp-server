@@ -3,6 +3,7 @@ package io.github.culinablaz.mysqlmcp.sql;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.IntStream;
 
 import io.github.culinablaz.mysqlmcp.config.AccessLevel;
 import io.github.culinablaz.mysqlmcp.config.ConnectionProfile;
@@ -127,7 +128,7 @@ public final class SqlPolicy {
                 if (stored == null) {
                     stored = storedFunctions.names();
                 }
-                if (!stored.contains(call.name())) {
+                if (!mayBeStored(call.name(), stored)) {
                     continue;
                 }
             }
@@ -136,6 +137,29 @@ public final class SqlPolicy {
                     + "be read, and what a stored function reads cannot be checked. Query the tables directly. "
                     + ONLY_THE_USER);
         }
+    }
+
+    /**
+     * Whether a bare call may run a stored function. MySQL and MariaDB ignore accents in routine names, so
+     * {@code gét_token(1)} runs {@code get_token}. No built-in function has a name outside ASCII, so such a
+     * call is always taken for a stored one; and an accented stored name matches whatever stands in its
+     * accented places.
+     */
+    private static boolean mayBeStored(String name, Set<String> stored) {
+        if (!isAscii(name) || stored.contains(name)) {
+            return true;
+        }
+        for (String s : stored) {
+            if (!isAscii(s) && s.length() == name.length() && IntStream.range(0, s.length())
+                    .allMatch(i -> s.charAt(i) == name.charAt(i) || s.charAt(i) >= 0x80)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAscii(String s) {
+        return s.chars().allMatch(c -> c < 0x80);
     }
 
     /** Masked columns show *** and may not be used in any way that reveals their values. */
@@ -206,6 +230,11 @@ public final class SqlPolicy {
                             + "available on connection '" + connection + "'. Use another name for the CTE.");
                 }
             }
+        }
+        if (restrictsReach() && engine.showsThroughSubquery(c)) {
+            throw new SqlRejectedException("SHOW with a subquery is not available on connection '" + connection
+                    + "': the subquery could read values the connection's settings hide. Use LIKE or a plain WHERE, "
+                    + "or query information_schema.");
         }
         if (!c.tablesKnown()) {
             if (!schemas.isEmpty() || !denyTableData.isEmpty()) {

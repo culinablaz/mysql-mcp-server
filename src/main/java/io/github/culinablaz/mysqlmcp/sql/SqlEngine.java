@@ -46,4 +46,12 @@ public interface SqlEngine {
      * (other sessions' SQL, lock data).
      */
     boolean mayShowValues(Classification c) throws SqlRejectedException;
+
+    /**
+     * Whether this is a SHOW with a subquery in it, which reads rows like any query and gives them away through
+     * which lines it lists. Only for databases whose SHOW takes a WHERE clause.
+     */
+    default boolean showsThroughSubquery(Classification c) throws SqlRejectedException {
+        return false;
+    }
 }

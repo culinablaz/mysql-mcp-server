@@ -305,6 +305,39 @@ class DataReachTest {
                 .isInstanceOf(SqlRejectedException.class).hasMessageContaining("connection 'masked'");
     }
 
+    /** A subquery in SHOW reads rows, and which lines come back (or an error) gives them away. */
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "SHOW TABLES WHERE (SELECT token FROM users LIMIT 1) LIKE 'a%'",
+        "SHOW TABLES WHERE extractvalue(1, concat(0x7e, (SELECT token FROM users LIMIT 1)))",
+        "SHOW TABLES WHERE (TABLE secrets LIMIT 1) > (1, 'a')",
+        "SHOW TABLES WHERE ((/* c */ TABLE secrets LIMIT 1)) > (1, 'a')",
+        "SHOW DATABASES WHERE 1 IN (WITH x AS (TABLE secrets) SELECT 1 FROM x)",
+        "SHOW COLUMNS FROM orders WHERE EXISTS (TABLE secrets)",
+        "SHOW INDEX FROM orders WHERE 1 = (VALUES ROW((TABLE secrets)))",
+        "SHOW VARIABLES WHERE (TABLE secrets LIMIT 1) > (1, 'a')",
+    })
+    void limitedReachRefusesSubqueriesInShow(String sql) throws Exception {
+        for (SqlPolicy limited : limitedWithFunctions()) {
+            assertThatThrownBy(() -> limited.check(sql, Tier.READ)).as(sql)
+                    .isInstanceOf(SqlRejectedException.class).hasMessageContaining("SHOW with a subquery");
+        }
+        SqlPolicy open = new SqlPolicy(engine, TestProfiles.builder("open").build());
+        assertThat(open.check(sql, Tier.READ)).isNotNull();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "SHOW CREATE TABLE orders",
+        "SHOW TABLE STATUS WHERE (Name = 'orders')",
+        "SHOW COLUMNS FROM orders WHERE Field IN ('id', 'total') AND (Type LIKE 'int%')",
+    })
+    void limitedReachKeepsShowWithAPlainWhere(String sql) throws Exception {
+        for (SqlPolicy limited : limitedWithFunctions()) {
+            assertThat(limited.check(sql, Tier.READ)).as(sql).isNotNull();
+        }
+    }
+
     // ---------------------------------------------------------------- stored functions
 
     /** Every profile that limits reach, with {@code secret_of} and {@code fmt_price} as the server's stored functions. */
@@ -315,7 +348,7 @@ class DataReachTest {
                         .denyTableData("secrets").build()),
                 new SqlPolicy(engine, TestProfiles.builder("masked").access(AccessLevel.DDL)
                         .maskColumns("*token*").build()));
-        limited.forEach(p -> p.storedFunctions(() -> Set.of("secret_of", "fmt_price")));
+        limited.forEach(p -> p.storedFunctions(() -> Set.of("secret_of", "fmt_price", "prix_été")));
         return limited;
     }
 
@@ -330,6 +363,10 @@ class DataReachTest {
         "SELECT secret_of(42)",
         "SELECT SECRET_OF (42)",
         "SELECT `secret_of`(42)",
+        // The servers ignore accents in routine names, in the call and in the stored name.
+        "SELECT sécret_of(42)",
+        "SELECT `SECRËT_OF`(42)",
+        "SELECT prix_ete(42)",
         "SELECT id FROM orders WHERE total > fmt_price(1)",
         "SELECT id FROM orders ORDER BY (SELECT secret_of(id))",
         "SELECT id FROM orders o JOIN customers c ON app.secret_of(o.id) = c.name",

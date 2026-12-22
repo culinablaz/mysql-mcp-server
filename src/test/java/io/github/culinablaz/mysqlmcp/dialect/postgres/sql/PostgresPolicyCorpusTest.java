@@ -397,7 +397,16 @@ class PostgresPolicyCorpusTest {
             "CREATE TABLE copy AS SELECT password FROM users",
             "SELECT * FROM users NATURAL JOIN other",
             "SELECT * FROM users ORDER BY 3",
-            "ALTER TABLE users ALTER COLUMN password TYPE int USING password::int"})
+            "ALTER TABLE users ALTER COLUMN password TYPE int USING password::int",
+            "SELECT joined_at, password FROM users",
+            "SELECT u.from, password FROM users u",
+            "SELECT straight_join, password FROM users",
+            "SELECT id, straight_join, password FROM users",
+            "SELECT (SELECT 1 FROM orders LIMIT 1), COALESCE('a', password) FROM users",
+            "TABLE users ORDER BY 3",
+            "SELECT id FROM users WHERE TRIM('x' FROM password) LIKE 'a%'",
+            "SELECT SUBSTRING(password FROM 1 FOR 3) FROM users",
+            "SELECT id FROM users ORDER BY id USING <, password"})
     void maskedColumnsAreNeverRead(String sql) {
         assertThatThrownBy(() -> {
             Classification c = masked.engine().classify(sql);

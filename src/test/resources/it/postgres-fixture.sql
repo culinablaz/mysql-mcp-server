@@ -29,3 +29,5 @@ CREATE EXTENSION postgres_fdw;
 CREATE SERVER elsewhere FOREIGN DATA WRAPPER postgres_fdw OPTIONS (dbname 'app');
 CREATE FOREIGN TABLE work.remote_customers (id int, name text) SERVER elsewhere OPTIONS (schema_name 'public', table_name 'customers');
 GRANT SELECT, INSERT, UPDATE, DELETE ON work.remote_customers TO builder;
+CREATE VIEW work.remote_view AS SELECT id, name FROM work.remote_customers;
+GRANT SELECT, INSERT, UPDATE, DELETE ON work.remote_view TO builder;
