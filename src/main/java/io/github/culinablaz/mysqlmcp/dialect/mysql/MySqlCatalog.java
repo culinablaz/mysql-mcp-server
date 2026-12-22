@@ -52,6 +52,21 @@ final class MySqlCatalog implements Catalog {
                 + "AND k.REFERENCED_TABLE_NAME IS NOT NULL ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION";
     }
 
+    /** Keys between tables of one database only. */
+    @Override
+    public String actingForeignKeys() {
+        return "SELECT k.TABLE_SCHEMA AS child_schema, k.TABLE_NAME AS child, k.CONSTRAINT_NAME AS name, "
+                + "k.COLUMN_NAME AS col, k.REFERENCED_TABLE_SCHEMA AS parent_schema, k.REFERENCED_TABLE_NAME AS parent, "
+                + "k.REFERENCED_COLUMN_NAME AS parent_col, r.DELETE_RULE AS on_delete, r.UPDATE_RULE AS on_update "
+                + "FROM information_schema.REFERENTIAL_CONSTRAINTS r JOIN information_schema.KEY_COLUMN_USAGE k "
+                + "ON k.CONSTRAINT_SCHEMA = r.CONSTRAINT_SCHEMA AND k.CONSTRAINT_NAME = r.CONSTRAINT_NAME "
+                + "AND k.TABLE_NAME = r.TABLE_NAME "
+                + "WHERE r.CONSTRAINT_SCHEMA = ? AND k.TABLE_SCHEMA = r.CONSTRAINT_SCHEMA "
+                + "AND k.REFERENCED_TABLE_SCHEMA = r.CONSTRAINT_SCHEMA "
+                + "AND (r.DELETE_RULE IN ('CASCADE', 'SET NULL') OR r.UPDATE_RULE IN ('CASCADE', 'SET NULL')) "
+                + "ORDER BY k.TABLE_NAME, k.CONSTRAINT_NAME, k.ORDINAL_POSITION";
+    }
+
     @Override
     public String uniqueKeyColumns() {
         return "SELECT INDEX_NAME, COLUMN_NAME, NULLABLE FROM information_schema.STATISTICS "

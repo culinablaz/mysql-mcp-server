@@ -73,6 +73,16 @@ public final class PostgresEngine implements SqlEngine {
     }
 
     @Override
+    public Set<String> setColumns(Classification write) {
+        return PostgresChangeShapes.setColumns(write);
+    }
+
+    @Override
+    public String nameKey(String name) {
+        return name;
+    }
+
+    @Override
     public Set<String> systemSchemas() {
         return SYSTEM_SCHEMAS;
     }

@@ -70,7 +70,7 @@ Every statement is read twice, and both readings must agree:
 | --- | --- |
 | `run_query` | `SELECT` (including `WITH ... SELECT`), `TABLE`, `VALUES`, `SHOW`, `DESCRIBE`, `EXPLAIN` of a query (and MariaDB's `ANALYZE` of one) |
 | `execute_write` | `INSERT`, `UPDATE`, `DELETE`, `REPLACE` (and `WITH ... UPDATE/DELETE`); `CALL` if the connection sets `allowCall` |
-| `execute_ddl` | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`RENAME` of tables, views and indexes; `DROP`, `TRUNCATE`, `ALTER ... DROP` and `CREATE OR REPLACE TABLE` need `allowDrop` |
+| `execute_ddl` | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`RENAME` of tables, views and indexes; `DROP`, `TRUNCATE`, `ALTER ... DROP`, `CREATE OR REPLACE TABLE` and `ALTER ... ENGINE` to an engine that can lose the rows (such as BLACKHOLE or MEMORY) need `allowDrop` |
 
 Always rejected: `SET`, `USE`, transaction control, `LOCK`/`UNLOCK TABLES`, `GRANT`/`REVOKE`, user
 management, `LOAD DATA`, `HANDLER`, `PREPARE`/`EXECUTE`, `DO`, `KILL`, `SELECT ... INTO`
@@ -85,6 +85,17 @@ privilege on its tables). If a trigger or a procedure changes a table that canno
 that this part was not undone. Writes run with `sql_safe_updates`, so an `UPDATE` or `DELETE` without a key condition is
 refused. That setting also refuses a key compared with a subquery (`WHERE id IN (SELECT ...)`); such a
 statement is run again with it off for that one statement, still under the affected-row limit.
+
+Rows that a foreign key deletes or changes in other tables (`ON DELETE CASCADE`, `SET NULL`, `ON UPDATE
+CASCADE`) are counted before the write runs. They count towards the affected-row limit, and the result and the
+approval request name the tables. The server looks at foreign keys within the same database that the account
+can see. It names a table without a count, and leaves it out of the limit, when the rows cannot be counted: a
+multi-table `DELETE`, `REPLACE`, tables that refer to each other in a circle, or a count that takes longer than
+5 seconds. Rows changed by triggers are not counted.
+
+Invisible characters that change the direction of text (such as U+202E) are refused outside string literals,
+because they can make a statement look like another one. Inside a string, the approval request shows them as
+`[U+202E]`.
 
 Anything the parser does not understand is rejected. JSqlParser does not cover all MySQL syntax, so
 some valid statements are refused (for example `SELECT HIGH_PRIORITY 1`); the known cases are listed
@@ -319,7 +330,9 @@ new list instead.
 ## PostgreSQL
 
 A `postgres` connection has the same tools, limits, data reach, masked columns, dry runs and approvals
-as a MySQL one. What differs:
+as a MySQL one. PostgreSQL support is a beta: its own reading of SQL is new, and it has not been tested against
+deliberate attempts to get around it. Give the connection an account with only the rights it needs, so that the
+database refuses whatever this server might miss. What differs:
 
 - **Its own reading of SQL.** A PostgreSQL lexer decides comments (nested `/* */`), quotes, `E''`
   escapes and dollar-quoted strings; `U&` strings, `$1` parameters and a `;` inside a statement are
@@ -335,6 +348,8 @@ as a MySQL one. What differs:
 - **Writes roll back.** Every table rolls back on PostgreSQL, so dry runs and the affected-row limit
   work everywhere except on foreign tables, whose rows live on another server: writes to those are
   refused, also through a view or a partitioned table. A dry run's preview finds rows again by primary key, as on MySQL.
+- **Rows behind foreign keys** are counted as on MySQL, in every schema of the database, and `SET DEFAULT`
+  counts too. A table the account cannot read is named without a number.
 - **Masked columns** follow the same rules, plus what PostgreSQL adds: a table name or alias used as a
   value (`to_jsonb(t)`, `t::text`, `t.to_jsonb`) and `t.*` inside an expression are the whole row, masked columns
   included, so they are refused; so is a table alias that renames columns (`FROM t AS x(a, b)`), and

@@ -216,7 +216,7 @@ final class MySqlDialect implements ServerDialect {
      * looked through to its tables; a target whose engine cannot be seen is refused too.
      */
     @Override
-    public void requireRollback(Connection connection, String defaultSchema, Classification c, int timeoutSeconds)
+    public Set<TableRef> requireRollback(Connection connection, String defaultSchema, Classification c, int timeoutSeconds)
             throws SQLException, SqlRejectedException {
         Set<TableRef> seen = new HashSet<>();
         for (TableRef target : c.targets()) {
@@ -227,6 +227,7 @@ final class MySqlDialect implements ServerDialect {
             boolean mayBeCte = target.schema() == null && c.cteNames().contains(target.name().toLowerCase(Locale.ROOT));
             requireTransactional(connection, new TableRef(schema, target.name()), null, mayBeCte, seen, timeoutSeconds);
         }
+        return seen;
     }
 
     /** @param view the view that led to {@code table}, or {@code null} when the statement names it */

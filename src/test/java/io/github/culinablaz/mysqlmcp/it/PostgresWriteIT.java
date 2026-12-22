@@ -332,6 +332,64 @@ class PostgresWriteIT {
     }
 
     /** A fresh {@code work.<name>} with three rows in groups 1, 1 and 2, owned by builder. */
+    /** As {@code WritePathIT.countsRowsBehindForeignKeys}, with a child in another schema and names in mixed case. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void countsRowsBehindForeignKeys(Server server) throws Exception {
+        try (Connection c = server.superuser(); Statement s = c.createStatement()) {
+            s.execute("DROP SCHEMA IF EXISTS cascades CASCADE");
+            s.execute("DROP TABLE IF EXISTS work.w_parent CASCADE");
+            s.execute("CREATE SCHEMA cascades");
+            s.execute("CREATE TABLE work.w_parent (id int PRIMARY KEY, code int NOT NULL UNIQUE, v int)");
+            s.execute("CREATE TABLE cascades.\"Child\" (id int PRIMARY KEY, a int REFERENCES work.w_parent ON DELETE CASCADE, "
+                    + "b int REFERENCES work.w_parent ON DELETE CASCADE)");
+            // Not the table above: PostgreSQL keeps the two names apart.
+            s.execute("CREATE TABLE cascades.child (id int PRIMARY KEY)");
+            s.execute("CREATE TABLE cascades.grandchild (id int, child int REFERENCES cascades.\"Child\" "
+                    + "ON DELETE CASCADE, day int) PARTITION BY RANGE (day)");
+            s.execute("CREATE TABLE cascades.grandchild_1 PARTITION OF cascades.grandchild FOR VALUES FROM (0) TO (10)");
+            s.execute("CREATE TABLE cascades.note (id int, code int DEFAULT 30 REFERENCES work.w_parent (code) "
+                    + "ON DELETE SET DEFAULT ON UPDATE CASCADE)");
+            s.execute("CREATE TABLE cascades.hidden (id int, code int REFERENCES work.w_parent (code) "
+                    + "ON DELETE SET NULL ON UPDATE CASCADE)");
+            s.execute("INSERT INTO work.w_parent VALUES (1, 10, 0), (2, 20, 0), (3, 30, 0)");
+            // Child 1 refers to parent 1 twice, and counts once.
+            s.execute("INSERT INTO cascades.\"Child\" VALUES (1, 1, 1), (2, 1, 2), (3, 2, NULL)");
+            s.execute("INSERT INTO cascades.grandchild VALUES (1, 1, 1), (2, 1, 1), (3, 2, 1), (4, 3, 1)");
+            s.execute("INSERT INTO cascades.note VALUES (1, 10), (2, 20)");
+            s.execute("INSERT INTO cascades.hidden VALUES (1, 10)");
+            s.execute("GRANT SELECT, UPDATE, DELETE ON work.w_parent TO builder");
+            s.execute("GRANT USAGE ON SCHEMA cascades TO builder");
+            s.execute("GRANT SELECT ON cascades.\"Child\", cascades.grandchild, cascades.note TO builder");
+        }
+        ProfileRuntime runtime = server.runtime(server.profile("pg", "builder", "builder_pw")
+                .access(AccessLevel.READ_WRITE).confirmChanges(false).schemas("work").build(), "builder_pw");
+        try (ToolHarness tools = new ToolHarness(runtime)) {
+            String delete = "DELETE FROM w_parent WHERE id = 1";
+            CallToolResult dryRun = tools.call("execute_write", "connection", "pg", "sql", delete, "dry_run", true);
+            assertThat(text(dryRun)).contains("deletes 2 rows in cascades.Child", "deletes 3 rows in cascades.grandchild",
+                    "changes 1 row in cascades.note", "may change rows in cascades.hidden")
+                    .doesNotContain("grandchild_1");
+            assertThat(structured(dryRun)).containsEntry("affectedRows", 1L);
+
+            // 1 + 2 + 3 + 1 rows: over a limit of 6, within one of 7. The table it cannot read stays out.
+            CallToolResult over = tools.call("execute_write", "connection", "pg", "sql", delete, "max_affected_rows", 6);
+            assertThat(text(over)).contains("changed 7 rows (6 of them through foreign keys)");
+            assertThat(count(server, "SELECT count(*) FROM cascades.\"Child\"")).isEqualTo(3);
+
+            assertThat(text(tools.call("execute_write", "connection", "pg", "sql",
+                    "UPDATE w_parent SET (v, code) = (1, 11) WHERE id = 1", "dry_run", true)))
+                    .contains("changes 1 row in cascades.note", "may change rows in cascades.hidden");
+            assertThat(text(tools.call("execute_write", "connection", "pg", "sql",
+                    "UPDATE w_parent SET v = 1 WHERE id = 1", "dry_run", true))).doesNotContain("foreign keys");
+
+            CallToolResult done = tools.call("execute_write", "connection", "pg", "sql", delete, "max_affected_rows", 7);
+            assertThat(structured(done)).as(text(done)).containsEntry("committed", true);
+            assertThat(count(server, "SELECT count(*) FROM cascades.\"Child\"")).isEqualTo(1);
+            assertThat(count(server, "SELECT count(*) FROM cascades.grandchild")).isEqualTo(1);
+        }
+    }
+
     private static void items(Server server, String name) throws SQLException {
         try (Connection c = server.superuser(); Statement s = c.createStatement()) {
             s.execute("DROP TABLE IF EXISTS work." + name);

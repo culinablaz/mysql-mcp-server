@@ -77,6 +77,33 @@ final class PostgresCatalog implements Catalog {
                 + "WHERE con.contype = 'f' AND n.nspname = ? AND c.relname = ? ORDER BY con.conname, k.pos";
     }
 
+    /**
+     * Keys across schemas count, and so do those a deleted row's own children set off. A partitioned table's key is
+     * listed once, not again for each partition that holds it.
+     */
+    @Override
+    public String actingForeignKeys() {
+        return "WITH RECURSIVE acting AS (SELECT con.* FROM pg_catalog.pg_constraint con WHERE con.contype = 'f' "
+                + "AND (con.confdeltype IN ('c', 'n', 'd') OR con.confupdtype IN ('c', 'n', 'd')) "
+                + "AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_constraint up WHERE up.oid = con.conparentid "
+                + "AND up.conrelid <> con.conrelid)), "
+                + "reached(oid) AS (SELECT c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n "
+                + "ON n.oid = c.relnamespace WHERE n.nspname = ? "
+                + "UNION SELECT a.conrelid FROM reached r JOIN acting a ON a.confrelid = r.oid) "
+                + "SELECT n.nspname AS child_schema, c.relname AS child, con.conname AS name, a.attname AS col, "
+                + "rn.nspname AS parent_schema, rc.relname AS parent, ra.attname AS parent_col, "
+                + action("con.confdeltype") + " AS on_delete, " + action("con.confupdtype") + " AS on_update "
+                + "FROM acting con JOIN reached ON reached.oid = con.confrelid "
+                + "JOIN pg_catalog.pg_class c ON c.oid = con.conrelid "
+                + "JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace "
+                + "JOIN pg_catalog.pg_class rc ON rc.oid = con.confrelid "
+                + "JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace "
+                + "CROSS JOIN LATERAL unnest(con.conkey, con.confkey) WITH ORDINALITY AS k(col, refcol, pos) "
+                + "JOIN pg_catalog.pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.col "
+                + "JOIN pg_catalog.pg_attribute ra ON ra.attrelid = con.confrelid AND ra.attnum = k.refcol "
+                + "ORDER BY n.nspname, c.relname, con.conname, k.pos";
+    }
+
     private static String action(String column) {
         return "CASE " + column + " WHEN 'r' THEN 'RESTRICT' WHEN 'c' THEN 'CASCADE' WHEN 'n' THEN 'SET NULL' "
                 + "WHEN 'd' THEN 'SET DEFAULT' ELSE 'NO ACTION' END";

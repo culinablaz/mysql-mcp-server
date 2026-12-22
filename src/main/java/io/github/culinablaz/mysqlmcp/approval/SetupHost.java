@@ -70,6 +70,12 @@ public interface SetupHost {
     record Change(String connection, String statementType, String sql, long affectedRows, Map<String, Object> preview,
             String previewText, String warning, String callKey, int runSeconds) {
 
+        /** Shows characters that reorder the text around them as {@code [U+202E]}, so nothing reads as what it is not. */
+        public Change {
+            sql = TextDirection.visible(sql);
+            previewText = TextDirection.visible(previewText);
+        }
+
         public Change(String connection, String statementType, String sql, long affectedRows, Map<String, Object> preview,
                 String previewText, String warning, String callKey) {
             this(connection, statementType, sql, affectedRows, preview, previewText, warning, callKey, 0);

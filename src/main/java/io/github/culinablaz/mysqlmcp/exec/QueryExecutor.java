@@ -8,6 +8,7 @@ import java.sql.SQLWarning;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,6 +23,7 @@ import io.github.culinablaz.mysqlmcp.sql.Classification;
 import io.github.culinablaz.mysqlmcp.sql.GlobPattern;
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
 import io.github.culinablaz.mysqlmcp.sql.StatementKind;
+import io.github.culinablaz.mysqlmcp.sql.TableRef;
 
 /**
  * Runs statements that already passed the policy, inside the transaction wrapper for their tier:
@@ -174,7 +176,7 @@ public final class QueryExecutor {
         try (Connection connection = runtime.borrow()) {
             ServerDialect dialect = runtime.dialect();
             dialect.resetSession(connection, profile.limits(), false, runtime.policy().defaultSchema());
-            dialect.requireRollback(connection, runtime.policy().defaultSchema(), c,
+            Set<TableRef> written = dialect.requireRollback(connection, runtime.policy().defaultSchema(), c,
                     profile.limits().queryTimeoutSeconds());
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
@@ -186,6 +188,10 @@ public final class QueryExecutor {
                     if (preview != null) {
                         preview.before();
                     }
+                    List<Cascades.Effect> cascades = Cascades.of(connection, profile, dialect.catalog(),
+                            runtime.policy(), c, written);
+                    long behindKeys = Cascades.rows(cascades);
+                    String also = cascades.isEmpty() ? "" : " " + Cascades.describe(cascades);
                     long start = System.nanoTime();
                     long affected;
                     List<String> keys = new ArrayList<>();
@@ -201,14 +207,15 @@ public final class QueryExecutor {
                         }
                     }
                     long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-                    if (affected > maxAffectedRows) {
+                    if (affected + behindKeys > maxAffectedRows) {
                         s.execute("ROLLBACK");
                         finished = true;
                         dialect.requireAllUndone(s);
                         return new WriteResult(affected, List.of(), false, dryRun, "Rolled back: the statement changed "
-                                + affected + " rows, more than the limit of " + maxAffectedRows + ". Narrow the WHERE "
+                                + (affected + behindKeys) + " rows" + (behindKeys == 0 ? "" : " (" + behindKeys
+                                + " of them through foreign keys)") + ", more than the limit of " + maxAffectedRows + ". Narrow the WHERE "
                                 + "clause, or raise max_affected_rows (the connection allows up to "
-                                + profile.limits().maxAffectedRows() + ").", elapsedMs);
+                                + profile.limits().maxAffectedRows() + ").", elapsedMs, null, cascades);
                     }
                     if (dryRun) {
                         ChangePreview shown = preview.after(affected, keys);
@@ -216,21 +223,23 @@ public final class QueryExecutor {
                         finished = true;
                         dialect.requireAllUndone(s);
                         return new WriteResult(affected, keys, false, true, "Dry run: " + affected
-                                + (affected == 1 ? " row" : " rows") + " would change. Rolled back.", elapsedMs, shown);
+                                + (affected == 1 ? " row" : " rows") + " would change. Rolled back." + also, elapsedMs, shown,
+                                cascades);
                     }
-                    if (expectedAffected >= 0 && affected != expectedAffected) {
+                    if (expectedAffected >= 0 && affected + behindKeys != expectedAffected) {
                         s.execute("ROLLBACK");
                         finished = true;
                         dialect.requireAllUndone(s);
                         return new WriteResult(affected, List.of(), false, false, "Rolled back: it now changes "
-                                + affected + (affected == 1 ? " row" : " rows") + ", but the user approved "
+                                + (affected + behindKeys) + (affected + behindKeys == 1 ? " row" : " rows")
+                                + ", but the user approved "
                                 + expectedAffected + ". The data changed in between, so nothing was changed. Run it "
                                 + "again to ask the user again.", elapsedMs);
                     }
                     s.execute("COMMIT");
                     finished = true;
                     return new WriteResult(affected, keys, true, false, "Committed: " + affected
-                            + (affected == 1 ? " row" : " rows") + " changed.", elapsedMs);
+                            + (affected == 1 ? " row" : " rows") + " changed." + also, elapsedMs, null, cascades);
                 } finally {
                     if (!finished) {
                         rollback(runtime, connection);

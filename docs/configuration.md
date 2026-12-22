@@ -105,7 +105,7 @@ connection and check its grants.
 | `database` | none | Default schema for unqualified table names. For `postgres`: the database to connect to (required) |
 | `user`, `password` | –, none | Account. `password` is a reference, see Secrets |
 | `access` | `read-only` | `read-only`, `read-write` or `ddl`; decides which tools accept the connection |
-| `allowDrop` | false | Allow `DROP`, `TRUNCATE` and `ALTER ... DROP` (needs `ddl`) |
+| `allowDrop` | false | Allow `DROP`, `TRUNCATE`, `ALTER ... DROP` and engine changes that can lose rows (needs `ddl`) |
 | `allowCall` | false | Allow `CALL` in `execute_write` (needs `read-write` or `ddl`) |
 | `confirmChanges` | true when writable | Ask before each write or schema change, with a before/after preview ([security.md](security.md#approving-changes)) |
 | `requireReadOnlyGrants` | false | Refuse a `read-only` connection whose account can write. Without it, such an account gets a warning in the log and on the setup page |
@@ -176,8 +176,8 @@ Do not give it `FILE`, `PROCESS`, `SUPER` or any write privilege.
 
 ## PostgreSQL
 
-PostgreSQL 15 and later works with `type: postgres`, with the same keys and tools as MySQL. What differs
-is in [security.md](security.md#postgresql). On the setup page, pick **PostgreSQL** in a connection's
+PostgreSQL 15 and later works with `type: postgres`, with the same keys and tools as MySQL. It is a beta: use
+a database account that has only the rights the agent needs, like the one below. What differs from MySQL is in [security.md](security.md#postgresql). On the setup page, pick **PostgreSQL** in a connection's
 first step; in the config file it looks like this:
 
 ```yaml

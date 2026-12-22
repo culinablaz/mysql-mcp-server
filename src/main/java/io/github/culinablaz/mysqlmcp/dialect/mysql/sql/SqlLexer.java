@@ -8,6 +8,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import io.github.culinablaz.mysqlmcp.sql.SqlRejectedException;
+import io.github.culinablaz.mysqlmcp.sql.token.HiddenCharacters;
 import io.github.culinablaz.mysqlmcp.sql.token.Token;
 import io.github.culinablaz.mysqlmcp.sql.token.TokenType;
 
@@ -52,12 +53,14 @@ public final class SqlLexer {
      * @param backslashEscapes whether a backslash escapes the next character inside string
      *     literals (MySQL's default; off under {@code NO_BACKSLASH_ESCAPES})
      * @throws SqlRejectedException for versioned comments, optimizer hints that do more than steer
-     *     the plan, unterminated quotes or comments, NUL or stray control characters, and unpaired
+     *     the plan, unterminated quotes or comments, text direction characters outside strings, NUL or stray control characters, and unpaired
      *     surrogates
      */
     public static List<Token> tokenize(String sql, boolean backslashEscapes) throws SqlRejectedException {
         checkCharacters(sql);
-        return new SqlLexer(sql, backslashEscapes).run();
+        List<Token> tokens = new SqlLexer(sql, backslashEscapes).run();
+        HiddenCharacters.check(sql, tokens);
+        return tokens;
     }
 
     private static void checkCharacters(String sql) throws SqlRejectedException {

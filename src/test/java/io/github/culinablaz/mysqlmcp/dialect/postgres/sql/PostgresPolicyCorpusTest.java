@@ -356,6 +356,25 @@ class PostgresPolicyCorpusTest {
         return engine.changeShape(writer.check(sql, c.kind().tier()));
     }
 
+    /** Text direction characters are data in a string, and only there. */
+    @Test
+    void textDirectionCharactersStayInStrings() throws Exception {
+        for (String sql : List.of("SELECT 1 /* \u202Eetad */", "SELECT \"a\u2066\" FROM t", "SELECT 1 -- \u200F")) {
+            assertThatThrownBy(() -> engine.classify(sql)).as(sql).isInstanceOf(SqlRejectedException.class)
+                    .hasMessageContaining("invisible character");
+        }
+        assertThat(engine.classify("SELECT '\u200Fabc', $$\u200F$$").kind()).isEqualTo(StatementKind.SELECT);
+    }
+
+    @Test
+    void namesTheColumnsAnUpdateSets() throws Exception {
+        assertThat(engine.setColumns(engine.classify(
+                "UPDATE t SET Id = 5, \"Name\" = CASE WHEN a = 1 THEN 'b' END WHERE q = 1")))
+                .containsExactlyInAnyOrder("id", "Name");
+        assertThat(engine.setColumns(engine.classify("UPDATE t SET (x, y) = (z, 2) WHERE q = 1")))
+                .containsExactlyInAnyOrder("x", "y");
+    }
+
     // ---------------------------------------------------------------- masked columns
 
     @ParameterizedTest

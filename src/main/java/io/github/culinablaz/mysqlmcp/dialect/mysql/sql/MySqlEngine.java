@@ -68,6 +68,11 @@ public final class MySqlEngine implements SqlEngine {
         return ChangeShapes.of(write);
     }
 
+    @Override
+    public Set<String> setColumns(Classification write) {
+        return ChangeShapes.setColumns(write);
+    }
+
     /**
      * Whether an UPDATE or DELETE has its own WHERE clause with a subquery in it, which
      * {@code sql_safe_updates} refuses even when the key is compared.
