@@ -400,6 +400,12 @@ public class StatementPolicyCorpusTest {
                 Arguments.of("CREATE OR REPLACE VIEW v AS SELECT a FROM t", "CREATE VIEW"),
                 Arguments.of("ALTER TABLE t ADD COLUMN b INT", "ALTER TABLE"),
                 Arguments.of("ALTER TABLE t ADD INDEX ib (b)", "ALTER TABLE"),
+                // engines that keep the rows, and columns called engine
+                Arguments.of("ALTER TABLE t ENGINE=InnoDB", "ALTER TABLE"),
+                Arguments.of("ALTER TABLE t ADD COLUMN engine VARCHAR(20)", "ALTER TABLE"),
+                Arguments.of("ALTER TABLE t ADD engine INT", "ALTER TABLE"),
+                Arguments.of("ALTER TABLE t CHANGE motor engine INT", "ALTER TABLE"),
+                Arguments.of("ALTER TABLE t MODIFY engine INT NOT NULL", "ALTER TABLE"),
                 Arguments.of("ALTER VIEW v AS SELECT b FROM t", "ALTER VIEW"),
                 Arguments.of("RENAME TABLE a TO b", "RENAME TABLE"));
     }
@@ -419,6 +425,13 @@ public class StatementPolicyCorpusTest {
                 Arguments.of("TRUNCATE t", "allowDrop"),
                 Arguments.of("ALTER TABLE t DROP COLUMN b", "allowDrop"),
                 Arguments.of("ALTER TABLE t TRUNCATE PARTITION p0", "allowDrop"),
+                Arguments.of("ALTER TABLE t ENGINE=BLACKHOLE", "allowDrop"),
+                Arguments.of("ALTER TABLE t engine blackhole", "allowDrop"),
+                Arguments.of("ALTER TABLE t ADD COLUMN b INT, ENGINE=MEMORY", "allowDrop"),
+                // characters that make the statement read as another one
+                Arguments.of("ALTER TABLE t /* \u202Eetad dda */ ADD COLUMN b INT", "U+202E"),
+                Arguments.of("ALTER TABLE t ADD COLUMN `b\u2066` INT", "U+2066"),
+                Arguments.of("ALTER TABLE t ADD COLUMN b INT -- \u200F", "U+200F"),
                 Arguments.of("CREATE OR REPLACE TABLE t (a INT)", "CREATE OR REPLACE drops the existing table"),
                 Arguments.of("DROP DATABASE app", "DROP DATABASE is not supported"),
                 Arguments.of("DROP SCHEMA app", "DROP SCHEMA is not supported"),

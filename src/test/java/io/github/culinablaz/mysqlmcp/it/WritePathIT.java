@@ -334,6 +334,65 @@ class WritePathIT {
         }
     }
 
+    /** Rows that go or change through foreign keys: counted, named, and part of the row limit. */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void countsRowsBehindForeignKeys(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("DROP TABLE IF EXISTS app.w_note, app.w_grandchild, app.w_child, app.w_parent, app.w_tree");
+            s.execute("CREATE TABLE app.w_parent (id INT PRIMARY KEY, code INT NOT NULL UNIQUE, v INT)");
+            s.execute("CREATE TABLE app.w_child (id INT PRIMARY KEY, a INT, b INT, "
+                    + "FOREIGN KEY (a) REFERENCES app.w_parent (id) ON DELETE CASCADE, "
+                    + "FOREIGN KEY (b) REFERENCES app.w_parent (id) ON DELETE CASCADE)");
+            s.execute("CREATE TABLE app.w_grandchild (id INT PRIMARY KEY, child INT, "
+                    + "FOREIGN KEY (child) REFERENCES app.w_child (id) ON DELETE CASCADE)");
+            s.execute("CREATE TABLE app.w_note (id INT PRIMARY KEY, code INT, "
+                    + "FOREIGN KEY (code) REFERENCES app.w_parent (code) ON DELETE SET NULL ON UPDATE CASCADE)");
+            s.execute("CREATE TABLE app.w_tree (id INT PRIMARY KEY, up INT, "
+                    + "FOREIGN KEY (up) REFERENCES app.w_tree (id) ON DELETE CASCADE)");
+            s.execute("INSERT INTO app.w_parent VALUES (1, 10, 0), (2, 20, 0), (3, 30, 0)");
+            // Child 1 refers to parent 1 twice, and counts once.
+            s.execute("INSERT INTO app.w_child VALUES (1, 1, 1), (2, 1, 2), (3, 2, NULL)");
+            s.execute("INSERT INTO app.w_grandchild VALUES (1, 1), (2, 1), (3, 2), (4, 3)");
+            s.execute("INSERT INTO app.w_note VALUES (1, 10), (2, 20)");
+            s.execute("INSERT INTO app.w_tree VALUES (1, NULL), (2, 1), (3, 2)");
+        }
+        try (ToolHarness tools = new ToolHarness(readWrite(server, 100))) {
+            String delete = "DELETE FROM w_parent WHERE id = 1";
+            CallToolResult dryRun = tools.call("execute_write", "connection", "rw", "sql", delete, "dry_run", true);
+            assertThat(text(dryRun)).contains("deletes 2 rows in app.w_child", "deletes 3 rows in app.w_grandchild",
+                    "changes 1 row in app.w_note");
+            assertThat(structured(dryRun)).containsEntry("affectedRows", 1L);
+
+            // 1 + 2 + 3 + 1 rows: over a limit of 6, within one of 7.
+            CallToolResult over = tools.call("execute_write", "connection", "rw", "sql", delete, "max_affected_rows", 6);
+            assertThat(text(over)).contains("changed 7 rows (6 of them through foreign keys)");
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_child")).isEqualTo(3);
+
+            // An update of the key others refer to, and one that leaves it alone.
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "UPDATE w_parent SET code = 11 WHERE id = 1", "dry_run", true)))
+                    .contains("changes 1 row in app.w_note");
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "UPDATE w_parent SET v = 1 WHERE id = 1", "dry_run", true))).doesNotContain("foreign keys");
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "DELETE FROM w_parent WHERE id = 3", "dry_run", true))).doesNotContain("foreign keys");
+
+            // Not counted, but named: a table that refers to itself, and a multi-table DELETE.
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "DELETE FROM w_tree WHERE id = 1", "dry_run", true))).contains("may delete rows in app.w_tree");
+            assertThat(text(tools.call("execute_write", "connection", "rw", "sql",
+                    "DELETE p FROM w_parent p JOIN w_note n ON n.code = p.code WHERE p.id = 1", "dry_run", true)))
+                    .contains("may delete rows in app.w_child");
+
+            CallToolResult done = tools.call("execute_write", "connection", "rw", "sql", delete, "max_affected_rows", 7);
+            assertThat(structured(done)).as(text(done)).containsEntry("committed", true);
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_child")).isEqualTo(1);
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_grandchild")).isEqualTo(1);
+            assertThat(count(server, "SELECT COUNT(*) FROM app.w_note WHERE code IS NULL")).isEqualTo(1);
+        }
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
     void lockWaitsFailFast(Server server) throws Exception {

@@ -184,7 +184,7 @@ public final class QueryExecutor {
         ConnectionProfile profile = runtime.profile();
         try (Connection connection = runtime.borrow()) {
             runtime.dialect().resetSession(connection, profile.limits(), false);
-            requireTransactionalTargets(connection, profile, c);
+            Set<TableRef> written = requireTransactionalTargets(connection, profile, c);
             try (Statement s = connection.createStatement()) {
                 prepare(s, profile.limits());
                 s.execute("START TRANSACTION");
@@ -194,6 +194,9 @@ public final class QueryExecutor {
                     if (preview != null) {
                         preview.before();
                     }
+                    List<Cascades.Effect> cascades = Cascades.of(connection, profile, c, written);
+                    long behindKeys = Cascades.rows(cascades);
+                    String also = cascades.isEmpty() ? "" : " " + Cascades.describe(cascades);
                     long start = System.nanoTime();
                     long affected;
                     List<String> keys = new ArrayList<>();
@@ -209,12 +212,12 @@ public final class QueryExecutor {
                         }
                     }
                     long elapsedMs = (System.nanoTime() - start) / 1_000_000;
-                    if (affected > maxAffectedRows) {
+                    if (affected + behindKeys > maxAffectedRows) {
                         s.execute("ROLLBACK");
                         finished = true;
                         requireAllUndone(s);
                         return new WriteResult(affected, List.of(), false, dryRun,
-                                overLimit(profile, affected, maxAffectedRows), elapsedMs);
+                                overLimit(profile, affected, behindKeys, maxAffectedRows), elapsedMs, null, cascades);
                     }
                     if (dryRun) {
                         ChangePreview shown = preview.after(affected, keys);
@@ -222,21 +225,23 @@ public final class QueryExecutor {
                         finished = true;
                         requireAllUndone(s);
                         return new WriteResult(affected, keys, false, true, "Dry run: " + affected
-                                + (affected == 1 ? " row" : " rows") + " would change. Rolled back.", elapsedMs, shown);
+                                + (affected == 1 ? " row" : " rows") + " would change. Rolled back." + also, elapsedMs, shown,
+                                cascades);
                     }
-                    if (expectedAffected >= 0 && affected != expectedAffected) {
+                    if (expectedAffected >= 0 && affected + behindKeys != expectedAffected) {
                         s.execute("ROLLBACK");
                         finished = true;
                         requireAllUndone(s);
                         return new WriteResult(affected, List.of(), false, false, "Rolled back: it now changes "
-                                + affected + (affected == 1 ? " row" : " rows") + ", but the user approved "
+                                + (affected + behindKeys) + (affected + behindKeys == 1 ? " row" : " rows")
+                                + ", but the user approved "
                                 + expectedAffected + ". The data changed in between, so nothing was changed. Run it "
                                 + "again to ask the user again.", elapsedMs);
                     }
                     s.execute("COMMIT");
                     finished = true;
                     return new WriteResult(affected, keys, true, false, "Committed: " + affected
-                            + (affected == 1 ? " row" : " rows") + " changed.", elapsedMs);
+                            + (affected == 1 ? " row" : " rows") + " changed." + also, elapsedMs, null, cascades);
                 } finally {
                     if (!finished) {
                         rollback(runtime, connection);
@@ -251,10 +256,12 @@ public final class QueryExecutor {
      * without saying so, agents split the change into batches that each fit. A lower limit the agent set for this
      * call is its own to raise.
      */
-    private static String overLimit(ConnectionProfile profile, long affected, int maxAffectedRows) {
+    private static String overLimit(ConnectionProfile profile, long affected, long behindKeys, int maxAffectedRows) {
         int allowed = profile.limits().maxAffectedRows();
-        String changed = "Rolled back: the statement changed " + affected + " rows, more than the limit of ";
-        if (affected <= allowed) {
+        String changed = "Rolled back: the statement changed " + (affected + behindKeys) + " rows"
+                + (behindKeys == 0 ? "" : " (" + behindKeys + " of them through foreign keys)")
+                + ", more than the limit of ";
+        if (affected + behindKeys <= allowed) {
             return changed + maxAffectedRows + " set for this call. If it should change that many, raise "
                     + "max_affected_rows (the connection allows up to " + allowed + "); if not, correct the WHERE clause.";
         }
@@ -309,8 +316,10 @@ public final class QueryExecutor {
      * Writes and dry runs depend on ROLLBACK, which non-transactional engines such as MyISAM
      * ignore. Refuse those targets instead of reporting a rollback that did not happen. A view is
      * looked through to its tables; a target whose engine cannot be seen is refused too.
+     *
+     * @return the targets, with the tables behind views
      */
-    private static void requireTransactionalTargets(Connection connection, ConnectionProfile profile, Classification c)
+    private static Set<TableRef> requireTransactionalTargets(Connection connection, ConnectionProfile profile, Classification c)
             throws SQLException, SqlRejectedException {
         Set<TableRef> seen = new HashSet<>();
         for (TableRef target : c.targets()) {
@@ -321,6 +330,7 @@ public final class QueryExecutor {
             boolean mayBeCte = target.schema() == null && c.cteNames().contains(target.name().toLowerCase(Locale.ROOT));
             requireTransactional(connection, profile, new TableRef(schema, target.name()), null, mayBeCte, seen);
         }
+        return seen;
     }
 
     /** @param view the view that led to {@code table}, or {@code null} when the statement names it */

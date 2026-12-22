@@ -1,6 +1,8 @@
 package io.github.culinablaz.mysqlmcp.dialect.mysql.sql;
 
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 
 
@@ -80,6 +82,38 @@ public record ChangeShape(Kind kind, TableRef target, String rowsSql) {
             }
         }
         return false;
+    }
+
+    /** The columns an UPDATE sets, in lower case and without their table. */
+    public static Set<String> setColumns(Classification c) {
+        List<Token> tokens;
+        try {
+            tokens = SqlLexer.tokenize(c.sql(), true);
+        } catch (SqlRejectedException e) {
+            return Set.of();
+        }
+        int verb = firstAtDepthZero(tokens, 0, Set.of("UPDATE"));
+        int set = verb < 0 ? -1 : firstAtDepthZero(tokens, verb + 1, Set.of("SET"));
+        Set<String> out = new HashSet<>();
+        int depth = 0;
+        boolean target = true;
+        for (int i = set + 1; set >= 0 && i < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            if (t.is(TokenType.LPAREN)) {
+                depth++;
+            } else if (t.is(TokenType.RPAREN)) {
+                depth--;
+            } else if (depth == 0 && t.is(TokenType.COMMA)) {
+                target = true;
+            } else if (depth == 0 && target && t.isOperator("=")) {
+                out.add(TableRef.unquote(tokens.get(i - 1)).toLowerCase(Locale.ROOT));
+                target = false;
+            } else if (depth == 0 && t.is(TokenType.WORD) && TAIL_START.contains(t.upper())
+                    && !tokens.get(i - 1).is(TokenType.DOT)) {
+                break;
+            }
+        }
+        return out;
     }
 
     private static ChangeShape update(String sql, List<Token> tokens, int verb, String prefix, TableRef target) {

@@ -70,7 +70,7 @@ Every statement is read twice, and both readings must agree:
 | --- | --- |
 | `run_query` | `SELECT` (including `WITH ... SELECT`), `TABLE`, `VALUES`, `SHOW`, `DESCRIBE`, `EXPLAIN` of a query (and MariaDB's `ANALYZE` of one) |
 | `execute_write` | `INSERT`, `UPDATE`, `DELETE`, `REPLACE` (and `WITH ... UPDATE/DELETE`); `CALL` if the connection sets `allowCall` |
-| `execute_ddl` | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`RENAME` of tables, views and indexes; `DROP`, `TRUNCATE`, `ALTER ... DROP` and `CREATE OR REPLACE TABLE` need `allowDrop` |
+| `execute_ddl` | `CREATE`/`ALTER`/`DROP`/`TRUNCATE`/`RENAME` of tables, views and indexes; `DROP`, `TRUNCATE`, `ALTER ... DROP`, `CREATE OR REPLACE TABLE` and `ALTER ... ENGINE` to an engine that can lose the rows (such as BLACKHOLE or MEMORY) need `allowDrop` |
 
 Always rejected: `SET`, `USE`, transaction control, `LOCK`/`UNLOCK TABLES`, `GRANT`/`REVOKE`, user
 management, `LOAD DATA`, `HANDLER`, `PREPARE`/`EXECUTE`, `DO`, `KILL`, `SELECT ... INTO`
@@ -87,6 +87,17 @@ refused. That setting also refuses a key compared with a subquery (`WHERE id IN 
 statement is run again with it off for that one statement, still under the affected-row limit. A write
 over the limit is rolled back, and the agent is told to ask you rather than split it. The limit counts
 each write on its own, so on a connection with `confirmChanges: false` it does not cap several in a row.
+
+Rows that a foreign key deletes or changes in other tables (`ON DELETE CASCADE`, `SET NULL`, `ON UPDATE
+CASCADE`) are counted before the write runs. They count towards the affected-row limit, and the result and the
+approval request name the tables. The server looks at foreign keys within the same database that the account
+can see. It names a table without a count, and leaves it out of the limit, when the rows cannot be counted: a
+multi-table `DELETE`, `REPLACE`, tables that refer to each other in a circle, or a count that takes longer than
+5 seconds. Rows changed by triggers are not counted.
+
+Invisible characters that change the direction of text (such as U+202E) are refused outside string literals,
+because they can make a statement look like another one. Inside a string, the approval request shows them as
+`[U+202E]`.
 
 Anything the parser does not understand is rejected. JSqlParser does not cover all MySQL syntax, so
 some valid statements are refused (for example `SELECT HIGH_PRIORITY 1`); the known cases are listed

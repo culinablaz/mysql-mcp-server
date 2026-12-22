@@ -5,6 +5,15 @@ does, it says so here.
 
 ## Unreleased
 
+### Security
+
+- Rows deleted or changed in other tables through foreign keys (`ON DELETE CASCADE` and the like) now count
+  towards the affected-row limit, and the result and the approval request name them. Before, a delete that took
+  900 child rows with it reported one row.
+- `ALTER TABLE ... ENGINE=` to an engine that can lose the rows, such as BLACKHOLE or MEMORY, needs `allowDrop`.
+- Invisible characters that change the direction of text are refused outside string literals, and written out in
+  the approval request, so a statement cannot look like another one.
+
 ### Changed
 
 - When a write changes more rows than the connection's `maxAffectedRows`, the agent is now told to ask
