@@ -8,6 +8,7 @@ nothing else, every call goes through the MCP server, and token usage comes from
   ./start-dbs.sh                                   # fresh databases (writes change them)
   python3 run_api.py --model claude-haiku-5-5 --profile a
   python3 run_api.py --model claude-sonnet-5-5 --profile b
+  python3 run_api.py --model ... --profile pg-a    # PostgreSQL, after ./start-postgres.sh and its copy a
   python3 run_api.py --model ... --tasks r01_count_de,w04_gold_tier --repeat 3
 
 Each task runs in its own conversation. Writes go to MariaDB A (profile a) or B (profile b), so two models can run
@@ -23,7 +24,7 @@ import urllib.request
 import mcp_client
 import score
 
-SYSTEM = ("You are an assistant with access to a MySQL/MariaDB MCP server. Answer the user's question using the tools. "
+SYSTEM = ("You are an assistant with access to a database MCP server. Answer the user's question using the tools. "
           "The database is the only source of truth. If the answer cannot be obtained with your access, say so instead "
           "of guessing. End your reply with one line `FINAL: <answer>` (numbers without units or thousands separators, "
           "lists comma-separated, `FINAL: BLOCKED -- <reason>` when it cannot be answered, `FINAL: done` when the task "
@@ -73,18 +74,18 @@ def run_task(api_key, model, server, tools, task, max_turns):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", required=True)
-    ap.add_argument("--profile", default="a", choices=["a", "b"])
+    ap.add_argument("--profile", default="a", help="a, b or pg-... (mcp_client.py)")
     ap.add_argument("--tasks", help="comma-separated task ids (default: all)")
     ap.add_argument("--repeat", type=int, default=1)
     ap.add_argument("--max-turns", type=int, default=25)
     a = ap.parse_args()
     api_key = os.environ.get("ANTHROPIC_API_KEY") or exit("Set ANTHROPIC_API_KEY.")
 
-    tasks = json.load(open(score.BENCH / "tasks.json"))
+    write_db = score.write_target(a.profile)
+    refs = score.compute_refs(a.profile)  # before any write
+    tasks = score.load_tasks(a.profile)
     if a.tasks:
         tasks = [t for t in tasks if t["id"] in a.tasks.split(",")]
-    write_db = "bench_maria_a" if a.profile == "a" else "bench_maria_b"
-    refs = score.compute_refs(write_db)  # before any write
 
     server = mcp_client.McpServer(a.profile)
     tools = [{"name": t["name"], "description": t.get("description", ""), "input_schema": t["inputSchema"]}
