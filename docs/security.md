@@ -388,7 +388,7 @@ still answer questions about the account and the server, for example `SHOW GRANT
 On MariaDB, `SHOW GRANTS` also returns the account's password hash. The hash is not the password, but a
 weak password can be guessed from it, so give the account a long, random one.
 
-That keeps the credentials out of the model's context. It does not stop an agent that can run shell
+This keeps the password itself out of the model's context. It does not stop an agent that can run shell
 commands or read files as you: such an agent can read `config.yaml` and the password files, or run
 the same `cmd:` command the server runs, and approval in the browser is no boundary against it. What
 helps:
