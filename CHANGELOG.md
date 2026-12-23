@@ -3,11 +3,11 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
-## Unreleased
+## 0.9.0 - 2026-12-23
 
 ### Added
 
-- PostgreSQL support is no longer a beta. It is tested on versions 15 to 19.
+- PostgreSQL support is no longer a beta. It is tested on versions 15 and 19.
 - On PostgreSQL, `SHOW app.tenant`, `SHOW TIME ZONE` and strings with Unicode escapes (`U&'...'`) now work.
 
 ### Changed
