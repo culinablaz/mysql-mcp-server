@@ -1,0 +1,26 @@
+name: macOS
+
+# Installs the macOS bundle with Homebrew. bundles.yml and release.yml call this after building the bundles.
+# GitHub sometimes has no Mac free and gives up after 15 minutes, so a release does not wait for this check:
+# bundles.yml checks the same formula on Linux before anything is published.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  homebrew:
+    name: Homebrew installs it with no dependencies
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: bundles
+          path: dist
+
+      - run: src/bundle/homebrew/check.sh dist
