@@ -35,7 +35,7 @@ public class ClientSetupTest {
 
     /** The rules {@link ClientSetup#add} writes for Claude Code's read tools. */
     public static List<String> claudeReadRules() {
-        return ClientSetup.CLAUDE_ALLOWED.stream().map(t -> "mcp__safer-sql__" + t).toList();
+        return ClientSetup.CLAUDE_ALLOWED.stream().map(t -> "mcp__safer-sql-mcp__" + t).toList();
     }
 
     @TempDir
@@ -83,8 +83,8 @@ public class ClientSetupTest {
 
         Map<?, ?> written = json(file);
         Map<?, ?> servers = (Map<?, ?>) written.get("mcpServers");
-        assertThat(servers.keySet()).map(String::valueOf).containsExactly("other", "safer-sql");
-        assertThat(servers.get("safer-sql")).isEqualTo(Map.of("command", JAVA, "args", setup().args()));
+        assertThat(servers.keySet()).map(String::valueOf).containsExactly("other", "safer-sql-mcp");
+        assertThat(servers.get("safer-sql-mcp")).isEqualTo(Map.of("command", JAVA, "args", setup().args()));
         assertThat(written.get("keep")).isEqualTo(1);
         assertThat(file.resolveSibling("mcp.json.bak")).exists();
         assertThat(setup().state("cursor")).isEqualTo("added");
@@ -109,7 +109,7 @@ public class ClientSetupTest {
     void anotherServerOfTheSameNameIsReplacedOnlyWhenAsked() throws IOException {
         Path file = home.resolve(".cursor/mcp.json");
         Files.createDirectories(file.getParent());
-        Files.writeString(file, "{\"mcpServers\": {\"safer-sql\": {\"command\": \"npx\", \"args\": [\"some-mysql-mcp\"]}}}");
+        Files.writeString(file, "{\"mcpServers\": {\"safer-sql-mcp\": {\"command\": \"npx\", \"args\": [\"some-mysql-mcp\"]}}}");
 
         assertThat(setup().state("cursor")).isEqualTo("other");
         assertThatThrownBy(() -> setup().add("cursor", false, true, null)).hasMessageContaining("different server");
@@ -124,7 +124,7 @@ public class ClientSetupTest {
     void anOlderEntryOfThisServerIsOutdated() throws IOException {
         Path file = home.resolve(".cursor/mcp.json");
         Files.createDirectories(file.getParent());
-        Files.writeString(file, "{\"mcpServers\": {\"safer-sql\": {\"command\": \"java\", "
+        Files.writeString(file, "{\"mcpServers\": {\"safer-sql-mcp\": {\"command\": \"java\", "
                 + "\"args\": [\"-jar\", \"/old/safer-sql-mcp-0.1.jar\"]}}}");
 
         assertThat(setup().state("cursor")).isEqualTo("outdated");
@@ -146,7 +146,7 @@ public class ClientSetupTest {
             assertThat(setup().state(editor)).isEqualTo("added");
         }
         assertThat(((Map<?, ?>) json(cursor).get("mcpServers")).keySet()).map(String::valueOf)
-                .containsExactly("other", "safer-sql");
+                .containsExactly("other", "safer-sql-mcp");
         assertThat(Files.readString(codex)).contains("[mcp_servers.other]", "[later]\nkeep = true")
                 .doesNotContain("mcp_servers.mysql", "mysql-mcp-server").endsWith(setup().tomlEntry());
     }
@@ -183,7 +183,7 @@ public class ClientSetupTest {
                 "[mcp_servers.mysql]\ncommand = \"/usr/local/bin/mysql-mcp-server\"\nargs = []\n");
         assertThat(setup().state("codex")).isEqualTo("none");
         setup().add("codex", false, true, null);
-        assertThat(Files.readString(codex)).contains("[mcp_servers.mysql]\ncommand", "[mcp_servers.safer-sql]");
+        assertThat(Files.readString(codex)).contains("[mcp_servers.mysql]\ncommand", "[mcp_servers.safer-sql-mcp]");
     }
 
     @Test
@@ -205,27 +205,19 @@ public class ClientSetupTest {
 
         assertThat(commands.get(commands.size() - 1))
                 .containsExactly(claude.toString(), "mcp", "remove", "-s", "user", "mysql");
-        assertThat(Files.readString(settings)).contains("Bash(ls)", "mcp__safer-sql__run_query")
+        assertThat(Files.readString(settings)).contains("Bash(ls)", "mcp__safer-sql-mcp__run_query")
                 .doesNotContain("mcp__mysql__");
     }
 
+    /** The table's own header names the server too, which says nothing about what it runs. */
     @Test
-    void theNewPasswordFolderIsProtectedBeforeTheMoveWhereTheOldOneWas() throws IOException {
-        Path old = home.resolve(".config/mysql-mcp-server");
-        Path now = home.resolve(".config/safer-sql-mcp");
-        ClientSetup.protectMovedPasswords(host(home), old, now);
-        assertThat(home.resolve(".claude/settings.json")).doesNotExist();
+    void anotherCodexServerOfTheSameNameIsNotTakenForAnOlderInstall() throws IOException {
+        write(".codex/config.toml", "[mcp_servers.safer-sql-mcp]\ncommand = \"npx\"\nargs = [\"x\"]\n\n"
+                + "[mcp_servers.safer-sql-mcp.env]\nX = \"1\"\n");
+        assertThat(setup().state("codex")).isEqualTo("other");
 
-        Path settings = write(".claude/settings.json", "{\"permissions\": {\"deny\": [\"Read(x)\"]}}");
-        ClientSetup.protectMovedPasswords(host(home), old, now);
-        assertThat(Files.readString(settings)).doesNotContain("safer-sql-mcp");
-
-        write(".claude/settings.json", "{\"permissions\": {\"deny\": [\"Read(~/.config/mysql-mcp-server/secrets/**)\", \"Read(x)\"]}}");
-        for (int i = 0; i < 2; i++) {
-            ClientSetup.protectMovedPasswords(host(home), old, now);
-            assertThat(strings(((Map<?, ?>) json(settings).get("permissions")).get("deny"))).containsExactly(
-                    "Read(~/.config/mysql-mcp-server/secrets/**)", "Read(~/.config/safer-sql-mcp/secrets/**)", "Read(x)");
-        }
+        write(".codex/config.toml", "[mcp_servers.safer-sql-mcp]\ncommand = \"/old/bin/safer-sql-mcp\"\nargs = []\n");
+        assertThat(setup().state("codex")).isEqualTo("outdated");
     }
 
     private Path write(String file, String text) throws IOException {
@@ -244,7 +236,7 @@ public class ClientSetupTest {
         assertThat(launcher.state("cursor")).isEqualTo("outdated");
 
         launcher.add("cursor", false, true, null);
-        Map<?, ?> entry = (Map<?, ?>) ((Map<?, ?>) json(file).get("mcpServers")).get("safer-sql");
+        Map<?, ?> entry = (Map<?, ?>) ((Map<?, ?>) json(file).get("mcpServers")).get("safer-sql-mcp");
         assertThat(entry.get("command")).isEqualTo(brew);
         assertThat(strings(entry.get("args"))).containsExactly("serve", "--config", config.toString());
         assertThat(launcher.state("cursor")).isEqualTo("added");
@@ -291,7 +283,7 @@ public class ClientSetupTest {
                 .add("vscode", false, true, null);
 
         Map<?, ?> servers = (Map<?, ?>) json(dir.resolve("xdg/Code/User/mcp.json")).get("servers");
-        assertThat(((Map<?, ?>) servers.get("safer-sql")).get("type")).isEqualTo("stdio");
+        assertThat(((Map<?, ?>) servers.get("safer-sql-mcp")).get("type")).isEqualTo("stdio");
 
         setup(Os.MAC, Map.of(), n -> null).add("vscode", false, true, null);
         assertThat(home.resolve("Library/Application Support/Code/User/mcp.json")).exists();
@@ -299,7 +291,7 @@ public class ClientSetupTest {
         setup(Os.WINDOWS, Map.of("APPDATA", dir.resolve("roaming").toString()), n -> null)
                 .add("claude-desktop", false, true, null);
         assertThat(json(dir.resolve("roaming/Claude/claude_desktop_config.json")).get("mcpServers").toString())
-                .contains("safer-sql={");
+                .contains("safer-sql-mcp={");
     }
 
     @Test
@@ -307,7 +299,7 @@ public class ClientSetupTest {
         setup(Os.LINUX, Map.of("COPILOT_HOME", dir.resolve("cp").toString()), n -> null)
                 .add("copilot-cli", false, true, null);
 
-        Map<?, ?> entry = (Map<?, ?>) ((Map<?, ?>) json(dir.resolve("cp/mcp-config.json")).get("mcpServers")).get("safer-sql");
+        Map<?, ?> entry = (Map<?, ?>) ((Map<?, ?>) json(dir.resolve("cp/mcp-config.json")).get("mcpServers")).get("safer-sql-mcp");
         assertThat(entry.get("type")).isEqualTo("local");
         assertThat(entry.get("tools")).isEqualTo(List.of("*"));
         assertThat(entry.get("command")).isEqualTo(JAVA);
@@ -329,7 +321,7 @@ public class ClientSetupTest {
 
         // Updating replaces only our table and its sub-tables.
         Files.writeString(file, after.replace(JAR, "/old/safer-sql-mcp.jar")
-                + "\n[mcp_servers.safer-sql.env]\nX = \"1\"\n\n[later]\nkeep = true\n");
+                + "\n[mcp_servers.safer-sql-mcp.env]\nX = \"1\"\n\n[later]\nkeep = true\n");
         assertThat(setup().state("codex")).isEqualTo("outdated");
         setup().add("codex", false, true, null);
         String updated = Files.readString(file);
@@ -337,14 +329,14 @@ public class ClientSetupTest {
                 .doesNotContain("/old/").doesNotContain("X = \"1\"").endsWith(setup().tomlEntry());
 
         setup().remove("codex", null);
-        assertThat(Files.readString(file)).doesNotContain("mcp_servers.safer-sql").contains("[later]");
+        assertThat(Files.readString(file)).doesNotContain("mcp_servers.safer-sql-mcp").contains("[later]");
     }
 
     @Test
     void codexFormsThatCannotBeEditedSafelyAreRefused() throws IOException {
         Path file = home.resolve(".codex/config.toml");
         Files.createDirectories(file.getParent());
-        for (String text : List.of("mcp_servers.safer-sql.command = \"x\"\n",
+        for (String text : List.of("mcp_servers.safer-sql-mcp.command = \"x\"\n",
                 "mcp_servers = { mysql = { command = \"x\" } }\n",
                 "[mcp_servers]\nmysql = { command = \"x\" }\n")) {
             Files.writeString(file, text);
@@ -372,22 +364,22 @@ public class ClientSetupTest {
 
         setup.add("claude-code", false, true, secrets);
 
-        List<String> add = new ArrayList<>(List.of(claude.toString(), "mcp", "add", "-s", "user", "safer-sql", "--", JAVA));
+        List<String> add = new ArrayList<>(List.of(claude.toString(), "mcp", "add", "-s", "user", "safer-sql-mcp", "--", JAVA));
         add.addAll(setup.args());
-        assertThat(commands).containsExactly(List.of(claude.toString(), "mcp", "remove", "-s", "user", "safer-sql"), add);
+        assertThat(commands).containsExactly(List.of(claude.toString(), "mcp", "remove", "-s", "user", "safer-sql-mcp"), add);
         assertThat(stdins).containsOnlyNulls();
 
         Map<?, ?> written = json(settings);
         Map<?, ?> perms = (Map<?, ?>) written.get("permissions");
         assertThat(written.get("theme")).isEqualTo("dark");
-        assertThat(strings(perms.get("allow"))).contains("Bash(ls)", "mcp__safer-sql__run_query", "mcp__safer-sql__propose_connection")
-                .doesNotContain("mcp__safer-sql__execute_write", "mcp__safer-sql__execute_ddl");
+        assertThat(strings(perms.get("allow"))).contains("Bash(ls)", "mcp__safer-sql-mcp__run_query", "mcp__safer-sql-mcp__propose_connection")
+                .doesNotContain("mcp__safer-sql-mcp__execute_write", "mcp__safer-sql-mcp__execute_ddl");
         assertThat(strings(perms.get("deny"))).containsExactly("Read(~/.config/safer-sql-mcp/secrets/**)");
 
         // Adding twice does not repeat the rules; removing takes out only ours.
         setup.add("claude-code", false, true, secrets);
         assertThat(strings(((Map<?, ?>) json(settings).get("permissions")).get("deny"))).hasSize(1);
-        Files.writeString(home.resolve(".claude.json"), "{\"mcpServers\": {\"safer-sql\": {\"type\": \"stdio\", \"command\": \""
+        Files.writeString(home.resolve(".claude.json"), "{\"mcpServers\": {\"safer-sql-mcp\": {\"type\": \"stdio\", \"command\": \""
                 + JAVA + "\", \"args\": " + JsonMapper.builder().build().writeValueAsString(setup.args()) + ", \"env\": {}}}}");
         assertThat(setup.state("claude-code")).isEqualTo("added");
         setup.remove("claude-code", secrets);
@@ -395,7 +387,7 @@ public class ClientSetupTest {
         assertThat(strings(perms.get("allow"))).containsExactly("Bash(ls)");
         assertThat(perms.containsKey("deny")).isFalse();
         assertThat(json(settings).get("theme")).isEqualTo("dark");
-        assertThat(commands.get(commands.size() - 1)).containsExactly(claude.toString(), "mcp", "remove", "-s", "user", "safer-sql");
+        assertThat(commands.get(commands.size() - 1)).containsExactly(claude.toString(), "mcp", "remove", "-s", "user", "safer-sql-mcp");
     }
 
     @Test
@@ -407,12 +399,12 @@ public class ClientSetupTest {
 
         assertThat(setup.allowWriteTools(true)).isTrue();
         assertThat(strings(((Map<?, ?>) json(settings).get("permissions")).get("allow")))
-                .contains("mcp__safer-sql__run_query", "mcp__safer-sql__execute_write", "mcp__safer-sql__execute_ddl");
+                .contains("mcp__safer-sql-mcp__run_query", "mcp__safer-sql-mcp__execute_write", "mcp__safer-sql-mcp__execute_ddl");
         assertThat(setup.allowWriteTools(true)).as("already so").isFalse();
 
         assertThat(setup.allowWriteTools(false)).isTrue();
         assertThat(strings(((Map<?, ?>) json(settings).get("permissions")).get("allow")))
-                .contains("mcp__safer-sql__run_query").doesNotContain("mcp__safer-sql__execute_write", "mcp__safer-sql__execute_ddl");
+                .contains("mcp__safer-sql-mcp__run_query").doesNotContain("mcp__safer-sql-mcp__execute_write", "mcp__safer-sql-mcp__execute_ddl");
 
         // Removing the server takes them out with the read tools.
         setup.allowWriteTools(true);
@@ -445,7 +437,7 @@ public class ClientSetupTest {
         Map<?, ?> row = ((List<?>) setup.describe().get("clients")).stream().map(Map.class::cast)
                 .filter(r -> r.get("id").equals("claude-code")).findFirst().orElseThrow();
         assertThat(row.get("cannotAdd")).isNotNull();
-        assertThat((String) row.get("manual")).isEqualTo("claude mcp add -s user safer-sql -- " + JAVA + " "
+        assertThat((String) row.get("manual")).isEqualTo("claude mcp add -s user safer-sql-mcp -- " + JAVA + " "
                 + String.join(" ", setup.args()));
     }
 

@@ -150,7 +150,7 @@ databases.
 
 ## Later on
 
-- **Open the setup page again:** ask your agent to *open the safer-sql setup*, or run the command from step 2.
+- **Open the setup page again:** ask your agent to *open the safer-sql-mcp setup*, or run the command from step 2.
   Saved changes reach your editors within seconds.
 - **Let your agent fill in the form:** tell it, for example, *"add staging through kubectl, namespace
   db-proxy, user dev-user-1"*. The setup page opens with its suggestion, and nothing is saved until you
@@ -162,22 +162,24 @@ databases.
 
 ### Coming from mysql-mcp-server
 
-safer-sql-mcp is the new name of mysql-mcp-server, from version 0.8.0 on. You don't need to remove anything
-first: the first start moves your connections, passwords and settings to the new folder.
+safer-sql-mcp is the new name of mysql-mcp-server, from version 0.8.0 on. It has its own folder,
+`~/.config/safer-sql-mcp`, and leaves the old one, `~/.config/mysql-mcp-server`, alone.
 
-- **A. Homebrew:** run this once. A plain `brew upgrade` can leave you on the old version without saying so,
-  because Homebrew asks you to trust a formula by its name.
+1. Get the new version.
+   - **A. Homebrew:** run the command below once. A plain `brew upgrade` can leave you on the old version without
+     saying so, because Homebrew asks you to trust a formula by its name.
 
-  ```bash
-  brew update && brew upgrade culinablaz/tap/safer-sql-mcp
-  ```
+     ```bash
+     brew update && brew upgrade culinablaz/tap/safer-sql-mcp
+     ```
 
-  Your editors keep working, because the old `mysql-mcp-server` command stays as another name for the new one.
-- **B. Bundle** or **C. Plain jar:** upgrade as described above, and click **Update** next to each editor. Until
-  you do, an editor that still starts the old version finds no connections.
+   - **B. Bundle** or **C. Plain jar:** download the new version, as in step 1 of the quick start.
+2. Open its setup page (step 2 of the quick start) and add your connections again. The page starts empty.
+3. Under **Editors**, click **Update** next to each editor, then restart it. The editor now lists the server as
+   `safer-sql-mcp`, no longer as `mysql`, and may ask you to allow the tools again.
 
-Editors list the server as `safer-sql` now, no longer as `mysql`. To switch with Homebrew too, open the setup page
-(`safer-sql-mcp`), click **Update** next to each editor, restart it, and allow the tools again if it asks.
+Until you click **Update**, an editor keeps using your old connections from the old folder. Once every editor is
+updated, you can delete that folder.
 
 ## What the agent gets
 

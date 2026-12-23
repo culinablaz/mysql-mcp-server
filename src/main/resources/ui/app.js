@@ -1141,7 +1141,7 @@ async function answerEdits(action) {
 
 async function editorAction(c, action, btn, extra) {
   if (action === 'add' && c.state === 'other'
-      && !(await ask('Replace the other “safer-sql” server?', c.label + ' already has a server called “safer-sql”. It is replaced by this one.', 'Replace'))) return;
+      && !(await ask('Replace the other “safer-sql-mcp” server?', c.label + ' already has a server called “safer-sql-mcp”. It is replaced by this one.', 'Replace'))) return;
   btn.loading = true;
   try {
     state.client = await api('POST', '/api/editors/' + encodeURIComponent(c.id), Object.assign({ action }, extra));
@@ -1528,7 +1528,7 @@ function renderEditor() {
 }
 
 function editorRow(c, fromJar) {
-  const [kind, word] = { added: ['ok', 'Added'], outdated: ['warn', 'Points to an older install'], other: ['warn', 'Has another server called “safer-sql”'] }[c.state] || ['', 'Not added'];
+  const [kind, word] = { added: ['ok', 'Added'], outdated: ['warn', 'Points to an older install'], other: ['warn', 'Has another server called “safer-sql-mcp”'] }[c.state] || ['', 'Not added'];
   let allow = null;
   if (c.id === 'claude-code' && c.state !== 'added' && !c.cannotAdd) {
     allow = el('wa-checkbox', { checked: true, class: 'full', hint: 'For writes, only while every connection asks you first. Also keeps its file tools out of the password folder.' }, 'Skip Claude Code’s own permission prompt for this server');

@@ -39,7 +39,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class ClientSetup {
 
-    static final String SERVER_NAME = "safer-sql";
+    static final String SERVER_NAME = "safer-sql-mcp";
     static final String OLD_NAME = "mysql";
     public static final String PLACEHOLDER_JAR = "/path/to/safer-sql-mcp.jar";
     /** Set by a launcher script (a bundle's, or the Homebrew formula's) to its own path, which editors then run. */
@@ -276,7 +276,7 @@ public final class ClientSetup {
                     return "none";
                 }
                 return block.strip().equals(tomlEntry().strip()) ? "added"
-                        : block.contains("safer-sql-mcp") ? "outdated" : "other";
+                        : HEADER.matcher(block).replaceAll("").contains("safer-sql-mcp") ? "outdated" : "other";
             }
             if (!servers(c).containsKey(SERVER_NAME)) {
                 return "none";
@@ -510,37 +510,6 @@ public final class ClientSetup {
     }
 
     /**
-     * Before the config folder gets its new name: where Claude Code's file tools are kept out of the old password
-     * folder, keeps them out of the new one too, so the passwords are not open to them after the move.
-     */
-    public static void protectMovedPasswords(Path oldFolder, Path newFolder) throws IOException {
-        protectMovedPasswords(Host.current(), oldFolder, newFolder);
-    }
-
-    @SuppressWarnings("unchecked")
-    static void protectMovedPasswords(Host host, Path oldFolder, Path newFolder) throws IOException {
-        Path settings = host.home().resolve(".claude").resolve("settings.json");
-        if (!Files.exists(settings)) {
-            return;
-        }
-        Map<String, Object> root = readJsonOrFail(settings);
-        if (!(root.get("permissions") instanceof Map<?, ?> m)) {
-            return;
-        }
-        Map<String, Object> perms = (Map<String, Object>) m;
-        List<String> deny = strings(perms.get("deny"));
-        String now = readRule(host, newFolder.resolve("secrets"));
-        int old = deny.indexOf(readRule(host, oldFolder.resolve("secrets")));
-        if (old < 0 || deny.contains(now)) {
-            return;
-        }
-        // The old rule stays: the move can still fail.
-        deny.add(old + 1, now);
-        perms.put("deny", deny);
-        write(settings, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n");
-    }
-
-    /**
      * Lets Claude Code run the write tools without its own prompt when {@code everyChangeAsks}, and takes that
      * back when not, so a connection that runs changes without asking still gets Claude Code's question. Only
      * where the user let this server's read tools run without asking ({@link #add} with {@code allowReadTools});
@@ -580,10 +549,6 @@ public final class ClientSetup {
 
     /** A Claude Code rule for every file under {@code dir}: {@code ~/} under the home folder, {@code //} otherwise. */
     String readRule(Path dir) {
-        return readRule(host, dir);
-    }
-
-    private static String readRule(Host host, Path dir) {
         Path abs = dir.toAbsolutePath().normalize();
         Path home = host.home().toAbsolutePath().normalize();
         String path = abs.startsWith(home) ? "~/" + home.relativize(abs).toString().replace('\\', '/')
@@ -621,7 +586,7 @@ public final class ClientSetup {
      */
     static final long CODEX_TOOL_SECONDS = SetupHost.CHANGE_WAIT.toSeconds() + Limits.MAX_QUERY_TIMEOUT_SECONDS + 60;
 
-    /** The {@code [mcp_servers.safer-sql]} table, as written to Codex's {@code config.toml}. */
+    /** The {@code [mcp_servers.safer-sql-mcp]} table, as written to Codex's {@code config.toml}. */
     String tomlEntry() {
         StringBuilder sb = new StringBuilder("[mcp_servers.").append(SERVER_NAME).append("]\n");
         sb.append("command = ").append(toml(command)).append('\n');

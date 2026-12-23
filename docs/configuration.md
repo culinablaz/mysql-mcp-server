@@ -7,11 +7,12 @@ loader first. The previous file is kept as `config.yaml.bak` (comments are not k
 ## Where it lives
 
 The server reads `~/.config/safer-sql-mcp/config.yaml` (or `$XDG_CONFIG_HOME/safer-sql-mcp/...`),
-or the file given with `--config`. If you used the server under its old name, mysql-mcp-server, the
-first start moves `~/.config/mysql-mcp-server` to the new folder, passwords included, and changes the paths in
-the config to match. An editor that still passes the old path gets the moved file. If the new folder is already
-in use, the old one is left alone and not read; if the move fails, the server says so in its log and keeps using the
-old folder. The audit log starts anew in `~/.local/state/safer-sql-mcp`, and the old one stays where it is.
+or the file given with `--config`.
+
+Before version 0.8.0 the server was called mysql-mcp-server and used `~/.config/mysql-mcp-server`. That folder is
+not moved, changed or looked for. The server reads a file there only when `--config` names it, as editors set up
+before 0.8.0 do until you click **Update** (see
+[Coming from mysql-mcp-server](../README.md#coming-from-mysql-mcp-server)).
 
 Keep the file outside your repositories and readable only by you (`chmod 600`); the server warns when other
 users can read it.

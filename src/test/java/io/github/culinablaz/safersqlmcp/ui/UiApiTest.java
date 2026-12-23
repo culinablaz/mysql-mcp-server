@@ -109,13 +109,13 @@ class UiApiTest {
         asks.put("access", "read-write");
         asks.put("confirmChanges", true);
         api.saveConnection("dev", body(asks, "file", PASSWORD, null));
-        assertThat(Files.readString(settings)).contains("mcp__safer-sql__execute_write", "mcp__safer-sql__execute_ddl");
+        assertThat(Files.readString(settings)).contains("mcp__safer-sql-mcp__execute_write", "mcp__safer-sql-mcp__execute_ddl");
 
         Map<String, Object> runs = connection("dev");
         runs.put("access", "read-write");
         runs.put("confirmChanges", false);
         api.saveConnection("dev", body(runs, "keep", null, "dev"));
-        assertThat(Files.readString(settings)).contains("mcp__safer-sql__run_query").doesNotContain("execute_write", "execute_ddl");
+        assertThat(Files.readString(settings)).contains("mcp__safer-sql-mcp__run_query").doesNotContain("execute_write", "execute_ddl");
     }
 
     // ---------------------------------------------------------------- saving passwords
@@ -513,9 +513,9 @@ class UiApiTest {
 
         Map<?, ?> written = JsonMapper.builder().build().readValue(cursor.toFile(), Map.class);
         Map<?, ?> servers = (Map<?, ?>) written.get("mcpServers");
-        assertThat(servers.keySet()).map(String::valueOf).containsExactly("other", "safer-sql");
+        assertThat(servers.keySet()).map(String::valueOf).containsExactly("other", "safer-sql-mcp");
         assertThat(written.get("keep")).isEqualTo(1);
-        List<Object> args = new ArrayList<>(((List<?>) ((Map<?, ?>) servers.get("safer-sql")).get("args")));
+        List<Object> args = new ArrayList<>(((List<?>) ((Map<?, ?>) servers.get("safer-sql-mcp")).get("args")));
         assertThat(args).containsSubsequence("-jar", "/tools/safer-sql-mcp.jar", "--config",
                 config.toAbsolutePath().toString());
         assertThat(cursor.resolveSibling("mcp.json.bak")).exists();

@@ -23,10 +23,10 @@ import org.slf4j.LoggerFactory;
 import io.github.culinablaz.safersqlmcp.audit.AuditLog;
 import io.github.culinablaz.safersqlmcp.config.ConfigApproval;
 import io.github.culinablaz.safersqlmcp.config.ConfigException;
-import io.github.culinablaz.safersqlmcp.config.ConfigFolder;
 import io.github.culinablaz.safersqlmcp.config.ConfigGuard;
 import io.github.culinablaz.safersqlmcp.config.ConfigLoader;
 import io.github.culinablaz.safersqlmcp.config.ConnectionProfile;
+import io.github.culinablaz.safersqlmcp.config.Paths;
 import io.github.culinablaz.safersqlmcp.config.SecretResolver;
 import io.github.culinablaz.safersqlmcp.config.ServerConfig;
 import io.github.culinablaz.safersqlmcp.db.ConnectionRegistry;
@@ -43,7 +43,6 @@ import io.github.culinablaz.safersqlmcp.tools.Tools;
 import io.github.culinablaz.safersqlmcp.ui.Browser;
 import io.github.culinablaz.safersqlmcp.ui.SetupService;
 import io.github.culinablaz.safersqlmcp.ui.SetupUi;
-import io.github.culinablaz.safersqlmcp.ui.editors.ClientSetup;
 import io.modelcontextprotocol.server.McpSyncServer;
 
 /** Entry point: reads the config, opens the pools, and serves MCP over stdio. */
@@ -104,15 +103,16 @@ public final class Main {
             return OK;
         }
         if (cli.setup(terminal)) {
+            Path file = cli.config() != null ? Paths.expandHome(cli.config()) : Paths.defaultConfigFile();
             try {
-                return SetupUi.run(ConfigFolder.configFile(cli.config(), ClientSetup::protectMovedPasswords), cli.uiPort(), cli.openBrowser(), console);
+                return SetupUi.run(file, cli.uiPort(), cli.openBrowser(), console);
             } catch (IOException e) {
                 log.error("Cannot start the setup UI: {}", e.getMessage());
                 return CONFIG_ERROR;
             }
         }
 
-        Path configFile = ConfigFolder.configFile(cli.config(), ClientSetup::protectMovedPasswords);
+        Path configFile = cli.config() != null ? Paths.expandHome(cli.config()) : Paths.defaultConfigFile();
         ServerConfig config;
         ConnectionRegistry opened;
         ServerNotices notices = new ServerNotices();

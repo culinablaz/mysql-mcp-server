@@ -8,20 +8,17 @@ does, it says so here.
 ### Changed
 
 - The server is now called **safer-sql-mcp**; before, it was mysql-mcp-server. The command, the downloads, the
-  Homebrew formula and the repository have the new name. Your connections, passwords and settings come along.
+  Homebrew formula and the repository have the new name.
   - With Homebrew, run `brew update && brew upgrade culinablaz/tap/safer-sql-mcp` once. A plain `brew upgrade` can
-    leave you on the old version without saying so. The old `mysql-mcp-server` command keeps working for now, so
-    your editors do too.
-  - With a bundle or the plain jar, download the new version, open the setup page from it, and click **Update**
-    next to each editor under **Editors**. Until you do, an editor that still starts the old version finds no
-    connections.
-  - The first start moves `~/.config/mysql-mcp-server`, with your connections and passwords, to
-    `~/.config/safer-sql-mcp`, and changes the paths in your config to match.
-  - The audit log starts anew in `~/.local/state/safer-sql-mcp`. The old one stays in
-    `~/.local/state/mysql-mcp-server`; delete it when you no longer need it.
-- Editors now list the server as `safer-sql` instead of `mysql`, since it also works with PostgreSQL. Click
-  **Update** under **Editors** on the setup page to switch, then restart the editor and allow the tools again if it
-  asks. Rules you wrote yourself for `mcp__mysql__...` need the new name.
+    leave you on the old version without saying so.
+  - The setup page now keeps your connections and passwords in `~/.config/safer-sql-mcp`, and starts empty there.
+    Add your connections again, then click **Update** next to each editor under **Editors**.
+  - The old folder, `~/.config/mysql-mcp-server`, is not moved or changed. An editor you have not updated yet
+    names its config file there and keeps using it. The old `mysql-mcp-server` command from Homebrew still works too.
+  - New audit entries go to `~/.local/state/safer-sql-mcp`, unless your config names another file.
+- Editors now list the server as `safer-sql-mcp` instead of `mysql`, since it also works with PostgreSQL. **Update**
+  replaces the old entry. Restart the editor afterwards, and allow the tools again if it asks. Rules you wrote
+  yourself for `mcp__mysql__...` need the new name.
 
 ## 0.7.0 - 2026-12-22
 

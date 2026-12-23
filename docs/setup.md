@@ -68,7 +68,7 @@ How the page keeps others out is in [security.md](security.md#the-setup-page).
 
 You do not need the terminal again:
 
-- **Ask your agent** to *open the safer-sql setup*. Its `open_setup` tool opens the page in a window on
+- **Ask your agent** to *open the safer-sql-mcp setup*. Its `open_setup` tool opens the page in a window on
   your screen. The agent never gets the page's link.
 - **Or run the same command.** **Copy command to reopen** at the bottom of the sidebar copies it.
 
@@ -81,10 +81,13 @@ higher access, fewer masks, and so on), the page says so at the top, and **Look 
 and the page cannot save. See [Configuration](configuration.md#edits-made-outside-the-setup-page).
 
 Installed with Homebrew, editors run the `safer-sql-mcp` command, so `brew upgrade` needs nothing
-else. Editors set up when the server was called mysql-mcp-server list it as `mysql`. They keep working too, and
-show **Update** until you switch them to `safer-sql`; the old entry then goes away. After you unpack a newer bundle, or move one, open the page from the new one. The Editors section
+else. After you unpack a newer bundle, or move one, open the page from the new one. The Editors section
 shows **Update** next to editors that still point to the old one, or to a jar after you switched to a
 bundle or Homebrew.
+
+Editors set up when the server was called mysql-mcp-server list it as `mysql` and show **Update** too. They keep
+using the config file they were given until you click it. **Update** replaces that entry with `safer-sql-mcp` and the
+config file this page shows, so add your connections here first.
 
 ## Editors
 
@@ -99,17 +102,17 @@ which stays the same when `brew upgrade` installs a newer Java. Then restart the
 
 | Tool | Where **Add** writes |
 | --- | --- |
-| Claude Code | `claude mcp add -s user safer-sql -- …` (your user settings, every project) |
+| Claude Code | `claude mcp add -s user safer-sql-mcp -- …` (your user settings, every project) |
 | Cursor | `~/.cursor/mcp.json` |
 | VS Code (GitHub Copilot) | `mcp.json` in your VS Code user folder (`~/Library/Application Support/Code/User`, `%APPDATA%\Code\User`, `~/.config/Code/User`) |
 | GitHub Copilot CLI | `~/.copilot/mcp-config.json` (or `$COPILOT_HOME`) |
-| Codex | `[mcp_servers.safer-sql]` in `~/.codex/config.toml` (or `$CODEX_HOME`) |
+| Codex | `[mcp_servers.safer-sql-mcp]` in `~/.codex/config.toml` (or `$CODEX_HOME`) |
 | Claude Desktop | `claude_desktop_config.json` in Claude's folder (`~/Library/Application Support/Claude`, `%APPDATA%\Claude`, `~/.config/Claude`) |
 
 - Other servers and settings in those files stay as they are, and the previous version is kept as
   `<file>.bak`. A file that is not valid JSON is left alone, and so is a Codex file that lists servers
   in a form the page cannot edit line by line (dotted keys or inline tables).
-- A different server already called `safer-sql` is never replaced without asking: the row says so and the
+- A different server already called `safer-sql-mcp` is never replaced without asking: the row says so and the
   button reads **Replace**.
 - **Set it up by hand** shows exactly what would be written, so you can do it yourself. **Another tool**
   has the plain command for any other MCP client (stdio transport).
@@ -136,7 +139,7 @@ Installed with Homebrew, the entry is just the command and the config file:
 ```json
 {
   "mcpServers": {
-    "safer-sql": {
+    "safer-sql-mcp": {
       "command": "/opt/homebrew/bin/safer-sql-mcp",
       "args": ["serve", "--config", "/path/to/.config/safer-sql-mcp/config.yaml"]
     }
@@ -152,7 +155,7 @@ paths:
 ```json
 {
   "mcpServers": {
-    "safer-sql": {
+    "safer-sql-mcp": {
       "command": "/path/to/java",
       "args": ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
                "-jar", "/path/to/safer-sql-mcp.jar", "serve",
@@ -168,7 +171,7 @@ paths:
 - **Codex:**
 
   ```toml
-  [mcp_servers.safer-sql]
+  [mcp_servers.safer-sql-mcp]
   command = "/path/to/java"
   args = ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-jar", "/path/to/safer-sql-mcp.jar", "serve", "--config", "/path/to/config.yaml"]
   startup_timeout_sec = 30
@@ -181,7 +184,7 @@ paths:
 - **Claude Code:**
 
   ```bash
-  claude mcp add -s user safer-sql -- java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -jar /path/to/safer-sql-mcp.jar serve --config /path/to/config.yaml
+  claude mcp add -s user safer-sql-mcp -- java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -jar /path/to/safer-sql-mcp.jar serve --config /path/to/config.yaml
   ```
 
 ## Let the agent help
