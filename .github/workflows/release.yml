@@ -3,6 +3,7 @@ name: Release
 # Push a tag like v0.2.0 to publish a release: the full test suite runs against all four servers and the
 # bundles for every system are built in one job and checked (bundles.yml). Then the bundles, the plain jar
 # and their SHA-256 sums go on a GitHub release, and the Homebrew formula in culinablaz/homebrew-tap moves to it.
+# The check on a Mac runs beside that and does not hold it up (macos.yml).
 # Updating the formula needs a HOMEBREW_TAP_TOKEN secret (a fine-grained token with Contents: read and write
 # on culinablaz/homebrew-tap); without it the release is still published and the formula step is skipped.
 
@@ -71,6 +72,13 @@ jobs:
     uses: ./.github/workflows/bundles.yml
     with:
       version: ${{ needs.test.outputs.version }}
+
+  # Publishing does not wait for this one: GitHub sometimes has no Mac free. If it fails, look at why; if it
+  # only found no Mac, "Re-run failed jobs" repeats it alone.
+  macos:
+    name: macOS
+    needs: bundles
+    uses: ./.github/workflows/macos.yml
 
   publish:
     name: Publish
