@@ -77,7 +77,7 @@ in all of them, with no editor setup to redo.
 
 If `config.yaml` was edited outside the page in a way that gives the agent more (a new connection,
 higher access, fewer masks, and so on), the page says so at the top, and **Look at them** lists each one.
-**Keep them** if you made them; **Undo them** puts back what you last saved here. Until you choose, they do not take effect
+**Keep them** if you made them or asked your agent to; **Undo them** puts back what you last saved here. Until you choose, they do not take effect
 and the page cannot save. See [Configuration](configuration.md#edits-made-outside-the-setup-page).
 
 Installed with Homebrew, editors run the `safer-sql-mcp` command, so `brew upgrade` needs nothing

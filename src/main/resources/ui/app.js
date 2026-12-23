@@ -507,14 +507,30 @@ function heldChange(label, from, to, flag, meaning, isNew) {
 
 function renderEdited() {
   const u = state.unconfirmed;
-  $('#edited-list').replaceChildren(...u.changes.map(text => {
+  const rows = u.changes.map(text => {
     const m = /^([^:]+): (.*)$/.exec(text);
     const [conn, rest] = m ? [m[1], m[2]] : ['', text];
+    const added = rest === 'new connection' && state.connections.find(c => c.name === conn);
+    if (added) return heldConnection(added);
     const arrow = /^(.*?)\s+(\S+) -> (\S+)$/.exec(rest);
     if (arrow) return heldChange(conn, arrow[2], arrow[3], 'escalation', arrow[1] === 'access' ? ESCALATION_NOTES.access : arrow[1]);
     return el('div', { class: 'chg' }, el('b', { text: conn }), el('span', { class: 'warn-t', text: rest.charAt(0).toUpperCase() + rest.slice(1) }));
+  });
+  // Each connection's commands go under its last change.
+  $('#edited-list').replaceChildren(...rows.flatMap((row, i) => {
+    const conn = u.changes[i].split(':')[0];
+    const more = u.changes.slice(i + 1).some(text => text.startsWith(conn + ':'));
+    return [row, ...(more ? [] : u.commands[conn] || []).map(command =>
+      heldChange('', null, command, 'command', 'Runs on your computer if you keep it. Read it first.', true))];
   }));
-  $('#edited-undo-btn').hidden = !u.canUndo;
+}
+
+/** A connection added outside the page: where it goes and what the agent could do with it. */
+function heldConnection(c) {
+  const writes = accessOf(c) !== 'read-only';
+  return el('div', { class: 'chg' }, el('b', { text: c.name }), el('span', { class: 'vals' },
+    el('span', { class: 'words', text: 'New connection' }), c.tunnel ? null : el('span', { class: 'v new', text: address(c) }),
+    el('span', { class: (writes ? 'v more' : 'v new') + ' words', text: accessWords(c) }), writes ? askChip(asksFirst(c)) : null));
 }
 
 /** Whether an edit made here gives the agent more. Only for the colour of the row: the server decides what needs the tick. */
@@ -1716,6 +1732,7 @@ async function start() {
     showView(view);
     if (openedFor && state.proposal && state.proposal.id === openedFor) reviewProposal(state.proposal);
     else if (openedFor) toast('That proposal is no longer open: it was answered, replaced or expired.', 'err');
+    else if (state.unconfirmed) $('#edited-dialog').open = true;
     testAll();
   } catch (e) {
     if (!(e instanceof SignedOut)) {

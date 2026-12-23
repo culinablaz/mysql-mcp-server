@@ -12,6 +12,15 @@ does, it says so here.
   database's own syntax error. Writes and schema changes are still read twice.
 - When a query mixes columns with different collations, the error tells the agent how to fix the query, and
   `describe_table` shows the table's collation and the columns that differ from it.
+- When a connection waits for you because `config.yaml` was edited outside the setup page, the agent is told that
+  it is on hold and how you confirm it. Before, it got *Unknown connection*.
+- For a connection added outside the setup page, the page now shows its address, what the agent could do, and any
+  command that would run on your computer, before you keep it.
+- If the server first started without a config, a file written by hand later waits for you, also after a restart.
+  Before, the setup page showed nothing to confirm, and a restart accepted the file.
+- `--check` says which connections are on hold and no longer connects to them.
+- The copy of your confirmed settings is no longer signed. The signature could be forged by a program that writes
+  files, so the security docs now say what this check does and does not catch. Your confirmed settings carry over.
 
 ### Fixed
 

@@ -327,9 +327,12 @@ read-only connection), but a prompt injection is not so polite.
 So a change made outside the setup page applies only if it gives the agent less. Anything that gives
 it more waits until you click **Keep them** in the setup page, and the connection keeps its earlier
 settings until then (see [Configuration](configuration.md#edits-made-outside-the-setup-page) for the
-list). The page records what you saved or confirmed in an owner-only file signed with a random key,
-so an agent that can only edit files cannot make its edit look confirmed. The agent is told that
+list). The server compares the file with a copy of what you last saved or confirmed. The agent is told that
 changes wait for you and not to edit the file to get around it.
+
+This catches ordinary edits, by you or by an agent. It does not stop a program that sets out to get around it:
+whoever can write your files can also change that copy, or point the server at another config file. The limit
+that always holds is what the database account may do.
 
 The page applies only the file text you saw: if the file changes again before you click, it shows the
 new list instead.
@@ -395,9 +398,8 @@ helps:
 
 - In Claude Code, **Add** in the setup page's Editors section also adds a rule that keeps Claude Code's
   own file tools out of the password folder (macOS and Linux). A shell command can still read it.
-- The check on config edits holds against agents that can only edit files (Claude Code without
-  shell access, or Cursor with terminal commands needing your approval). An agent that can run any
-  command can also delete the record and restart the server, which then takes the file as yours.
+- The check on config edits catches an agent that edits `config.yaml`, not one that also changes the copy
+  the server compares it with. Let your editor ask before the agent writes files outside the project.
 - Keep passwords in the macOS Keychain with an item that asks before each access
   (`cmd:security find-generic-password ...`).
 - Give the agent an account whose grants are the access you are willing to give.

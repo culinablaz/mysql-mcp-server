@@ -81,7 +81,8 @@ public abstract class AbstractTool {
         } catch (InvalidArgumentException | SqlRejectedException e) {
             outcome = "rejected";
             error = e.getMessage();
-            result = error((e instanceof SqlRejectedException ? "Rejected: " : "Invalid arguments: ") + e.getMessage());
+            result = error(e instanceof SqlRejectedException ? "Rejected: " + error + onHold(call)
+                    : "Invalid arguments: " + error);
         } catch (ConnectionUnavailableException e) {
             outcome = "error";
             error = e.getMessage();
@@ -127,6 +128,12 @@ public abstract class AbstractTool {
 
     protected static CallToolResult error(String text) {
         return CallToolResult.builder().addTextContent(text).isError(true).build();
+    }
+
+    /** The refusal may come from a setting the user has already changed by hand but not confirmed. */
+    private String onHold(Invocation call) {
+        return call.connectionName != null && context.registry().isOnHold(call.connectionName)
+                ? " Changes to this connection in the config file wait for the user in the setup page (open_setup)." : "";
     }
 
     private static String firstText(CallToolResult result) {

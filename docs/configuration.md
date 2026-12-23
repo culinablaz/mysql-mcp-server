@@ -42,13 +42,17 @@ tools. So the server only takes such an edit as it is when it gives the agent le
 
 Until you answer, the connection keeps its earlier settings (a new one is not loaded, and its `cmd:`
 password does not run). The setup page lists the waiting changes at the top, with **Keep them** and
-**Undo them**, and cannot save anything else until you choose. The agent's `list_connections` says
-that changes wait for you.
+**Undo them**, and cannot save anything else until you choose. For a new connection it shows the address,
+what the agent could do, and any command that would run on your computer. The agent is told that changes
+wait for you, also when it tries to use a connection that is on hold. `--check` leaves out what is on hold
+and says so.
 
-What you save or confirm in the setup page is recorded in `secrets/config.yaml.approved`, readable only
-by you and signed with a key in the same folder (`secrets/approval.key`), so an edit cannot pass as
-confirmed. The first time a server starts with a file, it records that file as yours. A server that
-finds the record deleted or changed while it runs writes it back.
+The server compares the file with a copy of what you last saved or confirmed, kept in
+`secrets/config.yaml.confirmed`. The first time a server starts with a file, it takes that file as yours. If a
+server first starts without one, a file you write by hand later waits for you once.
+
+This catches edits, not attacks: a program that can write your files can also change that copy. See
+[Security design](security.md#edits-to-the-config-file).
 
 ## Example
 

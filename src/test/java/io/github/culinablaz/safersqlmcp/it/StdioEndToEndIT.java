@@ -261,6 +261,22 @@ class StdioEndToEndIT {
         assertThat(missing).doesNotExist();
     }
 
+    /** A first config written while a server runs, by the agent perhaps, waits for the user, also after a restart. */
+    @Test
+    void aFirstConfigWrittenWhileTheServerRunsWaits() throws Exception {
+        Path config = dir.resolve("later").resolve("config.yaml");
+        try (McpSyncClient client = client(config, Map.of())) {
+            client.initialize();
+            Files.writeString(config, "connections:\n  rw: {host: 127.0.0.1, port: 1, user: u, connectTimeoutSeconds: 1}\n");
+            waitForNote(client, n -> n.contains("wait for the user to confirm"));
+        }
+        try (McpSyncClient client = client(config, Map.of())) {
+            client.initialize();
+            assertThat(String.valueOf(structured(listConnections(client)).get("note"))).contains("wait for the user to confirm");
+            assertThat(text(write(client, "DELETE FROM t WHERE id = 1"))).contains("'rw'", "on hold");
+        }
+    }
+
     /**
      * The agent hears about a config file the running server could not load, instead of seeing the
      * old connections without a word.
@@ -727,7 +743,7 @@ class StdioEndToEndIT {
             List<McpSchema.Tool> before = client.listTools().tools();
             // The first start records the file as the user's.
             ConfigApproval approval = new ConfigApproval(config);
-            assertThat(approval.isApproved(Files.readString(config))).isTrue();
+            assertThat(approval.read()).isEqualTo(Files.readString(config));
 
             // An edit made outside the setup page that gives the agent more waits for the user, and its
             // password command does not run.
@@ -736,7 +752,8 @@ class StdioEndToEndIT {
             String note = waitForNote(client, n -> n.contains("wait for the user to confirm"));
             assertThat(note).contains("open_setup").doesNotContain("127.0.0.1", "rw");
             assertThat(accessList(listConnections(client))).contains("ro [read-only]").doesNotContain("rw [");
-            assertThat(text(write(client, "DELETE FROM t WHERE id = 1"))).contains("Unknown connection 'rw'");
+            assertThat(text(write(client, "DELETE FROM t WHERE id = 1"))).contains("'rw'", "on hold", "open_setup")
+                    .doesNotContain("Unknown connection");
             assertThat(ran).doesNotExist();
 
             // Once the user confirms it (the setup page's "Apply them"), it applies.
@@ -748,6 +765,16 @@ class StdioEndToEndIT {
             assertThat(client.listTools().tools()).isEqualTo(before);
             assertThat(changes).as("no tools/list_changed: the list did not change").isEmpty();
             assertThat(String.valueOf(structured(listConnections(client)).get("note"))).doesNotContain("wait for");
+
+            // More access for a connection that already runs: it keeps what it has, and a refusal says why.
+            String more = Files.readString(config);
+            Files.writeString(config, more.replace("access: read-write", "access: ddl"));
+            waitForNote(client, n -> n.contains("wait for the user to confirm"));
+            assertThat(text(client.callTool(McpSchema.CallToolRequest.builder("execute_ddl")
+                    .arguments(Map.of("connection", "rw", "sql", "CREATE TABLE x (id INT)")).build())))
+                    .contains("Rejected", "Changes to this connection in the config file wait for the user");
+            Files.writeString(config, more);
+            waitForNote(client, n -> !n.contains("wait for the user to confirm"));
 
             // An edit that gives less applies without asking.
             String confirmed = Files.readString(config);
