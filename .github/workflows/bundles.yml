@@ -49,7 +49,7 @@ jobs:
           mvn -B -ntp -Pbundle package -DskipTests -DskipITs
           mvn -B -ntp -q -Pbundle antrun:run@formula
           mkdir dist
-          cp target/bundle/*.tar.gz target/bundle/*.zip target/homebrew/mysql-mcp-server.rb dist/
+          cp target/bundle/*.tar.gz target/bundle/*.zip target/homebrew/safer-sql-mcp.rb dist/
           ls -l dist
           [ "$(ls dist | wc -l)" = 6 ]
 
@@ -57,10 +57,10 @@ jobs:
       # a module the runtime lacks shows up here.
       - name: End-to-end tests on the Linux bundle's runtime
         run: |
-          home="$(echo "$PWD"/target/bundle/mysql-mcp-server-*-linux-x64)"
-          "$home/bin/mysql-mcp-server" --version
+          home="$(echo "$PWD"/target/bundle/safer-sql-mcp-*-linux-x64)"
+          "$home/bin/safer-sql-mcp" --version
           mvn -B -ntp verify -Dtest=none -Dit.test=StdioEndToEndIT \
-            -Dserver.java="$home/runtime/bin/java" -Dserver.jar="$home/lib/mysql-mcp-server.jar"
+            -Dserver.java="$home/runtime/bin/java" -Dserver.jar="$home/lib/safer-sql-mcp.jar"
 
       # The runner has Homebrew, but not on the PATH.
       - name: Homebrew installs the Linux bundle with no dependencies
@@ -99,14 +99,14 @@ jobs:
 
       - name: Unpack it
         run: |
-          7z x -osmoke dist/mysql-mcp-server-*-windows-x64.zip > /dev/null
-          echo "LAUNCHER=$(cygpath -w "$PWD"/smoke/mysql-mcp-server-*/bin/mysql-mcp-server.cmd)" >> "$GITHUB_ENV"
+          7z x -osmoke dist/safer-sql-mcp-*-windows-x64.zip > /dev/null
+          echo "LAUNCHER=$(cygpath -w "$PWD"/smoke/safer-sql-mcp-*/bin/safer-sql-mcp.cmd)" >> "$GITHUB_ENV"
 
       - name: It reports its version
         run: |
           out="$(cmd //c "$LAUNCHER" --version | tr -d '\r')"
           echo "$out"
-          [[ "$out" == "mysql-mcp-server "* ]]
+          [[ "$out" == "safer-sql-mcp "* ]]
 
       - name: It answers an MCP client
         run: |

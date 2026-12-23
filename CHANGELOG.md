@@ -3,6 +3,23 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## 0.8.0 - 2026-12-23
+
+### Changed
+
+- The server is now called **safer-sql-mcp**; before, it was mysql-mcp-server. The command, the downloads, the
+  Homebrew formula and the repository have the new name.
+  - With Homebrew, run `brew update && brew upgrade culinablaz/tap/safer-sql-mcp` once. A plain `brew upgrade` can
+    leave you on the old version without saying so.
+  - The setup page now keeps your connections and passwords in `~/.config/safer-sql-mcp`, and starts empty there.
+    Add your connections again, then click **Update** next to each editor under **Editors**.
+  - The old folder, `~/.config/mysql-mcp-server`, is not moved or changed. An editor you have not updated yet
+    names its config file there and keeps using it. The old `mysql-mcp-server` command from Homebrew still works too.
+  - New audit entries go to `~/.local/state/safer-sql-mcp`, unless your config names another file.
+- Editors now list the server as `safer-sql-mcp` instead of `mysql`, since it also works with PostgreSQL. **Update**
+  replaces the old entry. Restart the editor afterwards, and allow the tools again if it asks. Rules you wrote
+  yourself for `mcp__mysql__...` need the new name.
+
 ## 0.7.0 - 2026-12-22
 
 ### Added

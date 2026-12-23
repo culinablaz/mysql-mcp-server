@@ -13,7 +13,7 @@ Both also run on PostgreSQL, with the same rows and questions: [PostgreSQL, 2026
 ## Running it
 
 ```bash
-mvn -q package -DskipTests -DskipITs        # builds target/mysql-mcp-server.jar
+mvn -q package -DskipTests -DskipITs        # builds target/safer-sql-mcp.jar
 ./start-dbs.sh                              # MySQL 8.4 on 3406, MariaDB 11.4 on 3407 and 3408, seeded (re-run to reset)
 python3 probe_denials.py                    # false denials / false allows / database errors
 python3 score.py                            # print the reference answers

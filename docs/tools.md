@@ -14,7 +14,7 @@ What the agent gets, and what comes back.
 | `open_setup` | setup | none | Opens the setup page on your screen. The agent never gets the link. |
 | `propose_connection` | setup | `name`, `reason`, `host?`, `port?`, `tunnel?`, `user?`, `database?`, `description?`, `access?`, `schemas?`, `denyTableData?`, `maskColumns?`, `sslMode?`, `allowPublicKeyRetrieval?`, `privacyReviewed?` | Shows the proposal in the setup page and waits up to 3 minutes: `approved`, `rejected` or `pending`. Not with `setup.agentProposals: false`. |
 
-And one prompt, `review_privacy <connection>` (in Claude Code, `/mcp__mysql__review_privacy`), which
+And one prompt, `review_privacy <connection>` (in Claude Code, `/mcp__safer-sql-mcp__review_privacy`), which
 walks the agent through a review of the schema for secrets ([security.md](security.md#privacy-review)).
 
 ## Which tools appear

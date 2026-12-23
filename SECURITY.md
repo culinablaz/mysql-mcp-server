@@ -26,12 +26,12 @@ not refuse the ordinary statements an agent needs. Both directions are bugs wort
 
 Please do not open a public issue. Use GitHub's private reporting instead: on this repository, open the
 **Security** tab and click **Report a vulnerability**
-([direct link](https://github.com/culinablaz/mysql-mcp-server/security/advisories/new)). Only the maintainer
+([direct link](https://github.com/culinablaz/safer-sql-mcp/security/advisories/new)). Only the maintainer
 sees the report.
 
 It helps to include:
 
-- the version (`mysql-mcp-server --version`) and the database server and version;
+- the version (`safer-sql-mcp --version`) and the database server and version;
 - the connection's settings that matter (`access`, `schemas`, `denyTableData`, `maskColumns`), without hosts
   or passwords;
 - the statement or steps, and what the agent got that it should not have.

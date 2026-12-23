@@ -1,14 +1,21 @@
 # Configuration
 
-The setup page (`mysql-mcp-server setup`) writes this file for you; this page is the reference for editing it by hand.
+The setup page (`safer-sql-mcp setup`) writes this file for you; this page is the reference for editing it by hand.
 Both can be mixed: the page reads what you wrote, and every save is checked by the server's own
 loader first. The previous file is kept as `config.yaml.bak` (comments are not kept).
 
 ## Where it lives
 
-The server reads `~/.config/mysql-mcp-server/config.yaml` (or `$XDG_CONFIG_HOME/mysql-mcp-server/...`),
-or the file given with `--config`. Keep it outside your repositories and readable only by you
-(`chmod 600`); the server warns when other users can read it.
+The server reads `~/.config/safer-sql-mcp/config.yaml` (or `$XDG_CONFIG_HOME/safer-sql-mcp/...`),
+or the file given with `--config`.
+
+Before version 0.8.0 the server was called mysql-mcp-server and used `~/.config/mysql-mcp-server`. That folder is
+not moved, changed or looked for. The server reads a file there only when `--config` names it, as editors set up
+before 0.8.0 do until you click **Update** (see
+[Coming from mysql-mcp-server](../README.md#coming-from-mysql-mcp-server)).
+
+Keep the file outside your repositories and readable only by you (`chmod 600`); the server warns when other
+users can read it.
 
 A running server checks the file twice a second and applies a change once the file has stayed the
 same for one more check, so a half-written file is never applied. New connections can be used at
@@ -55,7 +62,7 @@ defaults:
   maxAffectedRows: 1000     # writes that change more rows are rolled back
   maxApprovedQueryTimeoutSeconds: 300  # a read that hits the time limit asks you to let it run this long; 0: never ask
 audit:
-  file: ~/.local/state/mysql-mcp-server/audit.jsonl
+  file: ~/.local/state/safer-sql-mcp/audit.jsonl
   logSql: true
 setup:
   agentProposals: true      # the agent may propose connections for you to approve (false hides it)
@@ -76,7 +83,7 @@ connections:
     host: staging-mysql.internal
     database: orders
     user: mcp_ro
-    password: "cmd:security find-generic-password -s mysql-mcp-staging -w"
+    password: "cmd:security find-generic-password -s safer-sql-staging -w"
     access: read-only
     sslMode: VERIFY_IDENTITY
     requireReadOnlyGrants: true
@@ -87,11 +94,11 @@ connections:
     description: Production replica in Kubernetes, read only
     tunnel: kubectl port-forward -n db svc/mysql-replica {port}:3306
     user: mcp_ro
-    password: file:~/.config/mysql-mcp-server/secrets/prod-k8s
+    password: file:~/.config/safer-sql-mcp/secrets/prod-k8s
 ```
 
 Unknown keys are errors, so a typo cannot silently switch a check off. Run
-`mysql-mcp-server --check` to validate the file, resolve secrets, connect to every
+`safer-sql-mcp --check` to validate the file, resolve secrets, connect to every
 connection and check its grants.
 
 ## Connection keys
@@ -152,12 +159,12 @@ the real host, not 127.0.0.1.
 
 - `file:/path/to/secret`: a file (trailing newlines removed; the server warns if others can read it).
   This is what the setup page writes: one file per connection,
-  `~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account (on Windows, with the
+  `~/.config/safer-sql-mcp/secrets/<name>`, readable only by your user account (on Windows, with the
   rights of that folder). That is the same
   protection `~/.pgpass`, `~/.my.cnf`, kubeconfig and `~/.aws/credentials` rely on.
 - `${env:NAME}`: an environment variable.
 - `cmd:<command>`: a command that prints the password, run with `/bin/sh -c` (`cmd.exe /c` on
-  Windows). On macOS, `cmd:security find-generic-password -s mysql-mcp-staging -w` reads the Keychain.
+  Windows). On macOS, `cmd:security find-generic-password -s safer-sql-staging -w` reads the Keychain.
 - Anything else is a plain-text password, which works but logs a warning (fine for a local docker DB).
 
 Two connections with the same login have two files; renaming a connection moves its file.

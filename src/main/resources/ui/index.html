@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="referrer" content="no-referrer">
-  <title>MySQL MCP setup</title>
+  <title>Safer SQL MCP setup</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
   <link rel="stylesheet" href="/wa/styles/webawesome.css">
   <link rel="stylesheet" href="/app.css">
@@ -13,7 +13,7 @@
 <body class="signed-out">
 <div class="shell">
   <aside class="side" id="side">
-    <div class="brand"><img src="/favicon.svg" alt="" class="logo"><span>MySQL MCP</span></div>
+    <div class="brand"><img src="/favicon.svg" alt="" class="logo"><span>Safer SQL MCP</span></div>
     <nav class="nav" id="nav" aria-label="Setup">
       <a href="#" data-view="connections"><wa-icon name="database"></wa-icon>Connections</a>
       <a href="#" data-view="editor"><wa-icon name="plug"></wa-icon>Editors</a>
@@ -21,7 +21,7 @@
       <a href="#" data-view="change" id="nav-change" hidden><wa-icon name="clock"></wa-icon>Waiting for you<i class="pip"></i></a>
     </nav>
     <div class="side-foot">
-      <p>To come back, ask your agent to “open the MySQL setup”.</p>
+      <p>To come back, ask your agent to “open the safer-sql-mcp setup”.</p>
       <button type="button" class="link quiet" id="copy-command">Copy command to reopen</button>
       <button type="button" class="link quiet" id="close-btn">Close setup</button>
     </div>
@@ -34,7 +34,7 @@
       <div class="center-box">
         <h1>This page is not signed in</h1>
         <p id="signedout-text">Each link to this page works once. Ask your agent to open the setup page again, or run:</p>
-        <pre class="code">mysql-mcp-server setup</pre>
+        <pre class="code">safer-sql-mcp setup</pre>
       </div>
     </section>
 
@@ -213,7 +213,7 @@
     <!-- Approving a change -->
     <section class="view ask" id="view-change" hidden>
       <aside class="rail">
-        <div class="brand"><img src="/favicon.svg" alt="" class="logo"><span>MySQL MCP</span></div>
+        <div class="brand"><img src="/favicon.svg" alt="" class="logo"><span>Safer SQL MCP</span></div>
         <div class="rail-in">
           <p id="ask-from">Your agent is asking</p>
           <p class="rail-name" id="rail-name"></p>

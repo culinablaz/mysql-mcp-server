@@ -1,0 +1,78 @@
+package io.github.culinablaz.safersqlmcp.tools;
+
+import java.sql.SQLException;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
+import io.modelcontextprotocol.spec.McpSchema;
+
+import io.github.culinablaz.safersqlmcp.approval.InvalidArgumentException;
+import io.github.culinablaz.safersqlmcp.db.ConnectionUnavailableException;
+import io.github.culinablaz.safersqlmcp.db.ProfileRuntime;
+import io.github.culinablaz.safersqlmcp.dialect.Explain;
+import io.github.culinablaz.safersqlmcp.sql.Classification;
+import io.github.culinablaz.safersqlmcp.sql.SqlRejectedException;
+
+/**
+ * {@code explain_query}: MySQL's plan for a statement, in tree or JSON format. EXPLAIN ANALYZE
+ * actually runs the statement, so it is only allowed for SELECT, TABLE and VALUES.
+ */
+public final class ExplainQueryTool extends AbstractTool {
+
+    public static final String NAME = "explain_query";
+
+    public ExplainQueryTool(ToolContext context) {
+        super(context);
+    }
+
+    @Override
+    public McpSchema.Tool definition() {
+        return McpSchema.Tool.builder(NAME, Schemas.object(Schemas.props(
+                        "connection", Schemas.readConnection(),
+                        "sql", Schemas.string("The statement, without EXPLAIN"),
+                        "format", Schemas.enumOf("Default tree", "tree", "json"),
+                        "analyze", Schemas.bool("Run a SELECT and report actual times and rows")),
+                        "sql"))
+                .title("Explain query")
+                .description("Show the execution plan for a statement. Use before heavy joins. On MariaDB, tree "
+                        + "gives the classic EXPLAIN table.")
+                .annotations(READ_ONLY)
+                .build();
+    }
+
+    @Override
+    protected CallToolResult execute(Invocation call)
+            throws InvalidArgumentException, SqlRejectedException, ConnectionUnavailableException, SQLException {
+        ProfileRuntime runtime = call.readConnection();
+        String sql = call.requiredString("sql");
+        call.recordSql(sql);
+        String format = call.optionalString("format");
+        format = format == null ? "tree" : format;
+        if (!format.equals("tree") && !format.equals("json")) {
+            throw new InvalidArgumentException("'format' must be tree or json.");
+        }
+        boolean analyze = call.optionalBool("analyze", false);
+        Classification c = runtime.policy().checkExplainable(sql, analyze);
+        call.statementType = (analyze ? "EXPLAIN ANALYZE " : "EXPLAIN ") + c.label();
+        Explain explain;
+        try {
+            explain = runtime.dialect().explain(format, analyze, c.sql());
+        } catch (IllegalArgumentException e) {
+            throw new InvalidArgumentException(e.getMessage());
+        }
+        format = explain.format();
+        long start = System.nanoTime();
+        String plan = context.executor().explain(runtime, explain.sql(), c.kind().isQuery());
+        long elapsedMs = (System.nanoTime() - start) / 1_000_000;
+        int max = runtime.profile().limits().maxResponseBytes();
+        if (plan.length() > max) {
+            plan = plan.substring(0, max) + "\n…[plan cut at " + max + " characters]";
+        }
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("plan", plan);
+        out.put("format", format);
+        out.put("elapsedMs", elapsedMs);
+        return success(out);
+    }
+}

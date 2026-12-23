@@ -1,4 +1,4 @@
-# mysql-mcp-server
+# safer-sql-mcp
 
 Let your AI agent work with MySQL and MariaDB without handing it the password. It can only read, until
 you say otherwise. If you let it change data, it asks you first by default and shows you what would change.
@@ -8,7 +8,7 @@ you say otherwise. If you let it change data, it asks you first by default and s
 *What you see with **Ask me before each change** on. It is on by default for every connection that can
 change data, and you can turn it off per connection.*
 
-mysql-mcp-server is an [MCP](https://modelcontextprotocol.io) server: a small program that your editor
+safer-sql-mcp is an [MCP](https://modelcontextprotocol.io) server: a small program that your editor
 starts in the background. It works with Claude Code, Cursor, VS Code, GitHub Copilot CLI, Codex, Claude
 Desktop and any other MCP client. The server keeps the logins and checks every statement before it runs.
 
@@ -62,38 +62,38 @@ You need a database and an account to log in with. For anything important, give 
    **Option A. Homebrew.** Run:
 
    ```bash
-   brew install culinablaz/tap/mysql-mcp-server
+   brew install culinablaz/tap/safer-sql-mcp
    ```
 
    That's all; go to step 2.
 
    **Option B. Download a bundle.** From the
-   [latest release](https://github.com/culinablaz/mysql-mcp-server/releases/latest), download the
+   [latest release](https://github.com/culinablaz/safer-sql-mcp/releases/latest), download the
    one file for your system:
 
    | System | File |
    | --- | --- |
-   | macOS, Apple silicon | `mysql-mcp-server-<version>-macos-arm64.tar.gz` |
-   | macOS, Intel | `mysql-mcp-server-<version>-macos-x64.tar.gz` |
-   | Linux, x64 | `mysql-mcp-server-<version>-linux-x64.tar.gz` |
-   | Linux, arm64 | `mysql-mcp-server-<version>-linux-arm64.tar.gz` |
-   | Windows, x64 | `mysql-mcp-server-<version>-windows-x64.zip` |
+   | macOS, Apple silicon | `safer-sql-mcp-<version>-macos-arm64.tar.gz` |
+   | macOS, Intel | `safer-sql-mcp-<version>-macos-x64.tar.gz` |
+   | Linux, x64 | `safer-sql-mcp-<version>-linux-x64.tar.gz` |
+   | Linux, arm64 | `safer-sql-mcp-<version>-linux-arm64.tar.gz` |
+   | Windows, x64 | `safer-sql-mcp-<version>-windows-x64.zip` |
 
    Unpack it into a folder where it can stay, such as `~/tools`: your editors will start it from
    there, so don't leave it in Downloads. On macOS, if the system refuses to run it, clear the download
    mark with `xattr -dr com.apple.quarantine <unpacked folder>`.
 
-   **Option C. Plain jar.** From the same release, download `mysql-mcp-server-<version>.jar` and keep
+   **Option C. Plain jar.** From the same release, download `safer-sql-mcp-<version>.jar` and keep
    it in a folder where it can stay. It needs Java 25 or newer on your `PATH`.
 
 2. **Open the setup page.** In a terminal, run the command for the option you picked in step 1:
 
    | You installed with | Run |
    | --- | --- |
-   | A. Homebrew | `mysql-mcp-server` |
-   | B. Bundle, macOS or Linux | `<unpacked folder>/bin/mysql-mcp-server`, for example `~/tools/mysql-mcp-server-<version>-macos-arm64/bin/mysql-mcp-server` |
-   | B. Bundle, Windows | `<unpacked folder>\bin\mysql-mcp-server.cmd` |
-   | C. Plain jar | `java -jar <path to>/mysql-mcp-server-<version>.jar setup` |
+   | A. Homebrew | `safer-sql-mcp` |
+   | B. Bundle, macOS or Linux | `<unpacked folder>/bin/safer-sql-mcp`, for example `~/tools/safer-sql-mcp-<version>-macos-arm64/bin/safer-sql-mcp` |
+   | B. Bundle, Windows | `<unpacked folder>\bin\safer-sql-mcp.cmd` |
+   | C. Plain jar | `java -jar <path to>/safer-sql-mcp-<version>.jar setup` |
 
    The setup page opens in its own window, or in a browser tab. The command ends when you close it.
 
@@ -150,15 +150,36 @@ databases.
 
 ## Later on
 
-- **Open the setup page again:** ask your agent to *open the MySQL setup*, or run the command from step 2.
+- **Open the setup page again:** ask your agent to *open the safer-sql-mcp setup*, or run the command from step 2.
   Saved changes reach your editors within seconds.
 - **Let your agent fill in the form:** tell it, for example, *"add staging through kubectl, namespace
   db-proxy, user dev-user-1"*. The setup page opens with its suggestion, and nothing is saved until you
   check it, type the password and click **Test and save**. A tunnel command also needs your tick.
 - **Upgrade,** depending on the option you installed with:
-  - **A. Homebrew:** run `brew upgrade mysql-mcp-server`. Your editors keep working.
+  - **A. Homebrew:** run `brew upgrade safer-sql-mcp`. Your editors keep working.
   - **B. Bundle** or **C. Plain jar:** download the new version, open the setup page from it (step 2), and
     under **Editors** click **Update** next to each editor. Then you can delete the old version.
+
+### Coming from mysql-mcp-server
+
+safer-sql-mcp is the new name of mysql-mcp-server, from version 0.8.0 on. It has its own folder,
+`~/.config/safer-sql-mcp`, and leaves the old one, `~/.config/mysql-mcp-server`, alone.
+
+1. Get the new version.
+   - **A. Homebrew:** run the command below once. A plain `brew upgrade` can leave you on the old version without
+     saying so, because Homebrew asks you to trust a formula by its name.
+
+     ```bash
+     brew update && brew upgrade culinablaz/tap/safer-sql-mcp
+     ```
+
+   - **B. Bundle** or **C. Plain jar:** download the new version, as in step 1 of the quick start.
+2. Open its setup page (step 2 of the quick start) and add your connections again. The page starts empty.
+3. Under **Editors**, click **Update** next to each editor, then restart it. The editor now lists the server as
+   `safer-sql-mcp`, no longer as `mysql`, and may ask you to allow the tools again.
+
+Until you click **Update**, an editor keeps using your old connections from the old folder. Once every editor is
+updated, you can delete that folder.
 
 ## What the agent gets
 

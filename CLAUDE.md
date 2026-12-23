@@ -53,10 +53,10 @@ that needs another JDK module must add it there. `bundles.yml` runs the end-to-e
 runtime, which catches a missing one; it runs on a release, on pull requests that touch the packaging, and by
 hand, so run it by hand after adding a driver or library. It installs the Linux bundle with Homebrew before
 anything is published; the same check on a Mac (`macos.yml`) runs beside publishing, because GitHub sometimes has no
-Mac free. Keep publishing independent of it. The Homebrew formula is `src/bundle/homebrew/mysql-mcp-server.rb`, filled in by
+Mac free. Keep publishing independent of it. The Homebrew formula is `src/bundle/homebrew/safer-sql-mcp.rb`, filled in by
 `./mvnw -Pbundle antrun:run@formula`; edit it here, never in the tap. It has no dependencies; keep it that way.
 
-The launcher sets `MYSQL_MCP_LAUNCHER` to its own path (Homebrew's to the stable one in its `bin`); `ClientSetup`
+The launcher sets `SAFER_SQL_MCP_LAUNCHER` to its own path (Homebrew's to the stable one in its `bin`); `ClientSetup`
 then writes that command into editors instead of `java -jar`, so `brew upgrade` never leaves an editor pointing at
 a deleted path.
 

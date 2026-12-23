@@ -4,7 +4,7 @@ about: The server rejected a statement that MySQL or MariaDB would run safely
 labels: false-denial
 ---
 
-**Version** (`mysql-mcp-server --version`):
+**Version** (`safer-sql-mcp --version`):
 
 **Database** (MySQL or MariaDB, and version):
 

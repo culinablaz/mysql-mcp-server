@@ -6,11 +6,11 @@ editor, and what the agent can do for you.
 ## The setup page
 
 ```bash
-mysql-mcp-server
+safer-sql-mcp
 ```
 
-(With a downloaded bundle instead of Homebrew, run `bin/mysql-mcp-server` in the unpacked folder, or
-`bin\mysql-mcp-server.cmd` on Windows. With the plain jar: `java -jar mysql-mcp-server.jar setup`.)
+(With a downloaded bundle instead of Homebrew, run `bin/safer-sql-mcp` in the unpacked folder, or
+`bin\safer-sql-mcp.cmd` on Windows. With the plain jar: `java -jar safer-sql-mcp.jar setup`.)
 
 Run in a terminal with no command, it opens this page; run by an editor, whose stdin and stdout are
 pipes, it is the MCP server. `setup` and `serve` say which one you want, whoever runs it: editors added
@@ -52,7 +52,7 @@ setup** at the bottom of the sidebar. `--no-browser` only prints the link;
 `--ui-port <n>` picks the port.
 
 **Passwords.** *On this computer*, the default, puts each password in its own file,
-`~/.config/mysql-mcp-server/secrets/<name>`, readable only by your user account (on Windows, with the
+`~/.config/safer-sql-mcp/secrets/<name>`, readable only by your user account (on Windows, with the
 rights of that folder), and the config refers to it with `file:`. Keeping passwords out of `config.yaml` means the config is safe to show or paste.
 The page never sends a saved password back to the browser. Renaming a connection moves
 its password without retyping. If `config.yaml` holds a password as plain text, the page says so at the top,
@@ -68,7 +68,7 @@ How the page keeps others out is in [security.md](security.md#the-setup-page).
 
 You do not need the terminal again:
 
-- **Ask your agent** to *open the MySQL setup*. Its `open_setup` tool opens the page in a window on
+- **Ask your agent** to *open the safer-sql-mcp setup*. Its `open_setup` tool opens the page in a window on
   your screen. The agent never gets the page's link.
 - **Or run the same command.** **Copy command to reopen** at the bottom of the sidebar copies it.
 
@@ -80,10 +80,14 @@ higher access, fewer masks, and so on), the page says so at the top, and **Look 
 **Keep them** if you made them; **Undo them** puts back what you last saved here. Until you choose, they do not take effect
 and the page cannot save. See [Configuration](configuration.md#edits-made-outside-the-setup-page).
 
-Installed with Homebrew, editors run the `mysql-mcp-server` command, so `brew upgrade` needs nothing
+Installed with Homebrew, editors run the `safer-sql-mcp` command, so `brew upgrade` needs nothing
 else. After you unpack a newer bundle, or move one, open the page from the new one. The Editors section
 shows **Update** next to editors that still point to the old one, or to a jar after you switched to a
 bundle or Homebrew.
+
+Editors set up when the server was called mysql-mcp-server list it as `mysql` and show **Update** too. They keep
+using the config file they were given until you click it. **Update** replaces that entry with `safer-sql-mcp` and the
+config file this page shows, so add your connections here first.
 
 ## Editors
 
@@ -91,24 +95,24 @@ bundle or Homebrew.
 
 **Add** under Editors writes the server into the tool's own settings with an absolute path, so tools
 started from the Dock or Start menu (which do not see your shell's PATH) still find it. Installed with
-Homebrew, that is the `mysql-mcp-server` command in Homebrew's `bin` folder; from an unpacked bundle, the
-bundle's `bin/mysql-mcp-server` (on Windows, the bundle's own `java.exe` and jar). With the plain jar it
+Homebrew, that is the `safer-sql-mcp` command in Homebrew's `bin` folder; from an unpacked bundle, the
+bundle's `bin/safer-sql-mcp` (on Windows, the bundle's own `java.exe` and jar). With the plain jar it
 is the `java` that runs the page and the jar; a Homebrew-installed Java is written by its `opt` path,
 which stays the same when `brew upgrade` installs a newer Java. Then restart the tool, or reload its MCP servers.
 
 | Tool | Where **Add** writes |
 | --- | --- |
-| Claude Code | `claude mcp add -s user mysql -- …` (your user settings, every project) |
+| Claude Code | `claude mcp add -s user safer-sql-mcp -- …` (your user settings, every project) |
 | Cursor | `~/.cursor/mcp.json` |
 | VS Code (GitHub Copilot) | `mcp.json` in your VS Code user folder (`~/Library/Application Support/Code/User`, `%APPDATA%\Code\User`, `~/.config/Code/User`) |
 | GitHub Copilot CLI | `~/.copilot/mcp-config.json` (or `$COPILOT_HOME`) |
-| Codex | `[mcp_servers.mysql]` in `~/.codex/config.toml` (or `$CODEX_HOME`) |
+| Codex | `[mcp_servers.safer-sql-mcp]` in `~/.codex/config.toml` (or `$CODEX_HOME`) |
 | Claude Desktop | `claude_desktop_config.json` in Claude's folder (`~/Library/Application Support/Claude`, `%APPDATA%\Claude`, `~/.config/Claude`) |
 
 - Other servers and settings in those files stay as they are, and the previous version is kept as
   `<file>.bak`. A file that is not valid JSON is left alone, and so is a Codex file that lists servers
   in a form the page cannot edit line by line (dotted keys or inline tables).
-- A different server already called `mysql` is never replaced without asking: the row says so and the
+- A different server already called `safer-sql-mcp` is never replaced without asking: the row says so and the
   button reads **Replace**.
 - **Set it up by hand** shows exactly what would be written, so you can do it yourself. **Another tool**
   has the plain command for any other MCP client (stdio transport).
@@ -135,9 +139,9 @@ Installed with Homebrew, the entry is just the command and the config file:
 ```json
 {
   "mcpServers": {
-    "mysql": {
-      "command": "/opt/homebrew/bin/mysql-mcp-server",
-      "args": ["serve", "--config", "/path/to/.config/mysql-mcp-server/config.yaml"]
+    "safer-sql-mcp": {
+      "command": "/opt/homebrew/bin/safer-sql-mcp",
+      "args": ["serve", "--config", "/path/to/.config/safer-sql-mcp/config.yaml"]
     }
   }
 }
@@ -145,17 +149,17 @@ Installed with Homebrew, the entry is just the command and the config file:
 
 (`brew --prefix` gives the folder: `/opt/homebrew` on Apple silicon, `/usr/local` on Intel Macs,
 `/home/linuxbrew/.linuxbrew` on Linux.) An unpacked bundle is the same with the path of its
-`bin/mysql-mcp-server` as the command. With the plain jar, the entry each tool needs, with your own
+`bin/safer-sql-mcp` as the command. With the plain jar, the entry each tool needs, with your own
 paths:
 
 ```json
 {
   "mcpServers": {
-    "mysql": {
+    "safer-sql-mcp": {
       "command": "/path/to/java",
       "args": ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1",
-               "-jar", "/path/to/mysql-mcp-server.jar", "serve",
-               "--config", "/path/to/.config/mysql-mcp-server/config.yaml"]
+               "-jar", "/path/to/safer-sql-mcp.jar", "serve",
+               "--config", "/path/to/.config/safer-sql-mcp/config.yaml"]
     }
   }
 }
@@ -167,9 +171,9 @@ paths:
 - **Codex:**
 
   ```toml
-  [mcp_servers.mysql]
+  [mcp_servers.safer-sql-mcp]
   command = "/path/to/java"
-  args = ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-jar", "/path/to/mysql-mcp-server.jar", "serve", "--config", "/path/to/config.yaml"]
+  args = ["-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-jar", "/path/to/safer-sql-mcp.jar", "serve", "--config", "/path/to/config.yaml"]
   startup_timeout_sec = 30
   tool_timeout_sec = 3960
   ```
@@ -180,7 +184,7 @@ paths:
 - **Claude Code:**
 
   ```bash
-  claude mcp add -s user mysql -- java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -jar /path/to/mysql-mcp-server.jar serve --config /path/to/config.yaml
+  claude mcp add -s user safer-sql-mcp -- java -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -jar /path/to/safer-sql-mcp.jar serve --config /path/to/config.yaml
   ```
 
 ## Let the agent help
@@ -188,7 +192,7 @@ paths:
 **Opening the page.** `open_setup` is always available, also before there is a config file: the
 server then starts without connections, offers only `list_connections`, `open_setup` and
 `propose_connection`, and gains the other tools as soon as you save a connection. On a machine without a browser (Linux without a
-graphical session), the tool says so and the agent asks you to run `mysql-mcp-server` in a terminal.
+graphical session), the tool says so and the agent asks you to run `safer-sql-mcp` in a terminal.
 
 **Proposing a connection.** Unless you turn off *Let the agent propose connections* under Settings
 (`setup.agentProposals: false`), `propose_connection` lets the agent fill in a connection for you:

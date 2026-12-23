@@ -38,6 +38,14 @@ jobs:
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
+      # The formula points at this address; a release under another repository name could not be installed.
+      - name: The repository has the name the formula uses
+        run: |
+          if [ "$GITHUB_REPOSITORY" != culinablaz/safer-sql-mcp ]; then
+            echo "::error::Rename the repository to safer-sql-mcp (Settings, General) before releasing"
+            exit 1
+          fi
+
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -52,12 +60,12 @@ jobs:
 
       - name: Check the jar reports its version
         run: |
-          out="$(java -jar target/mysql-mcp-server.jar --version)"
+          out="$(java -jar target/safer-sql-mcp.jar --version)"
           echo "$out"
-          [ "$out" = "mysql-mcp-server ${{ steps.version.outputs.version }}" ]
+          [ "$out" = "safer-sql-mcp ${{ steps.version.outputs.version }}" ]
 
       - name: Name the jar after its version
-        run: mkdir jar && cp target/mysql-mcp-server.jar "jar/mysql-mcp-server-${{ steps.version.outputs.version }}.jar"
+        run: mkdir jar && cp target/safer-sql-mcp.jar "jar/safer-sql-mcp-${{ steps.version.outputs.version }}.jar"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -98,13 +106,13 @@ jobs:
 
       - name: Checksums
         run: |
-          mv dist/mysql-mcp-server.rb .
-          grep -q "releases/download/v$VERSION/mysql-mcp-server-$VERSION-macos-arm64.tar.gz" mysql-mcp-server.rb
+          mv dist/safer-sql-mcp.rb .
+          grep -q "releases/download/v$VERSION/safer-sql-mcp-$VERSION-macos-arm64.tar.gz" safer-sql-mcp.rb
           cd dist
           for file in *; do sha256sum "$file" > "$file.sha256"; done
           ls -l
-          [ "$(ls mysql-mcp-server-"$VERSION"-* | grep -vc sha256)" = 5 ]
-          [ -f "mysql-mcp-server-$VERSION.jar" ]
+          [ "$(ls safer-sql-mcp-"$VERSION"-* | grep -vc sha256)" = 5 ]
+          [ -f "safer-sql-mcp-$VERSION.jar" ]
 
       - name: Publish the GitHub release
         env:
@@ -129,8 +137,13 @@ jobs:
         if: ${{ env.TAP_TOKEN != '' }}
         working-directory: tap
         run: |
-          cp ../mysql-mcp-server.rb Formula/mysql-mcp-server.rb
+          cp ../safer-sql-mcp.rb Formula/safer-sql-mcp.rb
+          # The formula's name before 0.8.0: Homebrew moves installs of it to the new one.
+          rm -f Formula/mysql-mcp-server.rb
+          echo '{ "mysql-mcp-server": "safer-sql-mcp" }' > formula_renames.json
+          sed -i 's/mysql-mcp-server/safer-sql-mcp/g' README.md
           git config user.name "Blaž Čulina"
           git config user.email "114929262+culinablaz@users.noreply.github.com"
-          git commit -am "mysql-mcp-server $VERSION"
+          git add -A
+          git commit -m "safer-sql-mcp $VERSION"
           git push

@@ -1,0 +1,23 @@
+#!/bin/sh
+# Starts safer-sql-mcp with the Java runtime that ships in this bundle. Nothing else needs installing.
+set -e
+
+self="$0"
+while [ -L "$self" ]; do
+  link="$(readlink "$self")"
+  case "$link" in
+    /*) self="$link" ;;
+    *) self="$(dirname "$self")/$link" ;;
+  esac
+done
+home="$(cd "$(dirname "$self")/.." && pwd -P)"
+
+# The command the setup page writes into editors. An installer with a path that survives upgrades
+# (Homebrew's formula) sets this before calling us.
+if [ -z "${SAFER_SQL_MCP_LAUNCHER:-}" ]; then
+  SAFER_SQL_MCP_LAUNCHER="$home/bin/safer-sql-mcp"
+  export SAFER_SQL_MCP_LAUNCHER
+fi
+
+exec "$home/runtime/bin/java" -Xmx64m -XX:+UseSerialGC -XX:TieredStopAtLevel=1 \
+  -jar "$home/lib/safer-sql-mcp.jar" "$@"

@@ -1,0 +1,2 @@
+io.github.culinablaz.safersqlmcp.dialect.mysql.MySqlDriver
+io.github.culinablaz.safersqlmcp.dialect.postgres.PostgresDriver

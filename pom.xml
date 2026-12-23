@@ -5,13 +5,13 @@
   <modelVersion>4.0.0</modelVersion>
 
   <groupId>io.github.culinablaz</groupId>
-  <artifactId>mysql-mcp-server</artifactId>
-  <version>0.7.0-SNAPSHOT</version>
+  <artifactId>safer-sql-mcp</artifactId>
+  <version>0.8.0-SNAPSHOT</version>
   <packaging>jar</packaging>
 
-  <name>mysql-mcp-server</name>
+  <name>safer-sql-mcp</name>
   <description>MCP server that gives AI coding agents guarded access to MySQL and MariaDB while credentials stay in the server.</description>
-  <url>https://github.com/culinablaz/mysql-mcp-server</url>
+  <url>https://github.com/culinablaz/safer-sql-mcp</url>
 
   <licenses>
     <license>
@@ -174,21 +174,21 @@
   </dependencies>
 
   <build>
-    <finalName>mysql-mcp-server</finalName>
+    <finalName>safer-sql-mcp</finalName>
 
     <resources>
       <resource>
         <directory>src/main/resources</directory>
         <filtering>false</filtering>
         <excludes>
-          <exclude>mysql-mcp-server/version.properties</exclude>
+          <exclude>safer-sql-mcp/version.properties</exclude>
         </excludes>
       </resource>
       <resource>
         <directory>src/main/resources</directory>
         <filtering>true</filtering>
         <includes>
-          <include>mysql-mcp-server/version.properties</include>
+          <include>safer-sql-mcp/version.properties</include>
         </includes>
       </resource>
     </resources>
@@ -297,7 +297,7 @@
         <configuration>
           <archive>
             <manifest>
-              <mainClass>io.github.culinablaz.mysqlmcp.app.Main</mainClass>
+              <mainClass>io.github.culinablaz.safersqlmcp.app.Main</mainClass>
               <addDefaultImplementationEntries>true</addDefaultImplementationEntries>
             </manifest>
           </archive>
@@ -336,7 +336,7 @@
                   <addHeader>false</addHeader>
                 </transformer>
                 <transformer implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
-                  <mainClass>io.github.culinablaz.mysqlmcp.app.Main</mainClass>
+                  <mainClass>io.github.culinablaz.safersqlmcp.app.Main</mainClass>
                   <manifestEntries>
                     <Multi-Release>true</Multi-Release>
                     <Implementation-Title>${project.artifactId}</Implementation-Title>
@@ -383,7 +383,7 @@
     <!--
       ./mvnw -Pbundle package -DskipTests
       Builds the bundles users download, for every system at once, into target/bundle/:
-      mysql-mcp-server-<version>-<os>-<arch>.tar.gz (.zip for Windows). A bundle is the server, a launcher and
+      safer-sql-mcp-<version>-<os>-<arch>.tar.gz (.zip for Windows). A bundle is the server, a launcher and
       a Java runtime cut down with jlink to the modules the server uses, so users need no Java.
       jlink can build a runtime for another system from that system's Java modules (jmods), so one machine
       builds them all. The jmods are downloaded from the Temurin release that matches the JDK running Maven,
@@ -454,7 +454,7 @@
                           <equals arg1="@{os}" arg2="windows"/>
                         </condition>
                         <local name="b.name"/>
-                        <property name="b.name" value="mysql-mcp-server-${project.version}-@{os}-@{arch}"/>
+                        <property name="b.name" value="safer-sql-mcp-${project.version}-@{os}-@{arch}"/>
                         <local name="b.jmods"/>
                         <property name="b.jmods" value="${jmods.dir}/@{os}-@{arch}"/>
 
@@ -486,10 +486,10 @@
                         <copy file="${project.build.directory}/${project.build.finalName}.jar"
                               todir="${bundles.dir}/${b.name}/lib"/>
                         <copy file="${project.basedir}/LICENSE" todir="${bundles.dir}/${b.name}"/>
-                        <copy file="${project.basedir}/src/bundle/bin/mysql-mcp-server"
+                        <copy file="${project.basedir}/src/bundle/bin/safer-sql-mcp"
                               todir="${bundles.dir}/${b.name}/bin" unless:set="b.windows"/>
-                        <chmod file="${bundles.dir}/${b.name}/bin/mysql-mcp-server" perm="755" unless:set="b.windows"/>
-                        <copy file="${project.basedir}/src/bundle/bin/mysql-mcp-server.cmd"
+                        <chmod file="${bundles.dir}/${b.name}/bin/safer-sql-mcp" perm="755" unless:set="b.windows"/>
+                        <copy file="${project.basedir}/src/bundle/bin/safer-sql-mcp.cmd"
                               todir="${bundles.dir}/${b.name}/bin" if:set="b.windows"/>
 
                         <!-- tar keeps the runtime's permissions and links; Ant's own tar task would not. -->
@@ -514,7 +514,7 @@
               </execution>
               <!--
                 ./mvnw -Pbundle antrun:run@formula
-                Writes target/homebrew/mysql-mcp-server.rb, the Homebrew formula for the bundles in target/bundle.
+                Writes target/homebrew/safer-sql-mcp.rb, the Homebrew formula for the bundles in target/bundle.
               -->
               <execution>
                 <id>formula</id>
@@ -525,17 +525,17 @@
                   <target>
                     <property name="formula.bundles" value="${project.build.directory}/bundle"/>
                     <property name="formula.url"
-                              value="https://github.com/culinablaz/mysql-mcp-server/releases/download/v${project.version}"/>
-                    <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-macos-arm64.tar.gz"
+                              value="https://github.com/culinablaz/safer-sql-mcp/releases/download/v${project.version}"/>
+                    <checksum file="${formula.bundles}/safer-sql-mcp-${project.version}-macos-arm64.tar.gz"
                               algorithm="SHA-256" property="sha256.macos-arm64"/>
-                    <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-macos-x64.tar.gz"
+                    <checksum file="${formula.bundles}/safer-sql-mcp-${project.version}-macos-x64.tar.gz"
                               algorithm="SHA-256" property="sha256.macos-x64"/>
-                    <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-linux-x64.tar.gz"
+                    <checksum file="${formula.bundles}/safer-sql-mcp-${project.version}-linux-x64.tar.gz"
                               algorithm="SHA-256" property="sha256.linux-x64"/>
-                    <checksum file="${formula.bundles}/mysql-mcp-server-${project.version}-linux-arm64.tar.gz"
+                    <checksum file="${formula.bundles}/safer-sql-mcp-${project.version}-linux-arm64.tar.gz"
                               algorithm="SHA-256" property="sha256.linux-arm64"/>
-                    <copy file="${project.basedir}/src/bundle/homebrew/mysql-mcp-server.rb"
-                          tofile="${project.build.directory}/homebrew/mysql-mcp-server.rb" overwrite="true">
+                    <copy file="${project.basedir}/src/bundle/homebrew/safer-sql-mcp.rb"
+                          tofile="${project.build.directory}/homebrew/safer-sql-mcp.rb" overwrite="true">
                       <filterset>
                         <filter token="version" value="${project.version}"/>
                         <filter token="url" value="${formula.url}"/>

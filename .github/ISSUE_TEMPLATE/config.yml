@@ -1,5 +1,5 @@
 blank_issues_enabled: true
 contact_links:
   - name: Report a way around a safety check
-    url: https://github.com/culinablaz/mysql-mcp-server/security/advisories/new
+    url: https://github.com/culinablaz/safer-sql-mcp/security/advisories/new
     about: Privately, please. See SECURITY.md.
