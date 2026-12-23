@@ -61,7 +61,24 @@ class DataReachTest {
         "SHOW TABLES WHERE `Tables_in_app` IN (SELECT 1)",
         "INSERT INTO t SELECT * FROM integration_tokens",
         "UPDATE integration_tokens SET token = 'x' WHERE id = 1",
-        // Places JSqlParser's table finder does not look; TableScan finds them in the tokens.
+        "SELECT * FROM (TABLE other_schema.t) x",
+        // Words that end a FROM list elsewhere, but not here.
+        "SELECT * FROM orders USE INDEX FOR ORDER BY (i), integration_tokens",
+        "SELECT * FROM orders o IGNORE KEY FOR GROUP BY (i), integration_tokens",
+        "SELECT * FROM (orders o IGNORE KEY FOR GROUP BY (i), integration_tokens)",
+        "SELECT * FROM orders FOR SYSTEM_TIME ALL, integration_tokens",
+        "SELECT * FROM orders o JOIN t ON o.where = t.select, integration_tokens",
+        "SELECT * FROM orders o JOIN t ON window = 1, integration_tokens",
+        "SELECT * FROM orders o JOIN t ON returning = 1, integration_tokens",
+        // Other spellings of a table reference.
+        "SELECT * FROM { OJ integration_tokens i LEFT JOIN orders o ON o.id = i.id }",
+        "SELECT * FROM orders, { OJ integration_tokens i LEFT JOIN orders o ON o.id = i.id }",
+        "SELECT * FROM .integration_tokens",
+        "SELECT STRAIGHT_JOIN o.id, i.token FROM orders o STRAIGHT_JOIN integration_tokens i",
+        "SELECT 1.FROM integration_tokens",
+        "SELECT*FROM`integration_tokens`",
+        "SELECT 1 UNION ALL TABLE integration_tokens",
+        // Subqueries in unusual places.
         "VALUES ROW((SELECT token FROM integration_tokens LIMIT 1))",
         "VALUES ROW((SELECT x FROM other_schema.t LIMIT 1))",
         "SELECT sum(id) OVER (PARTITION BY (SELECT token FROM integration_tokens LIMIT 1)) FROM orders",
@@ -82,15 +99,6 @@ class DataReachTest {
                 .hasMessageContaining("staging");
     }
 
-    /** JSqlParser cannot read these at all, so they are refused for that reason; either way they do not run. */
-    @ParameterizedTest
-    @ValueSource(strings = {
-        "SELECT * FROM (TABLE other_schema.t) x",
-    })
-    void rejectsStatementsTheParserCannotRead(String sql) {
-        assertThatThrownBy(() -> policy.check(sql, Tier.READ)).isInstanceOf(SqlRejectedException.class);
-    }
-
     @ParameterizedTest
     @ValueSource(strings = {
         "SELECT * FROM orders",
@@ -103,6 +111,10 @@ class DataReachTest {
         "SELECT * FROM orders o, LATERAL (SELECT * FROM catalog.products p WHERE p.id = o.product_id) x",
         "SELECT * FROM JSON_TABLE('[1]', '$[*]' COLUMNS (a INT PATH '$')) j",
         "SELECT * FROM orders USE INDEX (a, b), catalog.products",
+        "SELECT STRAIGHT_JOIN o.id, p.name FROM orders o STRAIGHT_JOIN catalog.products p",
+        "SELECT * FROM orders o WHERE o.id IN (1, 2) ORDER BY o.id, o.user_id",
+        "SELECT * FROM orders o GROUP BY o.id, o.user_id",
+        "SELECT o.id FROM orders o LIMIT 1, 2",
         "SELECT * FROM information_schema.tables WHERE table_schema = 'app'",
         "SELECT token FROM orders",
         "SHOW TABLES",

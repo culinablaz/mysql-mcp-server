@@ -233,7 +233,8 @@ class PostgresReadIT {
                 .denyTableData("secrets").build(), "reader_pw");
         try (ToolHarness tools = new ToolHarness(limited)) {
             assertThat(tools.call("run_query", "connection", "pg", "sql", "SELECT * FROM orders").isError()).isFalse();
-            for (String sql : List.of("SELECT * FROM secrets", "SELECT secret_of(1)", "SELECT public.secret_of(1)",
+            for (String sql : List.of("SELECT * FROM secrets", "SELECT * FROM ONLY secrets",
+                    "SELECT 1 AS from, s.* FROM secrets s", "VALUES ((SELECT max(id) FROM secrets))", "SELECT secret_of(1)", "SELECT public.secret_of(1)",
                     "SELECT * FROM pg_stats", "SELECT * FROM sales.\"Big Table\"")) {
                 CallToolResult result = tools.call("run_query", "connection", "pg", "sql", sql);
                 assertThat(result.isError()).as("%s: %s", sql, text(result)).isTrue();

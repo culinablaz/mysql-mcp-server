@@ -428,8 +428,8 @@ class ReadPathIT {
     }
 
     /**
-     * Places where a table can hide from JSqlParser's table finder. Each one really reads the table on
-     * the server (shown with an unrestricted connection), and denyTableData refuses every one.
+     * Places where a table can hide from a table finder. Each one really reads the table on the server (shown with
+     * an unrestricted connection), and denyTableData refuses every one.
      */
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
@@ -441,10 +441,13 @@ class ReadPathIT {
         // Statements whose result carries the token.
         List<String> leaking = new java.util.ArrayList<>(List.of(
                 "SELECT (WITH integration_tokens AS (SELECT 1) SELECT 1) AS one, s.token FROM integration_tokens s",
+                "SELECT i.token FROM orders o USE INDEX FOR ORDER BY (PRIMARY), integration_tokens i",
+                "SELECT i.token FROM { OJ integration_tokens i LEFT JOIN orders o ON o.id = i.id }",
                 "SELECT token FROM integration_tokens s "
                         + "WHERE 1 IN (WITH integration_tokens AS (SELECT 1 AS a) SELECT a FROM integration_tokens)"));
         if (server.mariadb()) {
             leaking.add("VALUES ((SELECT token FROM integration_tokens LIMIT 1))");
+            leaking.add("SELECT token FROM .integration_tokens");
         } else {
             leaking.add("VALUES ROW((SELECT token FROM integration_tokens LIMIT 1))");
             leaking.add("SELECT * FROM (TABLE integration_tokens) x");
@@ -778,7 +781,7 @@ class ReadPathIT {
             // reads /*M!.
             assertThat(intOf(s, "SELECT 1 /*!50700 + 1 */")).as("/*!50700").isEqualTo(server.mariadb() ? 1 : 2);
             assertThat(intOf(s, "SELECT 1 /*M!100500 + 1 */")).as("/*M!").isEqualTo(server.mariadb() ? 2 : 1);
-            for (String notSql : List.of("SELECT 1 // comment", "SELECT 1 /* a /* b */ c */", "SELECT 0--/**/",
+            for (String notSql : List.of("SELECT FROM WHERE", "SELECT 1 // comment", "SELECT 1 /* a /* b */ c */", "SELECT 0--/**/",
                     "SEL/**/ECT 1", "SELECT\u00A01", "SELECT 1\u00A0+ 1")) {
                 assertThatThrownBy(() -> s.executeQuery(notSql)).as(notSql).isInstanceOf(SQLException.class);
             }

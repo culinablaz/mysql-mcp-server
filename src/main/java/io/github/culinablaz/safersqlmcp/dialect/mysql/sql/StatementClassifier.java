@@ -17,7 +17,6 @@ import net.sf.jsqlparser.JSQLParserException;
 import net.sf.jsqlparser.expression.Alias;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
 import net.sf.jsqlparser.schema.Table;
-import net.sf.jsqlparser.statement.DescribeStatement;
 import net.sf.jsqlparser.statement.Statement;
 import net.sf.jsqlparser.statement.Statements;
 import net.sf.jsqlparser.statement.UnsupportedStatement;
@@ -35,8 +34,6 @@ import net.sf.jsqlparser.statement.select.FromItem;
 import net.sf.jsqlparser.statement.select.Join;
 import net.sf.jsqlparser.statement.select.ParenthesedFromItem;
 import net.sf.jsqlparser.statement.select.Select;
-import net.sf.jsqlparser.statement.select.TableStatement;
-import net.sf.jsqlparser.statement.select.Values;
 import net.sf.jsqlparser.statement.truncate.Truncate;
 import net.sf.jsqlparser.statement.update.Update;
 import net.sf.jsqlparser.statement.upsert.Upsert;
@@ -58,15 +55,15 @@ import io.github.culinablaz.safersqlmcp.sql.token.TokenType;
 /**
  * Decides what a statement is, independent of any connection profile.
  *
- * <p>Two independent readings must agree before a statement is accepted:
- * <ol>
- *   <li>{@link SqlLexer} tokens, lexed the way MySQL lexes them, determine the statement type
- *       from its leading keywords and are scanned for forbidden keywords and functions.</li>
- *   <li>JSqlParser parses a copy with every comment removed and every string literal replaced by
- *       a placeholder, so it sees exactly the code MySQL will run. Its statement type must match,
- *       and its syntax tree supplies the table names for the data-reach checks.</li>
- * </ol>
- * Anything either reading cannot handle is rejected.
+ * <p>{@link SqlLexer} tokens, lexed the way MySQL lexes them, determine the statement type from its
+ * leading keywords, are scanned for forbidden keywords and functions, and give the table names
+ * ({@link TableScan}) for the data-reach checks. A read needs no more: it runs in a read-only transaction
+ * that is rolled back, and MySQL itself refuses what is not valid SQL.
+ *
+ * <p>For a write or DDL a second, independent reading must agree. JSqlParser parses a copy with every comment
+ * removed and every string literal replaced by a placeholder, so it sees exactly the code MySQL will run. Its
+ * statement type must match, and its syntax tree adds table names and says which table changes. What it cannot
+ * read is rejected.
  */
 public final class StatementClassifier {
 
@@ -137,7 +134,11 @@ public final class StatementClassifier {
         if (kind == StatementKind.DESCRIBE) {
             return Classification.read(kind, executable, describedTable(tokens), identifiers, calls);
         }
-        return classifyWithParser(executable, tokens, kind, identifiers, calls);
+        TableScan.Result scan = TableScan.scan(tokens, TableScan.MYSQL);
+        if (kind.tier() == Tier.READ) {
+            return Classification.read(kind, executable, scan.tables(), identifiers, scan.cteNames(), calls);
+        }
+        return classifyWithParser(executable, tokens, kind, identifiers, calls, scan);
     }
 
     // ---------------------------------------------------------------- lexing
@@ -614,7 +615,7 @@ public final class StatementClassifier {
     // ---------------------------------------------------------------- JSqlParser
 
     private Classification classifyWithParser(String executable, List<Token> tokens, StatementKind kind,
-            Set<String> identifiers, Set<FunctionCall> calls) throws SqlRejectedException {
+            Set<String> identifiers, Set<FunctionCall> calls, TableScan.Result scan) throws SqlRejectedException {
         Statement statement = parseQuotingNames(tokens);
         StatementKind parsedKind = astKind(statement);
         if (parsedKind == null) {
@@ -627,7 +628,6 @@ public final class StatementClassifier {
         }
         Set<TableRef> parsed = tables(statement, kind, tokens);
         Set<TableRef> targets = targets(statement, kind, tokens, parsed);
-        TableScan.Result scan = TableScan.scan(tokens);
         Set<TableRef> tables = union(parsed, scan);
         boolean dropsData = kind.isDrop()
                 || (kind == StatementKind.ALTER_TABLE && (alterDropsSomething(tokens) || alterLosesRows(tokens)))
@@ -778,15 +778,6 @@ public final class StatementClassifier {
     }
 
     private static StatementKind astKind(Statement st) {
-        if (st instanceof Values) {
-            return StatementKind.VALUES;
-        }
-        if (st instanceof TableStatement) {
-            return StatementKind.TABLE;
-        }
-        if (st instanceof Select) {
-            return StatementKind.SELECT;
-        }
         if (st instanceof Insert) {
             return StatementKind.INSERT;
         }
@@ -802,9 +793,6 @@ public final class StatementClassifier {
         }
         if (st instanceof Execute execute) {
             return execute.getExecType() == Execute.ExecType.CALL ? StatementKind.CALL : null;
-        }
-        if (st instanceof DescribeStatement) {
-            return StatementKind.DESCRIBE;
         }
         if (st instanceof CreateTable) {
             return StatementKind.CREATE_TABLE;
@@ -841,9 +829,6 @@ public final class StatementClassifier {
 
     /** All tables and views the statement names, or {@code null} when they cannot be determined. */
     private static Set<TableRef> tables(Statement st, StatementKind kind, List<Token> tokens) {
-        if (kind == StatementKind.VALUES) {
-            return Set.of();
-        }
         if (kind == StatementKind.DROP_INDEX) {
             TableRef table = tableAfterOn(tokens);
             return table == null ? null : Set.of(table);
@@ -859,20 +844,14 @@ public final class StatementClassifier {
 
     /**
      * JSqlParser's tables plus the ones {@link TableScan} finds in the tokens, so a place either
-     * one misses is still checked. Unqualified names of the statement's own CTEs are left out;
-     * the policy checks CTE names against {@code denyTables} separately.
+     * one misses is still checked.
      */
     private static Set<TableRef> union(Set<TableRef> parsed, TableScan.Result scan) {
         if (parsed == null) {
             return null;
         }
         Set<TableRef> all = new LinkedHashSet<>(parsed);
-        for (TableRef ref : scan.tables()) {
-            if (ref.schema() == null && scan.cteNames().contains(ref.name().toLowerCase(Locale.ROOT))) {
-                continue;
-            }
-            all.add(ref);
-        }
+        all.addAll(scan.tables());
         return all;
     }
 
