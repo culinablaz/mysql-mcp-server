@@ -44,28 +44,29 @@ This server takes a different stance:
 
 ## Statement policy
 
-Every statement is read twice, and both readings must agree:
+A tokenizer that follows MySQL's own lexing rules decides what is code and what is data. It
+rejects `;` (except one at the end), versioned comments `/*! ... */` (MySQL runs them), optimizer
+hints `/*+ ... */` other than the ones that only steer the plan (join order, join method, index
+choice; `MAX_EXECUTION_TIME`, `SET_VAR` and `RESOURCE_GROUP` are refused because they override
+limits or session settings), `:=` assignments, and forbidden functions such as
+`SLEEP`, `BENCHMARK`, `GET_LOCK` and `LOAD_FILE`, even when written as `` `SLEEP`(1) `` (MySQL still
+calls the built-in). It also knows that `--1` is not a comment in MySQL. Strings are lexed with
+and without backslash escapes, so a statement whose meaning depends on the server's
+`NO_BACKSLASH_ESCAPES` mode is rejected.
 
-1. A tokenizer that follows MySQL's own lexing rules decides what is code and what is data. It
-   rejects `;` (except one at the end), versioned comments `/*! ... */` (MySQL runs them), optimizer
-   hints `/*+ ... */` other than the ones that only steer the plan (join order, join method, index
-   choice; `MAX_EXECUTION_TIME`, `SET_VAR` and `RESOURCE_GROUP` are refused because they override
-   limits or session settings), `:=` assignments, and forbidden functions such as
-   `SLEEP`, `BENCHMARK`, `GET_LOCK` and `LOAD_FILE`, even when written as `` `SLEEP`(1) `` (MySQL still
-   calls the built-in). It also knows that `--1` is not a comment in MySQL. Strings are lexed with
-   and without backslash escapes, so a statement whose meaning depends on the server's
-   `NO_BACKSLASH_ESCAPES` mode is rejected.
-2. JSqlParser parses a copy with every comment removed and every string replaced by a placeholder,
-   so it sees exactly the code MySQL will run. Its statement type must match the tokenizer's, and its
-   syntax tree supplies the table names for the data-reach checks. A scan of the tokens adds the
-   names in places JSqlParser's table finder skips (a subquery in a window's `OVER (...)`,
-   `VALUES ROW((SELECT ...))`, `(TABLE t)`), and both sets are checked. A CTE may not take the name
-   of a blocked table, because outside its own scope that name still means the real table.
-   JSqlParser reserves some words that MySQL takes as ordinary names (`number`, `full`, `final`,
-   `settings`, ...): when it cannot read a statement that uses one as a name, the parser's copy gets
-   that name in backticks and is parsed once more. The tokenizer's checks, the table scan and the
-   column masks still read the statement as written. `SHOW` and `DESCRIBE <table> [column]` (and its
-   synonym `EXPLAIN <table>`) are read from the tokens, since they only show definitions.
+The tokens also give the statement's type and the tables it names, wherever they stand: joins,
+subqueries, CTEs, a window's `OVER (...)`, `VALUES ROW((SELECT ...))`. A CTE may not take the name of
+a blocked table, because outside its own scope that name still means the real table.
+
+**Reads need no more than that.** They run in a read-only transaction that is rolled back, and SQL that
+is not valid comes back with the server's own syntax error.
+
+**Writes and schema changes are read a second time**, and both readings must agree. JSqlParser parses a
+copy with every comment removed and every string replaced by a placeholder, so it sees exactly the
+code MySQL will run. Its statement type must match the tokenizer's, and its syntax tree says which table
+changes and adds its table names to the tokenizer's. JSqlParser reserves some words that MySQL takes
+as ordinary names (`number`, `full`, `final`, `settings`, ...): when it cannot read a statement that uses
+one as a name, the parser's copy gets that name in backticks and is parsed once more.
 
 | Tool | Accepts |
 | --- | --- |
@@ -100,9 +101,8 @@ Invisible characters that change the direction of text (such as U+202E) are refu
 because they can make a statement look like another one. Inside a string, the approval request shows them as
 `[U+202E]`.
 
-Anything the parser does not understand is rejected. JSqlParser does not cover all MySQL syntax, so
-some valid statements are refused (for example `SELECT HIGH_PRIORITY 1`); the known cases are listed
-as tests in `StatementPolicyCorpusTest`.
+A write or schema change that JSqlParser does not understand is rejected. It does not cover all MySQL
+syntax, so some valid ones are refused. The refusal says so and suggests how to rewrite the statement.
 
 ## Data reach
 

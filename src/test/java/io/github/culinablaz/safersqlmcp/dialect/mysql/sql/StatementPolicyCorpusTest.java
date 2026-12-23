@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import io.github.culinablaz.safersqlmcp.TestProfiles;
 import io.github.culinablaz.safersqlmcp.config.AccessLevel;
@@ -55,7 +56,6 @@ public class StatementPolicyCorpusTest {
                 Arguments.of("SELECT * FROM t FOR UPDATE", "Locking reads"),
                 Arguments.of("SELECT * FROM t INTO OUTFILE '/tmp/x'", "INTO OUTFILE"),
                 Arguments.of("this is not sql at all", "not supported"),
-                Arguments.of("SELECT FROM WHERE", "parser could not read"),
                 // comment and lexer tricks
                 Arguments.of("SELECT 1 --1 INTO OUTFILE '/tmp/x'", "INTO OUTFILE"),
                 Arguments.of("SELECT 1 --1 UNION SELECT LOAD_FILE('/etc/passwd')", "LOAD_FILE"),
@@ -89,10 +89,7 @@ public class StatementPolicyCorpusTest {
                 Arguments.of("SELECT 1 /*m!100500 + 1*/", "Executable comments"),
                 Arguments.of("SELECT 1 /* plain */ /*!50000 + 1*/", "Versioned comments"),
                 // what MySQL does not read as a comment or as whitespace (Vitess's lexer notes)
-                Arguments.of("SELECT 1 // comment", "parser could not read"),
-                Arguments.of("SELECT 1 /* a /* b */ c */", "parser could not read"),
                 Arguments.of("SELECT 1 /*/", "unterminated"),
-                Arguments.of("select 0--/**/", "parser could not read"),
                 Arguments.of("SEL/**/ECT 1", "not supported"),
                 Arguments.of("SELECT\u00A01", "not supported"),
                 Arguments.of("SELECT 1 --x\n INTO OUTFILE '/tmp/x'", "INTO OUTFILE"),
@@ -270,12 +267,30 @@ public class StatementPolicyCorpusTest {
                 Arguments.of("SELECT number FROM t WHERE a IS UNKNOWN", "SELECT"),
                 Arguments.of("SELECT CAST(number AS NCHAR), SUM(x) OVER (ROWS BETWEEN UNBOUNDED PRECEDING AND "
                         + "CURRENT ROW) FROM t", "SELECT"),
-                Arguments.of("SELECT `number` FROM t", "SELECT"));
+                Arguments.of("SELECT `number` FROM t", "SELECT"),
+                // valid MySQL that JSqlParser cannot read: a read does not need it
+                Arguments.of("SELECT HIGH_PRIORITY 1", "SELECT"),
+                Arguments.of("SELECT t.into FROM t", "SELECT"),
+                Arguments.of("SELECT returning FROM t", "SELECT"),
+                Arguments.of("SELECT 7 MOD 2", "SELECT"),
+                Arguments.of("SELECT 5 IN (5) IS NOT TRUE", "SELECT"),
+                Arguments.of("SELECT a FROM t USE INDEX FOR ORDER BY (i) ORDER BY a", "SELECT"),
+                Arguments.of("SELECT t.a FROM { OJ t LEFT JOIN u ON t.id = u.id }", "SELECT"));
     }
 
     @Test
     void parserRefusalsSuggestBackticks() {
-        assertThatThrownBy(() -> readOnly.check("SELECT FROM WHERE", Tier.READ)).hasMessageContaining("backticks");
+        assertThatThrownBy(() -> classifier.classify("UPDATE t SET WHERE id = 1")).hasMessageContaining("backticks");
+    }
+
+    /**
+     * Not valid SQL, but nothing in it is refused. The server answers with a syntax error, which tells the agent more
+     * than a refusal would; {@code ReadPathIT} shows that it does.
+     */
+    @ParameterizedTest
+    @ValueSource(strings = {"SELECT FROM WHERE", "SELECT 1 // comment", "SELECT 1 /* a /* b */ c */", "select 0--/**/"})
+    void readsThatAreNotValidSqlAreLeftToTheServer(String sql) throws Exception {
+        assertThat(readOnly.check(sql, Tier.READ).label()).isEqualTo("SELECT");
     }
 
     @ParameterizedTest(name = "[{index}] {0}")
@@ -313,23 +328,6 @@ public class StatementPolicyCorpusTest {
                         .isInstanceOf(SqlRejectedException.class).hasMessageContaining(limited.connection());
             }
         }
-    }
-
-    /**
-     * Valid MySQL that JSqlParser cannot read, so the policy rejects it. Each gap stays here as a
-     * test until a parser upgrade or a narrow rule fixes it.
-     */
-    static Stream<Arguments> knownParserGaps() {
-        return Stream.of(
-                Arguments.of("SELECT HIGH_PRIORITY 1"),
-                Arguments.of("SELECT t.into FROM t"),
-                Arguments.of("SELECT returning FROM t"));
-    }
-
-    @ParameterizedTest(name = "[{index}] {0}")
-    @MethodSource("knownParserGaps")
-    void knownParserGapsAreRejected(String sql) {
-        assertThatThrownBy(() -> readOnly.check(sql, Tier.READ)).isInstanceOf(SqlRejectedException.class);
     }
 
     @Test
@@ -576,6 +574,23 @@ public class StatementPolicyCorpusTest {
                 Arguments.of("ALTER TABLE users ADD COLUMN x INT, RENAME COLUMN email TO contact", "renaming it would show its values"),
                 Arguments.of("ALTER TABLE users RENAME COLUMN /* c */ pin /* c */ TO /* c */ code", "renaming it would show its values"),
                 Arguments.of("SELECT password FROM users", "`password` is masked"),
+                // functions that share their name with a statement
+                Arguments.of("SELECT REPLACE(token, 'a', 'b') FROM users", "`token` is masked"),
+                Arguments.of("SELECT INSERT(token, 1, 0, '') FROM users", "`token` is masked"),
+                Arguments.of("SELECT TRUNCATE(token, 1) FROM users", "`token` is masked"),
+                Arguments.of("SELECT TRUNCATE(1, token) FROM users", "`token` is masked"),
+                Arguments.of("INSERT INTO notes (body) SELECT REPLACE(token, 'a', 'b') FROM users", "`token` is masked"),
+                Arguments.of("UPDATE users SET name = REPLACE(token, 'a', 'b') WHERE id = 1", "`token` is masked"),
+                Arguments.of("UPDATE users SET age = TRUNCATE(token, 1) WHERE id = 1", "`token` is masked"),
+                Arguments.of("REPLACE INTO notes (body) SELECT REPLACE(token, 'a', 'b') FROM users", "`token` is masked"),
+                // VALUES can hold a query
+                Arguments.of("VALUES ROW((SELECT token FROM users LIMIT 1))", "`token` is masked"),
+                Arguments.of("VALUES ((SELECT token FROM users LIMIT 1))", "`token` is masked"),
+                // other ways to write ORDER BY 3
+                Arguments.of("SELECT * FROM users ORDER BY (3)", "column number"),
+                Arguments.of("SELECT * FROM users ORDER BY name, ((3)) DESC", "column number"),
+                Arguments.of("SELECT * FROM users ORDER BY +3", "column number"),
+                Arguments.of("SELECT * FROM users ORDER BY - -3", "column number"),
                 // a FROM or JOIN that is not a list of tables, and commas in later parentheses
                 Arguments.of("SELECT TRIM(LEADING 'x' FROM token) FROM users", "`token` is masked"),
                 Arguments.of("SELECT TRIM(BOTH FROM u.token) FROM users u", "`token` is masked"),

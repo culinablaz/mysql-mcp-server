@@ -148,7 +148,6 @@ class PostgresPolicyCorpusTest {
                 Arguments.of("SELECT 1 /* open /* nested */", "never closed"),
                 Arguments.of("SELECT $x$ unterminated", "never closed"),
                 Arguments.of("SELECT \"\" FROM t", "empty quoted name"),
-                Arguments.of("SELECT FROM WHERE", "parser could not read"),
                 Arguments.of("EXPLAIN ANALYZE INSERT INTO t VALUES (1)", "EXPLAIN ANALYZE runs the statement"));
     }
 
@@ -188,6 +187,35 @@ class PostgresPolicyCorpusTest {
             "SELECT id FROM orders WHERE a IS DISTINCT FROM (SELECT max(id) FROM secrets)",
             "SELECT a IS DISTINCT FROM b FROM secrets",
             "SELECT extract(year FROM (SELECT max(d) FROM secrets))",
+            "SELECT * FROM ONLY secrets",
+            "SELECT * FROM ONLY (secrets)",
+            "SELECT * FROM orders JOIN ONLY secrets ON true",
+            "SELECT * FROM orders, ONLY public.secrets s",
+            "TABLE ONLY secrets",
+            "EXPLAIN SELECT * FROM ONLY secrets",
+            "SELECT * FROM app.public.secrets",
+            "SELECT * FROM app.other.orders",
+            "SELECT * FROM SECRETS",
+            "VALUES ((SELECT max(v) FROM secrets))",
+            "SELECT 1 UNION ALL TABLE secrets",
+            // a word after AS or a dot is a name, and unreserved keywords are names anywhere
+            "SELECT 1 AS from FROM secrets",
+            "SELECT 1 AS where, id FROM secrets",
+            "SELECT 1 join FROM secrets",
+            "SELECT 1 table FROM secrets",
+            "SELECT * FROM orders set, secrets",
+            "SELECT * FROM orders AS values, secrets",
+            "SELECT * FROM orders lock, secrets",
+            "SELECT * FROM orders straight_join JOIN secrets ON true",
+            "SELECT * FROM orders o JOIN items i ON o.where = i.select, secrets",
+            "SELECT * FROM orders o JOIN items i ON set = 1, secrets",
+            "SELECT * FROM ROWS FROM (generate_series(1, 2)) r, secrets",
+            "SELECT * FROM generate_series(1, 2) WITH ORDINALITY AS set(a, b), secrets",
+            // a CTE's name means the table where the CTE does not reach
+            "WITH pg_stats AS (SELECT * FROM pg_stats) SELECT * FROM pg_stats",
+            "WITH a AS (SELECT * FROM pg_stats), pg_stats AS (SELECT 1) SELECT * FROM a",
+            "SELECT * FROM pg_stats WINDOW pg_stats AS (ORDER BY 1)",
+            "WITH \"PG_STATS\" AS (SELECT 1) SELECT * FROM pg_stats",
             "SELECT * FROM pg_stats",
             "SELECT * FROM pg_catalog.pg_statistic",
             "SELECT query FROM pg_stat_activity",
@@ -204,6 +232,12 @@ class PostgresPolicyCorpusTest {
             "SELECT id FROM orders WHERE shipped IS NOT DISTINCT FROM ordered",
             "SELECT relname, n_live_tup, idx_scan FROM pg_stat_user_tables",
             "SELECT relname FROM pg_class",
+            "SELECT * FROM ONLY orders",
+            "SELECT * FROM PUBLIC.orders",
+            "SELECT * FROM app.public.orders",
+            "WITH c AS MATERIALIZED (SELECT id FROM orders), d AS NOT MATERIALIZED (SELECT id FROM c) SELECT * FROM d",
+            "WITH RECURSIVE c(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM c WHERE n < 3) SEARCH DEPTH FIRST BY n SET o, "
+                    + "d AS (SELECT 1) SELECT * FROM c, d",
             "SELECT column_name FROM information_schema.columns WHERE table_name = 'secrets'"})
     void limitedReachStillReadsOtherTablesAndStructure(String sql) throws Exception {
         assertThat(limited.check(sql, Tier.READ).kind()).isEqualTo(StatementKind.SELECT);
@@ -395,6 +429,38 @@ class PostgresPolicyCorpusTest {
     @ValueSource(strings = {
             "SELECT password FROM users",
             "SELECT * FROM users WHERE password LIKE 'a%'",
+            // a word after AS, or after a value, is a name even if it is a keyword elsewhere
+            "SELECT id AS from, password FROM users",
+            "SELECT id AS join, password FROM users",
+            "SELECT id join, password FROM users",
+            "SELECT id AS from, users FROM users",
+            // unreserved keywords as a table's alias
+            "SELECT set FROM users set",
+            "SELECT to_json(owner) FROM users owner",
+            "SELECT to_json(values) FROM users AS values",
+            "SELECT to_json(partition) FROM orders, users partition",
+            "SELECT to_json(straight_join) FROM users straight_join",
+            "INSERT INTO notes (body) SELECT to_json(owner) FROM users owner",
+            "UPDATE notes SET body = to_json(u) FROM users u WHERE u.id = notes.id",
+            // the table written another way
+            "SELECT to_json(users) FROM app.public.users",
+            "SELECT users FROM ONLY (users)",
+            "SELECT to_json(s) FROM users * AS s",
+            // columns renamed by their place
+            "SELECT c FROM ONLY (users) AS s(a, b, c)",
+            "SELECT c FROM users * s(a, b, c)",
+            "SELECT c FROM (users CROSS JOIN orders) s(a, b, c)",
+            "SELECT c FROM ((SELECT 1) a CROSS JOIN users) s(z, a, b, c)",
+            "SELECT c FROM (SELECT 1, * FROM users) s(z, a, b, c)",
+            "SELECT c FROM (SELECT DISTINCT ON (id) * FROM users) s(a, b, c)",
+            "WITH q(a, b, c) AS MATERIALIZED (SELECT * FROM users) SELECT c FROM q",
+            "VALUES ((SELECT password FROM users LIMIT 1))",
+            "VALUES ((SELECT to_json(users) FROM users LIMIT 1))",
+            // other ways to write ORDER BY 3
+            "SELECT * FROM users ORDER BY (3)",
+            "SELECT * FROM users ORDER BY 3 NULLS LAST",
+            "SELECT * FROM users ORDER BY 3 USING >",
+            "SELECT 1, * FROM users ORDER BY 3",
             "SELECT to_jsonb(u) FROM users u",
             "SELECT trim(leading 'x' FROM password) FROM users",
             "SELECT extract(year FROM password) FROM users",
@@ -451,6 +517,11 @@ class PostgresPolicyCorpusTest {
     @ValueSource(strings = {
             "SELECT * FROM users",
             "SELECT u.* FROM users u",
+            "SELECT 1 AS one, * FROM users",
+            "SELECT DISTINCT ON (id) * FROM users ORDER BY id",
+            "SELECT s.a FROM (SELECT id FROM users) AS s(a)",
+            "SELECT s.a FROM ((SELECT id FROM users) UNION (SELECT id FROM orders)) AS s(a)",
+            "SELECT id FROM users set WHERE set.id = 1",
             "SELECT extract(epoch FROM shipped - ordered), shipped FROM orders",
             "WITH g AS (SELECT shipped - ordered AS gap FROM orders) SELECT avg(gap), extract(epoch FROM gap) FROM g GROUP BY gap",
             "SELECT trim(leading 'P' FROM name), name FROM products",

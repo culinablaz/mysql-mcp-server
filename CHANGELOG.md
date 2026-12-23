@@ -5,16 +5,24 @@ does, it says so here.
 
 ## Unreleased
 
+### Changed
+
+- Reads are no longer refused because a second SQL parser cannot read them. `SELECT HIGH_PRIORITY ...`, `7 MOD 2`, a
+  column called `returning` and much more PostgreSQL syntax now work. SQL that is not valid comes back with the
+  database's own syntax error. Writes and schema changes are still read twice.
+- When a query mixes columns with different collations, the error tells the agent how to fix the query, and
+  `describe_table` shows the table's collation and the columns that differ from it.
+
 ### Fixed
 
+- **Masked columns could be read** in some ways, on MySQL and MariaDB: `REPLACE(token, ...)`, `INSERT(token, ...)` and
+  `TRUNCATE(token, ...)`, and a query inside `VALUES`. On PostgreSQL: a query inside `VALUES`, `*` after another item
+  in a subquery, a table alias that is also a keyword (`FROM users owner`), and columns renamed after a join in
+  parentheses. These are refused now, as are `ORDER BY (3)` and `ORDER BY 3 NULLS LAST` next to `*`.
+- On PostgreSQL, a query inside `VALUES` could read a blocked table.
 - Comparing a column with a converted value, such as `code = CAST(id AS CHAR)`, no longer fails with error 1267
   (*Illegal mix of collations*) on a `utf8mb4` database whose collation is not the server's default. Connections now
   use the collation of their database.
-
-### Changed
-
-- When a query mixes columns with different collations, the error tells the agent how to fix the query, and
-  `describe_table` shows the table's collation and the columns that differ from it.
 
 ## 0.8.0 - 2026-12-23
 

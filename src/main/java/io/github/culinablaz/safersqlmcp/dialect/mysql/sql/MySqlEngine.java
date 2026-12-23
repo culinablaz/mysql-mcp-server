@@ -1,6 +1,5 @@
 package io.github.culinablaz.safersqlmcp.dialect.mysql.sql;
 
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -98,10 +97,7 @@ public final class MySqlEngine implements SqlEngine {
      */
     public static Set<TableRef> viewTables(String definition) {
         try {
-            TableScan.Result r = TableScan.scan(SqlLexer.tokenize(definition, true));
-            Set<TableRef> out = new LinkedHashSet<>(r.tables());
-            out.removeIf(t -> t.schema() == null && r.cteNames().contains(t.name().toLowerCase(Locale.ROOT)));
-            return out;
+            return TableScan.scan(SqlLexer.tokenize(definition, true), TableScan.MYSQL).tables();
         } catch (SqlRejectedException e) {
             return Set.of();
         }
@@ -110,7 +106,7 @@ public final class MySqlEngine implements SqlEngine {
     /** The tables behind a query's aliases, by alias in lower case; an alias that stands for two tables is left out. */
     public static Map<String, TableRef> aliases(String sql) {
         try {
-            return TableScan.scan(SqlLexer.tokenize(sql, true)).aliases();
+            return TableScan.scan(SqlLexer.tokenize(sql, true), TableScan.MYSQL).aliases();
         } catch (SqlRejectedException e) {
             return Map.of();
         }
