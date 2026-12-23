@@ -189,7 +189,7 @@ settings, a JSON `config` column, recovery codes.
   limits*).
 - After you approve a new connection the agent proposed, it is told to offer the review.
 - At any time, run the `review_privacy` prompt from your editor (in Claude Code,
-  `/mcp__mysql__review_privacy <connection>`).
+  `/mcp__safer-sql__review_privacy <connection>`).
 
 The agent lists every column in one `search_objects` call and starts from a set of suggested patterns
 (`*password*`, `*secret*`, `*token*`, `*api_key*`, `*auth_key*`, `*private_key*`, `*credential*`,

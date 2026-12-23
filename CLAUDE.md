@@ -65,7 +65,7 @@ a deleted path.
 | Package | Holds |
 | --- | --- |
 | `app` | `Main`, CLI flags, `LiveConfig` (applies config file changes to the running server) |
-| `config` | Config model, YAML loader and validation, secret resolvers, file permission checks |
+| `config` | Config model, YAML loader and validation, secret resolvers, file permission checks, `ConfigFolder` (moves the config folder from its name before 0.8.0; once the new folder is in use, the old one is never read) |
 | `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `Catalog` (the SQL behind `describe_table`, `search_objects` and previews), `QuirkTable`, `GrantReport`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
 | `dialect.mysql` | The MySQL and MariaDB driver: JDBC URL and forced Connector/J settings, version probe, `MySqlQuirk` table, session guard, grant check, catalog, EXPLAIN syntax, the write path's engine check and `sql_safe_updates` retry, error codes |
 | `dialect.mysql.sql` | The MySQL driver's `SqlEngine` (`MySqlEngine`): MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, masked columns, preview shapes |

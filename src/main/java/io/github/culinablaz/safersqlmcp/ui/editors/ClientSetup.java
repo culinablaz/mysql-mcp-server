@@ -30,14 +30,17 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Editor setup: adds this server to the AI tools on this computer (Claude Code, Cursor, VS Code,
  * GitHub Copilot CLI, Codex, Claude Desktop), or removes it again. Each gets an absolute command, so tools
- * started from the Dock or Start menu (which do not see the shell's PATH) still find it: the launcher an
+ * started from the Dock or Start menu (which do not see the shell's PATH) still find it: the command a
  * launcher names in {@value #LAUNCHER_ENV} (a bundle's or Homebrew's {@code safer-sql-mcp}), else the running
- * {@code java} and jar. A Homebrew Java is named by its {@code opt} path, which survives upgrades. Another server that happens to be called {@value #SERVER_NAME} is never
- * replaced or removed without the user asking for it.
+ * {@code java} and jar. A Homebrew Java is named by its {@code opt} path, which survives upgrades. Another
+ * server that happens to be called {@value #SERVER_NAME} is never replaced or removed without the user asking
+ * for it. Adding also takes out this server's entry under {@value #OLD_NAME}, its name in editors before
+ * version 0.8.0; any other server of that name is left alone.
  */
 public final class ClientSetup {
 
-    static final String SERVER_NAME = "mysql";
+    static final String SERVER_NAME = "safer-sql";
+    static final String OLD_NAME = "mysql";
     public static final String PLACEHOLDER_JAR = "/path/to/safer-sql-mcp.jar";
     /** Set by a launcher script (a bundle's, or the Homebrew formula's) to its own path, which editors then run. */
     static final String LAUNCHER_ENV = "SAFER_SQL_MCP_LAUNCHER";
@@ -260,34 +263,68 @@ public final class ClientSetup {
     }
 
     private String state(Client c) {
+        String state = stateOf(c);
+        // Updating also takes the old entry out, so there is something to update while it is there.
+        return hasOldEntry(c) && !state.equals("other") ? "outdated" : state;
+    }
+
+    private String stateOf(Client c) {
         try {
             if (c.kind() == Kind.CODEX_TOML) {
-                String block = tomlBlock(read(c.file()));
+                String block = tomlBlock(read(c.file()), SERVER_NAME);
                 if (block == null) {
                     return "none";
                 }
                 return block.strip().equals(tomlEntry().strip()) ? "added"
-                        : ours(block) ? "outdated" : "other";
+                        : block.contains("safer-sql-mcp") ? "outdated" : "other";
             }
-            Object servers = readJson(c.file()).get(c.key());
-            if (!(servers instanceof Map<?, ?> map) || !map.containsKey(SERVER_NAME)) {
+            if (!servers(c).containsKey(SERVER_NAME)) {
                 return "none";
             }
-            if (!(map.get(SERVER_NAME) instanceof Map<?, ?> e)) {
+            if (!(servers(c).get(SERVER_NAME) instanceof Map<?, ?> e)) {
                 return "other";
             }
             if (command.equals(e.get("command")) && args().equals(e.get("args"))) {
                 return "added";
             }
-            return ours(e.get("command") + " " + e.get("args")) ? "outdated" : "other";
+            return (e.get("command") + " " + e.get("args")).contains("safer-sql-mcp") ? "outdated" : "other";
         } catch (IOException | JacksonException e) {
             return "none";
         }
     }
 
-    /** Whether an entry runs this server, also under its name before version 0.8.0. */
-    private static boolean ours(String entry) {
-        return entry.contains("safer-sql-mcp") || entry.contains("mysql-mcp-server");
+    private static Map<?, ?> servers(Client c) throws IOException {
+        return readJson(c.file()).get(c.key()) instanceof Map<?, ?> map ? map : Map.of();
+    }
+
+    /** Whether this server is still listed as {@value #OLD_NAME}. */
+    private static boolean hasOldEntry(Client c) {
+        try {
+            if (c.kind() == Kind.CODEX_TOML) {
+                String block = tomlBlock(read(c.file()), OLD_NAME);
+                Matcher m = TOML_COMMAND.matcher(block == null ? "" : block);
+                return m.find() && ours(m.group(1), block);
+            }
+            return servers(c).get(OLD_NAME) instanceof Map<?, ?> e
+                    && ours(String.valueOf(e.get("command")), String.valueOf(e.get("args")));
+        } catch (IOException | JacksonException e) {
+            return false;
+        }
+    }
+
+    private static final Pattern TOML_COMMAND = Pattern.compile("(?m)^[ \\t]*command[ \\t]*=[ \\t]*[\"'](.*)[\"']");
+    private static final Pattern OUR_COMMAND =
+            Pattern.compile("(.*[/\\\\])?(mysql-mcp-server|safer-sql-mcp)(\\.cmd)?");
+    private static final Pattern OUR_ARGS = Pattern.compile("\\bserve\\b|--config");
+    private static final Pattern OUR_JAR = Pattern.compile("[/\\\\](mysql-mcp-server|safer-sql-mcp)[^/\\\\\"]*\\.jar");
+
+    /**
+     * Whether an entry called {@value #OLD_NAME} runs this server: our launcher with our arguments, or our jar.
+     * Others publish packages called mysql-mcp-server too, so the name alone does not count.
+     */
+    private static boolean ours(String command, String args) {
+        return OUR_JAR.matcher(args).find() || (OUR_COMMAND.matcher(command).matches()
+                && OUR_ARGS.matcher(args).find());
     }
 
     private Map<String, Object> entry(Client c) {
@@ -322,8 +359,8 @@ public final class ClientSetup {
     // ---------------------------------------------------------------- add and remove
 
     /**
-     * Adds this server to the tool, or replaces an older entry of it. Another server of the same name is
-     * replaced only with {@code replaceOther}. For Claude Code, {@code allowReadTools} also lets it run
+     * Adds this server to the tool, or replaces an older entry of it, also one under its old name. Another
+     * server of the same name is replaced only with {@code replaceOther}. For Claude Code, {@code allowReadTools} also lets it run
      * the read tools without asking (and the write tools while every connection asks first, see
      * {@link #allowWriteTools}) and keeps its file tools out of the password folder.
      */
@@ -332,9 +369,10 @@ public final class ClientSetup {
         if (state(c).equals("other") && !replaceOther) {
             throw new IOException(c.label() + " already has a different server called '" + SERVER_NAME + "'.");
         }
+        boolean old = hasOldEntry(c);
         switch (c.kind()) {
-            case JSON_FILE -> writeJson(c, true);
-            case CODEX_TOML -> writeToml(c, true);
+            case JSON_FILE -> writeJson(c, true, old);
+            case CODEX_TOML -> writeToml(c, true, old);
             case CLAUDE_CLI -> {
                 Path claude = program(c);
                 if (claude == null) {
@@ -346,6 +384,10 @@ public final class ClientSetup {
                 Runner.Result r = run(claude, claudeAdd(), null);
                 if (r.exitCode() != 0) {
                     throw new IOException("claude mcp add failed: " + r.output().strip());
+                }
+                if (old) {
+                    removeFromClaude(claude, OLD_NAME);
+                    dropOldRules();
                 }
                 if (allowReadTools) {
                     writeClaudePermissions(secretsDir, true);
@@ -361,34 +403,47 @@ public final class ClientSetup {
         if (state.equals("other")) {
             throw new IOException("The '" + SERVER_NAME + "' server in " + c.label() + " is not this one; remove it there.");
         }
+        boolean old = hasOldEntry(c);
         switch (c.kind()) {
-            case JSON_FILE -> writeJson(c, false);
-            case CODEX_TOML -> writeToml(c, false);
+            case JSON_FILE -> writeJson(c, false, old);
+            case CODEX_TOML -> writeToml(c, false, old);
             case CLAUDE_CLI -> {
                 Path claude = program(c);
                 if (claude == null) {
                     throw new IOException("The claude command was not found. Run: claude mcp remove -s user "
                             + SERVER_NAME);
                 }
-                if (!state.equals("none")) {
-                    Runner.Result r = run(claude, List.of("mcp", "remove", "-s", "user", SERVER_NAME), null);
-                    if (r.exitCode() != 0) {
-                        throw new IOException("claude mcp remove failed: " + r.output().strip());
-                    }
+                if (!stateOf(c).equals("none")) {
+                    removeFromClaude(claude, SERVER_NAME);
+                }
+                if (old) {
+                    removeFromClaude(claude, OLD_NAME);
+                    dropOldRules();
                 }
                 writeClaudePermissions(secretsDir, false);
             }
         }
     }
 
+    private void removeFromClaude(Path claude, String name) throws IOException {
+        Runner.Result r = run(claude, List.of("mcp", "remove", "-s", "user", name), null);
+        if (r.exitCode() != 0) {
+            throw new IOException("claude mcp remove failed: " + r.output().strip());
+        }
+    }
+
+    /** @param old whether {@value #OLD_NAME} is this server's old entry, which goes either way */
     @SuppressWarnings("unchecked")
-    private void writeJson(Client c, boolean add) throws IOException {
+    private void writeJson(Client c, boolean add, boolean old) throws IOException {
         Map<String, Object> root = readJsonOrFail(c.file());
         Object servers = root.get(c.key());
         Map<String, Object> map = servers instanceof Map<?, ?> m ? (Map<String, Object>) m : new LinkedHashMap<>();
+        if (old) {
+            map.remove(OLD_NAME);
+        }
         if (add) {
             map.put(SERVER_NAME, entry(c));
-        } else if (map.remove(SERVER_NAME) == null) {
+        } else if (map.remove(SERVER_NAME) == null && !old) {
             return;
         }
         root.put(c.key(), map);
@@ -411,11 +466,11 @@ public final class ClientSetup {
                 : new LinkedHashMap<>();
         List<String> allow = strings(perms.get("allow"));
         List<String> deny = strings(perms.get("deny"));
-        List<String> ours = rules(CLAUDE_ALLOWED);
+        List<String> ours = rules(SERVER_NAME, CLAUDE_ALLOWED);
         String denyRule = secretsDir == null || host.os() == Os.WINDOWS ? null : readRule(secretsDir);
         allow.removeAll(ours);
         if (!add) {
-            allow.removeAll(rules(CLAUDE_WRITE_TOOLS));
+            allow.removeAll(rules(SERVER_NAME, CLAUDE_WRITE_TOOLS));
         }
         deny.remove(denyRule);
         if (add) {
@@ -434,8 +489,55 @@ public final class ClientSetup {
         write(settings, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n");
     }
 
-    private static List<String> rules(List<String> tools) {
-        return tools.stream().map(t -> "mcp__" + SERVER_NAME + "__" + t).toList();
+    private static List<String> rules(String server, List<String> tools) {
+        return tools.stream().map(t -> "mcp__" + server + "__" + t).toList();
+    }
+
+    /** Takes out what let the tools run without asking under {@value #OLD_NAME}, which no longer runs this server. */
+    @SuppressWarnings("unchecked")
+    private void dropOldRules() throws IOException {
+        Path settings = host.home().resolve(".claude").resolve("settings.json");
+        Map<String, Object> root = readJsonOrFail(settings);
+        if (!(root.get("permissions") instanceof Map<?, ?> m)) {
+            return;
+        }
+        Map<String, Object> perms = (Map<String, Object>) m;
+        List<String> allow = strings(perms.get("allow"));
+        if (allow.removeAll(rules(OLD_NAME, CLAUDE_ALLOWED)) | allow.removeAll(rules(OLD_NAME, CLAUDE_WRITE_TOOLS))) {
+            putOrDrop(perms, "allow", allow);
+            write(settings, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n");
+        }
+    }
+
+    /**
+     * Before the config folder gets its new name: where Claude Code's file tools are kept out of the old password
+     * folder, keeps them out of the new one too, so the passwords are not open to them after the move.
+     */
+    public static void protectMovedPasswords(Path oldFolder, Path newFolder) throws IOException {
+        protectMovedPasswords(Host.current(), oldFolder, newFolder);
+    }
+
+    @SuppressWarnings("unchecked")
+    static void protectMovedPasswords(Host host, Path oldFolder, Path newFolder) throws IOException {
+        Path settings = host.home().resolve(".claude").resolve("settings.json");
+        if (!Files.exists(settings)) {
+            return;
+        }
+        Map<String, Object> root = readJsonOrFail(settings);
+        if (!(root.get("permissions") instanceof Map<?, ?> m)) {
+            return;
+        }
+        Map<String, Object> perms = (Map<String, Object>) m;
+        List<String> deny = strings(perms.get("deny"));
+        String now = readRule(host, newFolder.resolve("secrets"));
+        int old = deny.indexOf(readRule(host, oldFolder.resolve("secrets")));
+        if (old < 0 || deny.contains(now)) {
+            return;
+        }
+        // The old rule stays: the move can still fail.
+        deny.add(old + 1, now);
+        perms.put("deny", deny);
+        write(settings, JSON.writerWithDefaultPrettyPrinter().writeValueAsString(root) + "\n");
     }
 
     /**
@@ -458,13 +560,15 @@ public final class ClientSetup {
         }
         Map<String, Object> perms = (Map<String, Object>) m;
         List<String> allow = strings(perms.get("allow"));
-        if (!allow.containsAll(rules(CLAUDE_ALLOWED))) {
-            return false;
-        }
         List<String> before = List.copyOf(allow);
-        allow.removeAll(rules(CLAUDE_WRITE_TOOLS));
-        if (everyChangeAsks) {
-            allow.addAll(rules(CLAUDE_WRITE_TOOLS));
+        // Also under the old name: the editor runs the server as that until the user updates it there.
+        for (String server : List.of(SERVER_NAME, OLD_NAME)) {
+            if (allow.containsAll(rules(server, CLAUDE_ALLOWED))) {
+                allow.removeAll(rules(server, CLAUDE_WRITE_TOOLS));
+                if (everyChangeAsks) {
+                    allow.addAll(rules(server, CLAUDE_WRITE_TOOLS));
+                }
+            }
         }
         if (allow.equals(before)) {
             return false;
@@ -476,6 +580,10 @@ public final class ClientSetup {
 
     /** A Claude Code rule for every file under {@code dir}: {@code ~/} under the home folder, {@code //} otherwise. */
     String readRule(Path dir) {
+        return readRule(host, dir);
+    }
+
+    private static String readRule(Host host, Path dir) {
         Path abs = dir.toAbsolutePath().normalize();
         Path home = host.home().toAbsolutePath().normalize();
         String path = abs.startsWith(home) ? "~/" + home.relativize(abs).toString().replace('\\', '/')
@@ -513,7 +621,7 @@ public final class ClientSetup {
      */
     static final long CODEX_TOOL_SECONDS = SetupHost.CHANGE_WAIT.toSeconds() + Limits.MAX_QUERY_TIMEOUT_SECONDS + 60;
 
-    /** The {@code [mcp_servers.mysql]} table, as written to Codex's {@code config.toml}. */
+    /** The {@code [mcp_servers.safer-sql]} table, as written to Codex's {@code config.toml}. */
     String tomlEntry() {
         StringBuilder sb = new StringBuilder("[mcp_servers.").append(SERVER_NAME).append("]\n");
         sb.append("command = ").append(toml(command)).append('\n');
@@ -525,22 +633,22 @@ public final class ClientSetup {
 
     private static final Pattern HEADER = Pattern.compile("(?m)^[ \\t]*\\[[^\\n]*$");
 
-    private static boolean ourHeader(String line) {
-        String l = line.strip().replace(" ", "").replace("\"" + SERVER_NAME + "\"", SERVER_NAME);
-        return l.equals("[mcp_servers." + SERVER_NAME + "]") || l.startsWith("[mcp_servers." + SERVER_NAME + ".");
+    private static boolean headerOf(String server, String line) {
+        String l = line.strip().replace(" ", "").replace("\"" + server + "\"", server);
+        return l.equals("[mcp_servers." + server + "]") || l.startsWith("[mcp_servers." + server + ".");
     }
 
-    /** The text of the {@code [mcp_servers.mysql]} table and its sub-tables, or {@code null}. */
-    static String tomlBlock(String text) {
-        int[] range = tomlRange(text);
+    /** The text of the {@code [mcp_servers.<server>]} table and its sub-tables, or {@code null}. */
+    static String tomlBlock(String text, String server) {
+        int[] range = tomlRange(text, server);
         return range == null ? null : text.substring(range[0], range[1]);
     }
 
-    private static int[] tomlRange(String text) {
+    private static int[] tomlRange(String text, String server) {
         Matcher m = HEADER.matcher(text);
         int start = -1;
         while (m.find()) {
-            boolean ours = ourHeader(m.group());
+            boolean ours = headerOf(server, m.group());
             if (start < 0 && ours) {
                 start = m.start();
             } else if (start >= 0 && !ours) {
@@ -550,21 +658,26 @@ public final class ClientSetup {
         return start < 0 ? null : new int[] {start, text.length()};
     }
 
-    private void writeToml(Client c, boolean add) throws IOException {
+    private static String withoutTable(String text, String server) {
+        int[] range = tomlRange(text, server);
+        return range == null ? text : text.substring(0, range[0]) + text.substring(range[1]);
+    }
+
+    /** @param old whether {@value #OLD_NAME} is this server's old table, which goes either way */
+    private void writeToml(Client c, boolean add, boolean old) throws IOException {
         String text = read(c.file());
         // A dotted key or inline table naming the server cannot be edited safely line by line.
-        String outside = tomlRange(text) == null ? text : text.substring(0, tomlRange(text)[0])
-                + text.substring(tomlRange(text)[1]);
+        String outside = withoutTable(withoutTable(text, SERVER_NAME), OLD_NAME);
         if (Pattern.compile("(?m)^[ \\t]*mcp_servers[ \\t]*[.=]").matcher(outside).find()
-                || Pattern.compile("(?m)^[ \\t]*\"?" + SERVER_NAME + "\"?[ \\t]*[.=]").matcher(outside).find()) {
+                || Pattern.compile("(?m)^[ \\t]*\"?(" + SERVER_NAME + "|" + OLD_NAME + ")\"?[ \\t]*[.=]")
+                        .matcher(outside).find()) {
             throw new IOException(c.file() + " lists MCP servers in a form this page cannot edit; add the lines "
                     + "shown by hand.");
         }
-        int[] range = tomlRange(text);
-        if (range == null && !add) {
+        String rest = withoutTable(old ? withoutTable(text, OLD_NAME) : text, SERVER_NAME);
+        if (rest.equals(text) && !add) {
             return;
         }
-        String rest = range == null ? text : text.substring(0, range[0]) + text.substring(range[1]);
         rest = rest.replaceAll("\\n{3,}\\z", "\n");
         if (add) {
             rest = rest.isBlank() ? "" : rest.endsWith("\n\n") ? rest : rest.endsWith("\n") ? rest + "\n" : rest + "\n\n";

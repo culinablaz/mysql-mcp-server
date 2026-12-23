@@ -150,7 +150,7 @@ databases.
 
 ## Later on
 
-- **Open the setup page again:** ask your agent to *open the MySQL setup*, or run the command from step 2.
+- **Open the setup page again:** ask your agent to *open the safer-sql setup*, or run the command from step 2.
   Saved changes reach your editors within seconds.
 - **Let your agent fill in the form:** tell it, for example, *"add staging through kubectl, namespace
   db-proxy, user dev-user-1"*. The setup page opens with its suggestion, and nothing is saved until you
@@ -163,7 +163,7 @@ databases.
 ### Coming from mysql-mcp-server
 
 safer-sql-mcp is the new name of mysql-mcp-server, from version 0.8.0 on. You don't need to remove anything
-first: your connections, passwords and settings stay where they are and keep working.
+first: the first start moves your connections, passwords and settings to the new folder.
 
 - **A. Homebrew:** run this once. A plain `brew upgrade` can leave you on the old version without saying so,
   because Homebrew asks you to trust a formula by its name.
@@ -173,7 +173,11 @@ first: your connections, passwords and settings stay where they are and keep wor
   ```
 
   Your editors keep working, because the old `mysql-mcp-server` command stays as another name for the new one.
-- **B. Bundle** or **C. Plain jar:** upgrade as described above.
+- **B. Bundle** or **C. Plain jar:** upgrade as described above, and click **Update** next to each editor. Until
+  you do, an editor that still starts the old version finds no connections.
+
+Editors list the server as `safer-sql` now, no longer as `mysql`. To switch with Homebrew too, open the setup page
+(`safer-sql-mcp`), click **Update** next to each editor, restart it, and allow the tools again if it asks.
 
 ## What the agent gets
 

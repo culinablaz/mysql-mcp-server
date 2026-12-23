@@ -1,17 +1,13 @@
 package io.github.culinablaz.safersqlmcp.config;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 
 /** Default file locations, following the XDG base directory conventions. */
 public final class Paths {
 
-    private static final String FOLDER = "safer-sql-mcp";
-    /**
-     * The folder's name before version 0.8.0. A file already there keeps being used where it is: editors
-     * hold its path, and the config names its password files by theirs.
-     */
-    private static final String OLD_FOLDER = "mysql-mcp-server";
+    static final String FOLDER = "safer-sql-mcp";
+    /** The folder's name before version 0.8.0; {@link ConfigFolder} moves the config out of it. */
+    static final String OLD_FOLDER = "mysql-mcp-server";
 
     private Paths() {
     }
@@ -27,21 +23,18 @@ public final class Paths {
         return Path.of(path);
     }
 
-    /** {@code $XDG_CONFIG_HOME/safer-sql-mcp/config.yaml}, or {@code ~/.config/...}; see {@link #inFolder}. */
-    public static Path defaultConfigFile() {
-        return inFolder(xdg("XDG_CONFIG_HOME", ".config"), "config.yaml");
-    }
-
-    /** {@code $XDG_STATE_HOME/safer-sql-mcp/audit.jsonl}, or {@code ~/.local/state/...}; see {@link #inFolder}. */
+    /** {@code $XDG_STATE_HOME/safer-sql-mcp/audit.jsonl}, or {@code ~/.local/state/...}. */
     public static Path defaultAuditFile() {
-        return inFolder(xdg("XDG_STATE_HOME", ".local/state"), "audit.jsonl");
+        return stateHome().resolve(FOLDER).resolve("audit.jsonl");
     }
 
-    /** The file in this server's folder under {@code base}, or in the old folder if only that one has it. */
-    static Path inFolder(Path base, String file) {
-        Path current = base.resolve(FOLDER).resolve(file);
-        Path old = base.resolve(OLD_FOLDER).resolve(file);
-        return Files.notExists(current) && Files.exists(old) ? old : current;
+    /** {@code $XDG_CONFIG_HOME}, or {@code ~/.config}: the config's folder is in it. */
+    static Path configHome() {
+        return xdg("XDG_CONFIG_HOME", ".config");
+    }
+
+    static Path stateHome() {
+        return xdg("XDG_STATE_HOME", ".local/state");
     }
 
     private static Path xdg(String variable, String fallback) {
