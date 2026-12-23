@@ -3,6 +3,21 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## Unreleased
+
+### Added
+
+- PostgreSQL support is no longer a beta. It is tested on versions 15 to 19.
+- On PostgreSQL, `SHOW app.tenant`, `SHOW TIME ZONE` and strings with Unicode escapes (`U&'...'`) now work.
+
+### Security
+
+- On PostgreSQL, a read-only connection could change data by calling an existing function that writes over a
+  second connection, for example with `dblink`. Functions that can act outside the transaction are now refused, in
+  reads, writes, dry runs and schema changes. Functions that run SQL built with `EXECUTE` are refused too, even
+  harmless ones. See [docs/security.md](docs/security.md#postgresql).
+- More built-in PostgreSQL maintenance functions are refused by name, for example `pg_restore_relation_stats`.
+
 ## 0.8.0 - 2026-12-23
 
 ### Changed

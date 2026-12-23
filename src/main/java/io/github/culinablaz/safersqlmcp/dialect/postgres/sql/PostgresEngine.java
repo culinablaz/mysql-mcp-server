@@ -121,6 +121,12 @@ public final class PostgresEngine implements SqlEngine {
         return "information_schema, or pg_catalog's structure tables (pg_class, pg_attribute, pg_index and similar)";
     }
 
+    /** {@code dblink}, {@code COPY ... TO PROGRAM} and untrusted languages work in a read-only transaction too. */
+    @Override
+    public boolean functionsMayAct() {
+        return true;
+    }
+
     @Override
     public boolean mayShowValues(Classification c) {
         return c.kind() != StatementKind.SHOW;

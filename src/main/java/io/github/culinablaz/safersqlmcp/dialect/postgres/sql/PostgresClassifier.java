@@ -10,6 +10,7 @@ import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 import net.sf.jsqlparser.JSQLParserException;
 import net.sf.jsqlparser.parser.CCJSqlParserUtil;
@@ -70,20 +71,27 @@ public final class PostgresClassifier {
     static final Set<String> DENIED_FUNCTIONS = Set.of(
             "pg_sleep", "pg_sleep_for", "pg_sleep_until",
             "set_config", "setval", "pg_notify",
-            "pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf", "pg_rotate_logfile",
-            "pg_log_backend_memory_contexts", "pg_stat_file", "pg_promote", "pg_switch_wal",
+            "pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf",
+            "pg_stat_file", "pg_promote", "pg_switch_wal",
             "pg_create_restore_point", "pg_import_system_collations", "pg_drop_replication_slot",
             "pg_sync_replication_slots", "pg_snapshot", "pg_export_snapshot",
             "loread", "lowrite",
+            // maintenance and server configuration
+            "pg_nextoid", "pg_stop_making_pinned_objects", "pg_extension_config_dump", "gin_clean_pending_list",
+            "pg_hba_file_rules", "pg_ident_file_mappings", "pg_show_all_file_settings",
             "query_to_xml", "query_to_xmlschema", "query_to_xml_and_xmlschema",
             "cursor_to_xml", "cursor_to_xmlschema",
-            "ts_stat", "ts_rewrite", "crosstab", "crosstab2", "crosstab3", "crosstab4", "connectby");
+            "ts_stat", "ts_rewrite", "crosstab", "crosstab2", "crosstab3", "crosstab4", "connectby",
+            "xpath_table");
     /** Families of such functions, by name prefix. */
     static final List<String> DENIED_FUNCTION_PREFIXES = List.of(
             "pg_advisory_", "pg_try_advisory_", "pg_read_", "pg_ls_", "pg_file_", "pg_logdir_", "lo_", "dblink",
             "pg_create_", "pg_replication_", "pg_logical_", "pg_copy_", "pg_backup_", "pg_start_backup",
             "pg_stop_backup", "pg_wal_replay_", "pg_stat_reset", "pg_stat_statements_reset", "pg_reset_",
-            "table_to_xml", "schema_to_xml", "database_to_xml");
+            "pg_log_", "pg_rotate_", "pg_restore_", "pg_clear_", "pg_buffercache_evict", "brin_summarize_", "brin_desummarize_",
+            "binary_upgrade_",
+            "table_to_xml", "schema_to_xml", "database_to_xml",
+            "pgr_", "_pgr_"); // pgRouting runs the SQL it is given as text
 
     /** Functions that change a sequence: refused in reads, which must change nothing. */
     static final Set<String> SEQUENCE_FUNCTIONS = Set.of("nextval");
@@ -130,9 +138,7 @@ public final class PostgresClassifier {
         Set<String> identifiers = identifiers(tokens);
         Set<FunctionCall> calls = FunctionCalls.scan(tokens, kind);
         if (kind == StatementKind.SHOW) {
-            if (tokens.size() != 2 || !tokens.get(1).is(TokenType.WORD)) {
-                throw new SqlRejectedException("SHOW takes one setting name, as in SHOW work_mem, or ALL.");
-            }
+            checkShow(tokens);
             return Classification.read(kind, executable, Set.of(), identifiers, calls);
         }
         Statement statement = parseQuotingNames(tokens, kind);
@@ -150,6 +156,23 @@ public final class PostgresClassifier {
         boolean dropsData = kind.isDrop() || (kind == StatementKind.ALTER_TABLE && alterDropsSomething(tokens));
         return new Classification(kind, executable, tables, targets, identifiers, dropsData, null, false,
                 scan.cteNames(), calls);
+    }
+
+    /** The settings PostgreSQL also shows under a name of several words. */
+    private static final Set<String> SHOW_PHRASES = Set.of("TIME ZONE", "TRANSACTION ISOLATION LEVEL",
+            "SESSION AUTHORIZATION");
+
+    /** {@code SHOW name}, where an extension's or the user's own setting has a dotted name ({@code SHOW app.tenant}). */
+    private static void checkShow(List<Token> tokens) throws SqlRejectedException {
+        boolean name = tokens.size() % 2 == 0;
+        for (int i = 1; name && i < tokens.size(); i++) {
+            Token t = tokens.get(i);
+            name = i % 2 == 0 ? t.is(TokenType.DOT) : t.is(TokenType.WORD) || t.is(TokenType.QUOTED_IDENT);
+        }
+        if (!name && !SHOW_PHRASES.contains(tokens.stream().skip(1).map(t -> t.is(TokenType.WORD) ? t.upper() : "?")
+                .collect(Collectors.joining(" ")))) {
+            throw new SqlRejectedException("SHOW takes one setting name, as in SHOW work_mem, or ALL.");
+        }
     }
 
     // ---------------------------------------------------------------- lexing
@@ -462,7 +485,8 @@ public final class PostgresClassifier {
                 + "them first, then write WHERE true.");
     }
 
-    static boolean isDenied(String function) {
+    /** Whether a function is refused by its name (lower case), in every statement. */
+    public static boolean isDenied(String function) {
         if (DENIED_FUNCTIONS.contains(function)) {
             return true;
         }

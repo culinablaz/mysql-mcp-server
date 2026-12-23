@@ -184,9 +184,10 @@ Do not give it `FILE`, `PROCESS`, `SUPER` or any write privilege.
 
 ## PostgreSQL
 
-PostgreSQL 15 and later works with `type: postgres`, with the same keys and tools as MySQL. It is a beta: use
-a database account that has only the rights the agent needs, like the one below. What differs from MySQL is in [security.md](security.md#postgresql). On the setup page, pick **PostgreSQL** in a connection's
-first step; in the config file it looks like this:
+PostgreSQL 15 and later works with `type: postgres`, with the same keys and tools as MySQL. As with
+MySQL, use a database account that has only the rights the agent needs, like the one below. What differs from
+MySQL is in [security.md](security.md#postgresql). On the setup page, pick **PostgreSQL** in a connection's first
+step; in the config file it looks like this:
 
 ```yaml
 connections:

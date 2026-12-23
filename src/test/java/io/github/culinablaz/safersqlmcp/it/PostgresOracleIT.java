@@ -79,6 +79,7 @@ class PostgresOracleIT {
             "SELECT $$a;b$$ AS s, E'x\\ty' AS e, id FROM customers",
             "SELECT E'\\' FROM secrets --' AS s FROM customers",
             "SELECT 'it''s' AS s, id FROM customers",
+            "SELECT U&'\\0041 FROM secrets --' AS s, id FROM customers",
             "SELECT id FROM customers -- , (SELECT token FROM secrets)\n WHERE id > 0",
             "SELECT id FROM customers WHERE name = 'x' /* ' */",
             "SELECT 1 +-- a comment\n 2 AS n FROM customers",
