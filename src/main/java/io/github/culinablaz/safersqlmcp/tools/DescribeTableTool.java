@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -136,6 +137,8 @@ public final class DescribeTableTool extends AbstractTool {
         out.put("engine", info.get("engine"));
         out.put("rowEstimate", info.get("row_estimate"));
         out.put("comment", blankToNull(info.get("comment")));
+        Object collation = info.get("collation_name");
+        out.put("collation", collation);
 
         List<Map<String, Object>> columns = new ArrayList<>();
         for (Map<String, Object> c : columnRows) {
@@ -147,6 +150,10 @@ public final class DescribeTableTool extends AbstractTool {
             col.put("key", blankToNull(c.get("col_key")));
             col.put("extra", blankToNull(c.get("extra")));
             col.put("comment", blankToNull(c.get("comment")));
+            // Only where it differs from the table's, to keep the answer short.
+            if (!Objects.equals(c.get("collation_name"), collation)) {
+                col.put("collation", c.get("collation_name"));
+            }
             col.values().removeIf(v -> v == null);
             columns.add(col);
         }

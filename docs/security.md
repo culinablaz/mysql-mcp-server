@@ -36,7 +36,7 @@ This server takes a different stance:
 | 3 | Driver settings | The server builds the JDBC URL itself: `allowMultiQueries=false`, `allowLoadLocalInfile=false`, `allowUrlInLocalInfile=false`, `autoDeserialize=false`. No connection can turn them on. |
 | 4 | Statement policy | Exactly one statement, whose type must match the tool. See below. |
 | 5 | Transactions | Reads: `SET SESSION TRANSACTION READ ONLY` (the layer that stops DDL, which commits implicitly), `START TRANSACTION READ ONLY`, always `ROLLBACK`. Writes: one transaction, rolled back when too many rows change or on `dry_run`. |
-| 6 | Session reset | Every time a connection leaves the pool: leftover transactions are rolled back, and time limits, `sql_safe_updates` and the read-only flag are set again. |
+| 6 | Session reset | Every time a connection leaves the pool: leftover transactions are rolled back, and time limits, `sql_safe_updates`, the collation (the database's own, on MySQL and MariaDB) and the read-only flag are set again. |
 | 7 | Resource limits | `max_execution_time` on MySQL or `max_statement_time` on MariaDB, JDBC query timeout (a longer run only with your approval, see [Slow queries](#slow-queries)), short lock waits, row limit, cell size limit, response size limit. |
 | 8 | Data reach | Per-connection `schemas` allowlist, tables whose rows are blocked (`denyTableData`), and masked columns (`maskColumns`). |
 | 9 | Your approval | Writes and schema changes wait for your answer, with the rows before and after. So do edits to the config file made outside the setup page that give the agent more. |
