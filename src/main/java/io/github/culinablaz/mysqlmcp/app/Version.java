@@ -17,7 +17,7 @@ public final class Version {
     }
 
     private static String load() {
-        try (InputStream in = Version.class.getResourceAsStream("/mysql-mcp-server/version.properties")) {
+        try (InputStream in = Version.class.getResourceAsStream("/safer-sql-mcp/version.properties")) {
             if (in == null) {
                 return "dev";
             }

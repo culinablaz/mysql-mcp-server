@@ -32,7 +32,7 @@ import tools.jackson.dataformat.yaml.YAMLWriteFeature;
  */
 final class ConfigDocument {
 
-    static final String HEADER = "# mysql-mcp-server config. Edited by `mysql-mcp-server setup`; you can also edit it by hand.\n"
+    static final String HEADER = "# safer-sql-mcp config. Edited by `safer-sql-mcp setup`; you can also edit it by hand.\n"
             + "# Passwords are references (file:, ${env:}, cmd:), never the passwords themselves.\n";
 
     private static final YAMLMapper YAML = YAMLMapper.builder()

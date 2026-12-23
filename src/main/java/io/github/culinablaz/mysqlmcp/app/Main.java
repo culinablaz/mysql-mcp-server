@@ -89,7 +89,7 @@ public final class Main {
         try {
             cli = CliArgs.parse(args);
         } catch (IllegalArgumentException e) {
-            System.err.println("mysql-mcp-server: " + e.getMessage());
+            System.err.println("safer-sql-mcp: " + e.getMessage());
             System.err.print(CliArgs.USAGE);
             return USAGE_ERROR;
         }
@@ -99,7 +99,7 @@ public final class Main {
             return OK;
         }
         if (cli.version()) {
-            console.println("mysql-mcp-server " + Version.get());
+            console.println("safer-sql-mcp " + Version.get());
             return OK;
         }
         if (cli.setup(terminal)) {
@@ -122,7 +122,7 @@ public final class Main {
         try {
             if (!cli.check() && Files.notExists(configFile)) {
                 // First run: start anyway, so the agent can open the setup page with open_setup.
-                log.info("No config file at {} yet; starting without connections. Add one with `mysql-mcp-server setup`, or ask the "
+                log.info("No config file at {} yet; starting without connections. Add one with `safer-sql-mcp setup`, or ask the "
                         + "agent to open the setup page.", configFile);
                 config = ServerConfig.empty(configFile);
             } else {
@@ -138,7 +138,7 @@ public final class Main {
             }
             // An editor shows a server that exits as failed, and hides this message. Start without connections
             // instead, so the agent can tell the user and open the setup page; the file is applied once it loads.
-            log.error("Starting without connections. Fix {} (the setup page, `mysql-mcp-server setup`, shows what is wrong); the "
+            log.error("Starting without connections. Fix {} (the setup page, `safer-sql-mcp setup`, shows what is wrong); the "
                     + "running server picks the fix up without a restart.", configFile);
             config = ServerConfig.empty(configFile);
             notices.configNotLoadedAtStart();
@@ -195,7 +195,7 @@ public final class Main {
                 recordFirstLoad);
         setup.onSaved(live::reload);
         live.watch(CONFIG_POLL);
-        log.info("mysql-mcp-server {} ready on stdio: {} connection(s), tools: {}{}", Version.get(),
+        log.info("safer-sql-mcp {} ready on stdio: {} connection(s), tools: {}{}", Version.get(),
                 config.connections().size(), tools.stream().map(t -> t.definition().name()).toList(),
                 config.audit().enabled() ? ", audit log " + config.audit().file() : "");
 
@@ -251,11 +251,11 @@ public final class Main {
         }
         if (state == ConfigApproval.State.DAMAGED) {
             log.warn("The record of the confirmed config next to {} does not check out, so no connection runs until "
-                    + "you confirm the config in the setup page (`mysql-mcp-server setup`).", configFile);
+                    + "you confirm the config in the setup page (`safer-sql-mcp setup`).", configFile);
         }
         ConfigGuard.Result guarded = ConfigGuard.guard(text, config, null, approval);
         if (!guarded.waiting().isEmpty()) {
-            log.warn("Changes in {} made outside the setup page wait for you to confirm them there (`mysql-mcp-server setup`): {}",
+            log.warn("Changes in {} made outside the setup page wait for you to confirm them there (`safer-sql-mcp setup`): {}",
                     configFile, guarded.waiting());
             notices.changesWaiting(true);
         }
@@ -264,7 +264,7 @@ public final class Main {
 
     private static int check(ServerConfig config, ConnectionRegistry registry, Logger log) {
         if (config.connections().isEmpty()) {
-            log.error("Config {} has no connections yet. Add one with `mysql-mcp-server setup`.", config.source());
+            log.error("Config {} has no connections yet. Add one with `safer-sql-mcp setup`.", config.source());
             registry.close();
             return CONFIG_ERROR;
         }

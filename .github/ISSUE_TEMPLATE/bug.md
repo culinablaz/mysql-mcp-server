@@ -4,7 +4,7 @@ about: Something does not work as the docs say
 labels: bug
 ---
 
-**Version** (`mysql-mcp-server --version`):
+**Version** (`safer-sql-mcp --version`):
 
 **Database** (MySQL or MariaDB, and version):
 

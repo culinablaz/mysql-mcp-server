@@ -20,7 +20,7 @@ public record CliArgs(String config, boolean version, boolean help, boolean chec
     }
 
     public static final String USAGE = """
-            Usage: mysql-mcp-server [setup | serve] [--config <file>] [--check] [--version] [--help]
+            Usage: safer-sql-mcp [setup | serve] [--config <file>] [--check] [--version] [--help]
 
             Gives AI agents (MCP clients) guarded access to MySQL, MariaDB and PostgreSQL.
 
@@ -29,8 +29,8 @@ public record CliArgs(String config, boolean version, boolean help, boolean chec
                                command, running it in a terminal does this. --ui does the same.
               serve            Run the MCP server on stdin/stdout. Editors run this. With no command,
                                it is what happens when stdin and stdout are not a terminal.
-              --config <file>  Connection profiles (default: ~/.config/mysql-mcp-server/config.yaml,
-                               or $XDG_CONFIG_HOME/mysql-mcp-server/config.yaml)
+              --config <file>  Connection profiles (default: ~/.config/safer-sql-mcp/config.yaml,
+                               or $XDG_CONFIG_HOME/safer-sql-mcp/config.yaml)
               --check          Load the config, resolve secrets, connect to every profile, check its
                                grants, print a report to stderr and exit (0 = all good)
               --ui-port <n>    Port for the setup page (default: a free one)

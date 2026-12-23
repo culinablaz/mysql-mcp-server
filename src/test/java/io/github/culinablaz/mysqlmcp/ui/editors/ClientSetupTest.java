@@ -26,7 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 public class ClientSetupTest {
 
     private static final String JAVA = "/opt/jdk/bin/java";
-    private static final String JAR = "/tools/mysql-mcp-server.jar";
+    private static final String JAR = "/tools/safer-sql-mcp.jar";
 
     /** A Linux home folder with no editor programs installed and no commands run. */
     public static Host host(Path home) {
@@ -125,7 +125,7 @@ public class ClientSetupTest {
         Path file = home.resolve(".cursor/mcp.json");
         Files.createDirectories(file.getParent());
         Files.writeString(file, "{\"mcpServers\": {\"mysql\": {\"command\": \"java\", "
-                + "\"args\": [\"-jar\", \"/old/mysql-mcp-server-0.1.jar\"]}}}");
+                + "\"args\": [\"-jar\", \"/old/safer-sql-mcp-0.1.jar\"]}}}");
 
         assertThat(setup().state("cursor")).isEqualTo("outdated");
         setup().add("cursor", false, true, null);
@@ -133,8 +133,27 @@ public class ClientSetupTest {
     }
 
     @Test
+    void anEntryUnderTheOldNameIsOutdatedAndUpdatedInPlace() throws IOException {
+        Path cursor = home.resolve(".cursor/mcp.json");
+        Files.createDirectories(cursor.getParent());
+        Files.writeString(cursor, "{\"mcpServers\": {\"mysql\": {\"command\": \"/opt/homebrew/bin/mysql-mcp-server\", "
+                + "\"args\": [\"serve\"]}}}");
+        Path codex = home.resolve(".codex/config.toml");
+        Files.createDirectories(codex.getParent());
+        Files.writeString(codex, "[mcp_servers.mysql]\ncommand = \"/opt/homebrew/bin/mysql-mcp-server\"\n");
+
+        for (String editor : List.of("cursor", "codex")) {
+            assertThat(setup().state(editor)).isEqualTo("outdated");
+            setup().add(editor, false, true, null);
+            assertThat(setup().state(editor)).isEqualTo("added");
+        }
+        assertThat(Files.readString(cursor)).doesNotContain("mysql-mcp-server");
+        assertThat(Files.readString(codex)).doesNotContain("mysql-mcp-server");
+    }
+
+    @Test
     void aLauncherIsWhatEditorsRunAndReplacesAJavaEntry() throws IOException {
-        String brew = "/opt/homebrew/bin/mysql-mcp-server";
+        String brew = "/opt/homebrew/bin/safer-sql-mcp";
         ClientSetup launcher = ClientSetup.launcher(brew, config, host(home));
         Path file = home.resolve(".cursor/mcp.json");
 
@@ -226,7 +245,7 @@ public class ClientSetupTest {
         assertThat(setup().state("codex")).isEqualTo("added");
 
         // Updating replaces only our table and its sub-tables.
-        Files.writeString(file, after.replace(JAR, "/old/mysql-mcp-server.jar")
+        Files.writeString(file, after.replace(JAR, "/old/safer-sql-mcp.jar")
                 + "\n[mcp_servers.mysql.env]\nX = \"1\"\n\n[later]\nkeep = true\n");
         assertThat(setup().state("codex")).isEqualTo("outdated");
         setup().add("codex", false, true, null);
@@ -254,7 +273,7 @@ public class ClientSetupTest {
     @Test
     void tomlStringsAreEscaped() {
         assertThat(ClientSetup.toml("C:\\Program Files\\\"x\"\n")).isEqualTo("\"C:\\\\Program Files\\\\\\\"x\\\"\\n\"");
-        ClientSetup quoted = new ClientSetup("C:\\Java\\bin\\java.exe", "C:\\tools\\mysql-mcp-server.jar", config,
+        ClientSetup quoted = new ClientSetup("C:\\Java\\bin\\java.exe", "C:\\tools\\safer-sql-mcp.jar", config,
                 host(home));
         assertThat(quoted.tomlEntry()).contains("command = \"C:\\\\Java\\\\bin\\\\java.exe\"");
     }
@@ -262,7 +281,7 @@ public class ClientSetupTest {
     @Test
     void claudeCodeIsAddedWithItsOwnCommandAndPermissions() throws IOException {
         Path claude = dir.resolve("bin/claude");
-        Path secrets = home.resolve(".config/mysql-mcp-server/secrets");
+        Path secrets = home.resolve(".config/safer-sql-mcp/secrets");
         Path settings = home.resolve(".claude/settings.json");
         Files.createDirectories(settings.getParent());
         Files.writeString(settings, "{\"theme\": \"dark\", \"permissions\": {\"allow\": [\"Bash(ls)\"]}}");
@@ -280,7 +299,7 @@ public class ClientSetupTest {
         assertThat(written.get("theme")).isEqualTo("dark");
         assertThat(strings(perms.get("allow"))).contains("Bash(ls)", "mcp__mysql__run_query", "mcp__mysql__propose_connection")
                 .doesNotContain("mcp__mysql__execute_write", "mcp__mysql__execute_ddl");
-        assertThat(strings(perms.get("deny"))).containsExactly("Read(~/.config/mysql-mcp-server/secrets/**)");
+        assertThat(strings(perms.get("deny"))).containsExactly("Read(~/.config/safer-sql-mcp/secrets/**)");
 
         // Adding twice does not repeat the rules; removing takes out only ours.
         setup.add("claude-code", false, true, secrets);

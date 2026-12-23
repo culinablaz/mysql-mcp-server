@@ -51,10 +51,10 @@ downloads each system's Java modules from the matching Temurin release and links
 way; do not add a build job per system. The runtime holds only the modules in `bundle.modules` (`pom.xml`): code
 that needs another JDK module must add it there. `bundles.yml` runs the end-to-end tests on the Linux bundle's
 runtime, which catches a missing one; it runs on a release, on pull requests that touch the packaging, and by
-hand, so run it by hand after adding a driver or library. The Homebrew formula is `src/bundle/homebrew/mysql-mcp-server.rb`, filled in by
+hand, so run it by hand after adding a driver or library. The Homebrew formula is `src/bundle/homebrew/safer-sql-mcp.rb`, filled in by
 `./mvnw -Pbundle antrun:run@formula`; edit it here, never in the tap. It has no dependencies; keep it that way.
 
-The launcher sets `MYSQL_MCP_LAUNCHER` to its own path (Homebrew's to the stable one in its `bin`); `ClientSetup`
+The launcher sets `SAFER_SQL_MCP_LAUNCHER` to its own path (Homebrew's to the stable one in its `bin`); `ClientSetup`
 then writes that command into editors instead of `java -jar`, so `brew upgrade` never leaves an editor pointing at
 a deleted path.
 

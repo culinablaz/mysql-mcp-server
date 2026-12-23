@@ -86,7 +86,7 @@ public final class MySqlDriver implements DialectDriver {
         p.put("yearIsDateType", "false");
         p.put("useServerPrepStmts", "false");
         p.put("logger", "Slf4JLogger");
-        p.put("connectionAttributes", "program_name:mysql-mcp-server");
+        p.put("connectionAttributes", "program_name:safer-sql-mcp");
         return p;
     }
 

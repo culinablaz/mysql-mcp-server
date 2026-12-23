@@ -22,7 +22,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class McpServerFactory {
 
-    public static final String SERVER_NAME = "mysql-mcp-server";
+    public static final String SERVER_NAME = "safer-sql-mcp";
 
     /**
      * Short guidance sent to the client in the initialize result. Some clients read only the start (Codex: the
@@ -56,7 +56,7 @@ public final class McpServerFactory {
         McpJsonMapper mapper = jsonMapper();
         StdioServerTransportProvider transport = new StdioServerTransportProvider(mapper, in, out);
         return McpServer.sync(transport)
-                .serverInfo(McpSchema.Implementation.builder(SERVER_NAME, version).title("MySQL MCP Server").build())
+                .serverInfo(McpSchema.Implementation.builder(SERVER_NAME, version).title("Safer SQL MCP").build())
                 .instructions(INSTRUCTIONS)
                 // listChanged: the tool list follows the config file while the server runs.
                 .capabilities(McpSchema.ServerCapabilities.builder().tools(true).prompts(false).build())

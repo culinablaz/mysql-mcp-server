@@ -53,7 +53,7 @@ class StdioEndToEndIT {
 
     @BeforeAll
     static void findJar() {
-        jar = Path.of(System.getProperty("server.jar", "target/mysql-mcp-server.jar"));
+        jar = Path.of(System.getProperty("server.jar", "target/safer-sql-mcp.jar"));
         assertThat(jar).as("run through Maven so the shaded jar exists").exists();
     }
 
@@ -224,7 +224,7 @@ class StdioEndToEndIT {
             client.listTools();
             long millis = (System.nanoTime() - start) / 1_000_000;
             System.out.printf("startup to first tools/list: %d ms%n", millis);
-            assertThat(init.serverInfo().name()).isEqualTo("mysql-mcp-server");
+            assertThat(init.serverInfo().name()).isEqualTo("safer-sql-mcp");
             assertThat(init.instructions()).contains("list_connections");
 
             McpSchema.CallToolResult listed = client.callTool(McpSchema.CallToolRequest.builder("list_connections")
@@ -783,7 +783,7 @@ class StdioEndToEndIT {
         Process version = new ProcessBuilder(java(), "-jar", jar.toString(), "--version").start();
         assertThat(version.waitFor(20, TimeUnit.SECONDS)).isTrue();
         assertThat(new String(version.getInputStream().readAllBytes(), StandardCharsets.UTF_8))
-                .startsWith("mysql-mcp-server ");
+                .startsWith("safer-sql-mcp ");
         assertThat(version.exitValue()).isZero();
 
         Path bad = config("connections: {a: {host: db, user: u, requireReadOnlyGrant: true}}");

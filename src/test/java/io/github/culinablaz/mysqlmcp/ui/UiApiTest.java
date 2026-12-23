@@ -51,7 +51,7 @@ class UiApiTest {
 
     private UiApi api(Map<String, String> env) {
         return new UiApi(ConfigDocument.load(config), new SecretResolver(env, Duration.ofSeconds(5), w -> { }),
-                new ClientSetup("/opt/jdk/bin/java", "/tools/mysql-mcp-server.jar", config, ClientSetupTest.host(home)));
+                new ClientSetup("/opt/jdk/bin/java", "/tools/safer-sql-mcp.jar", config, ClientSetupTest.host(home)));
     }
 
     private static Map<String, Object> connection(String name) {
@@ -125,7 +125,7 @@ class UiApiTest {
         api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
 
         assertThat(configText())
-                .startsWith("# mysql-mcp-server config")
+                .startsWith("# safer-sql-mcp config")
                 .contains("file:" + secrets.resolve("staging").toAbsolutePath())
                 .doesNotContain("S3cret");
         assertThat(Files.readString(secrets.resolve("staging"), StandardCharsets.UTF_8)).isEqualTo(PASSWORD);
@@ -516,7 +516,7 @@ class UiApiTest {
         assertThat(servers.keySet()).map(String::valueOf).containsExactly("other", "mysql");
         assertThat(written.get("keep")).isEqualTo(1);
         List<Object> args = new ArrayList<>(((List<?>) ((Map<?, ?>) servers.get("mysql")).get("args")));
-        assertThat(args).containsSubsequence("-jar", "/tools/mysql-mcp-server.jar", "--config",
+        assertThat(args).containsSubsequence("-jar", "/tools/safer-sql-mcp.jar", "--config",
                 config.toAbsolutePath().toString());
         assertThat(cursor.resolveSibling("mcp.json.bak")).exists();
         assertThat(described.get("clients").toString()).contains("id=cursor, label=Cursor, found=true, state=added");

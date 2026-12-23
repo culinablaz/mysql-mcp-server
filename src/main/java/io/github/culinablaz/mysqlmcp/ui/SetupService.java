@@ -40,7 +40,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
     private static final Duration REOPEN_AFTER = Duration.ofSeconds(5);
     private static final Duration PROGRESS_EVERY = Duration.ofSeconds(10);
     static final String NO_BROWSER = "Could not open a browser on this computer. Ask the user to run the server "
-            + "with `mysql-mcp-server setup` in a terminal to change connections.";
+            + "with `safer-sql-mcp setup` in a terminal to change connections.";
 
     private final Path configFile;
     private final SecretResolver resolver;

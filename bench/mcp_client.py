@@ -10,7 +10,7 @@ import threading
 import time
 
 BENCH = pathlib.Path(__file__).resolve().parent
-JAR = BENCH.parent / "target" / "mysql-mcp-server.jar"
+JAR = BENCH.parent / "target" / "safer-sql-mcp.jar"
 
 CONFIG = """\
 defaults:

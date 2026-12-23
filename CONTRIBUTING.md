@@ -4,7 +4,7 @@ Bug reports, statements the server refuses although they are safe, and pull requ
 
 ## Reporting
 
-- **A bug or a wrongly refused statement:** open an issue with the version (`mysql-mcp-server --version`),
+- **A bug or a wrongly refused statement:** open an issue with the version (`safer-sql-mcp --version`),
   the database server and version, the statement, and the message you got. Leave out hosts, users and
   passwords.
 - **A way around a safety check:** do not open an issue; see [SECURITY.md](SECURITY.md).
@@ -14,7 +14,7 @@ Bug reports, statements the server refuses although they are safe, and pull requ
 You need Java 25 or newer. The Maven wrapper downloads the right Maven:
 
 ```bash
-./mvnw -q package -DskipITs        # builds target/mysql-mcp-server.jar and runs the unit tests
+./mvnw -q package -DskipITs        # builds target/safer-sql-mcp.jar and runs the unit tests
 ./mvnw -q verify                   # also the integration tests; they need Docker and skip themselves without it
 ./mvnw -q -Pbundle package -DskipTests   # also target/bundle/: the bundles users download, for every system
 ```

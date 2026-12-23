@@ -24,7 +24,7 @@ class ConfigGuardTest {
                 host: db.internal
                 port: 3306
                 user: reader
-                password: file:~/.config/mysql-mcp-server/secrets/app
+                password: file:~/.config/safer-sql-mcp/secrets/app
                 access: read-write
                 sslMode: required
                 schemas: [shop, crm]

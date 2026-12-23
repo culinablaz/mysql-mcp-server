@@ -91,7 +91,7 @@ public final class PostgresDriver implements DialectDriver {
         // The JDBC query timeout and statement_timeout end long queries; this only catches a dead network.
         p.put("socketTimeout", String.valueOf(profile.limits().longestQuerySeconds() + 60));
         p.put("tcpKeepAlive", "true");
-        p.put("ApplicationName", "mysql-mcp-server");
+        p.put("ApplicationName", "safer-sql-mcp");
         return p;
     }
 

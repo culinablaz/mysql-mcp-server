@@ -48,7 +48,7 @@ jobs:
           mvn -B -ntp -Pbundle package -DskipTests -DskipITs
           mvn -B -ntp -q -Pbundle antrun:run@formula
           mkdir dist
-          cp target/bundle/*.tar.gz target/bundle/*.zip target/homebrew/mysql-mcp-server.rb dist/
+          cp target/bundle/*.tar.gz target/bundle/*.zip target/homebrew/safer-sql-mcp.rb dist/
           ls -l dist
           [ "$(ls dist | wc -l)" = 6 ]
 
@@ -56,10 +56,10 @@ jobs:
       # a module the runtime lacks shows up here.
       - name: End-to-end tests on the Linux bundle's runtime
         run: |
-          home="$(echo "$PWD"/target/bundle/mysql-mcp-server-*-linux-x64)"
-          "$home/bin/mysql-mcp-server" --version
+          home="$(echo "$PWD"/target/bundle/safer-sql-mcp-*-linux-x64)"
+          "$home/bin/safer-sql-mcp" --version
           mvn -B -ntp verify -Dtest=none -Dit.test=StdioEndToEndIT \
-            -Dserver.java="$home/runtime/bin/java" -Dserver.jar="$home/lib/mysql-mcp-server.jar"
+            -Dserver.java="$home/runtime/bin/java" -Dserver.jar="$home/lib/safer-sql-mcp.jar"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -87,13 +87,13 @@ jobs:
         run: |
           brew tap-new --no-git local/test
           brew trust local/test
-          sed "s|https://github.com/[^\"]*/releases/download/v[^/\"]*|file://$PWD/dist|" dist/mysql-mcp-server.rb \
-            > "$(brew --repository local/test)/Formula/mysql-mcp-server.rb"
-          deps="$(brew deps local/test/mysql-mcp-server)"
+          sed "s|https://github.com/[^\"]*/releases/download/v[^/\"]*|file://$PWD/dist|" dist/safer-sql-mcp.rb \
+            > "$(brew --repository local/test)/Formula/safer-sql-mcp.rb"
+          deps="$(brew deps local/test/safer-sql-mcp)"
           if [ -n "$deps" ]; then echo "::error::The formula has dependencies: $deps"; exit 1; fi
-          brew install local/test/mysql-mcp-server
-          brew test local/test/mysql-mcp-server
-          grep -q "MYSQL_MCP_LAUNCHER=\"$(brew --prefix)/bin/mysql-mcp-server\"" "$(brew --prefix)/bin/mysql-mcp-server"
+          brew install local/test/safer-sql-mcp
+          brew test local/test/safer-sql-mcp
+          grep -q "SAFER_SQL_MCP_LAUNCHER=\"$(brew --prefix)/bin/safer-sql-mcp\"" "$(brew --prefix)/bin/safer-sql-mcp"
 
       - name: It answers an MCP client
         run: |
@@ -104,7 +104,7 @@ jobs:
               '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
               '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
             sleep 5
-          } | mysql-mcp-server --config "$RUNNER_TEMP/config.yaml" > stdio.out
+          } | safer-sql-mcp --config "$RUNNER_TEMP/config.yaml" > stdio.out
           grep -q '"name":"list_connections"' stdio.out
 
   windows:
@@ -123,14 +123,14 @@ jobs:
 
       - name: Unpack it
         run: |
-          7z x -osmoke dist/mysql-mcp-server-*-windows-x64.zip > /dev/null
-          echo "LAUNCHER=$(cygpath -w "$PWD"/smoke/mysql-mcp-server-*/bin/mysql-mcp-server.cmd)" >> "$GITHUB_ENV"
+          7z x -osmoke dist/safer-sql-mcp-*-windows-x64.zip > /dev/null
+          echo "LAUNCHER=$(cygpath -w "$PWD"/smoke/safer-sql-mcp-*/bin/safer-sql-mcp.cmd)" >> "$GITHUB_ENV"
 
       - name: It reports its version
         run: |
           out="$(cmd //c "$LAUNCHER" --version | tr -d '\r')"
           echo "$out"
-          [[ "$out" == "mysql-mcp-server "* ]]
+          [[ "$out" == "safer-sql-mcp "* ]]
 
       - name: It answers an MCP client
         run: |

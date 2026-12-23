@@ -31,16 +31,16 @@ import tools.jackson.databind.json.JsonMapper;
  * Editor setup: adds this server to the AI tools on this computer (Claude Code, Cursor, VS Code,
  * GitHub Copilot CLI, Codex, Claude Desktop), or removes it again. Each gets an absolute command, so tools
  * started from the Dock or Start menu (which do not see the shell's PATH) still find it: the launcher an
- * launcher names in {@value #LAUNCHER_ENV} (a bundle's or Homebrew's {@code mysql-mcp-server}), else the running
+ * launcher names in {@value #LAUNCHER_ENV} (a bundle's or Homebrew's {@code safer-sql-mcp}), else the running
  * {@code java} and jar. A Homebrew Java is named by its {@code opt} path, which survives upgrades. Another server that happens to be called {@value #SERVER_NAME} is never
  * replaced or removed without the user asking for it.
  */
 public final class ClientSetup {
 
     static final String SERVER_NAME = "mysql";
-    public static final String PLACEHOLDER_JAR = "/path/to/mysql-mcp-server.jar";
+    public static final String PLACEHOLDER_JAR = "/path/to/safer-sql-mcp.jar";
     /** Set by a launcher script (a bundle's, or the Homebrew formula's) to its own path, which editors then run. */
-    static final String LAUNCHER_ENV = "MYSQL_MCP_LAUNCHER";
+    static final String LAUNCHER_ENV = "SAFER_SQL_MCP_LAUNCHER";
     private static final List<String> JVM_FLAGS = List.of("-Xmx64m", "-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1");
     /** Tools Claude Code may run without asking: they read, or open the setup page where the user decides. */
     static final List<String> CLAUDE_ALLOWED = List.of("list_connections", "search_objects", "describe_table",
@@ -267,7 +267,7 @@ public final class ClientSetup {
                     return "none";
                 }
                 return block.strip().equals(tomlEntry().strip()) ? "added"
-                        : block.contains("mysql-mcp-server") ? "outdated" : "other";
+                        : ours(block) ? "outdated" : "other";
             }
             Object servers = readJson(c.file()).get(c.key());
             if (!(servers instanceof Map<?, ?> map) || !map.containsKey(SERVER_NAME)) {
@@ -279,10 +279,15 @@ public final class ClientSetup {
             if (command.equals(e.get("command")) && args().equals(e.get("args"))) {
                 return "added";
             }
-            return (e.get("command") + " " + e.get("args")).contains("mysql-mcp-server") ? "outdated" : "other";
+            return ours(e.get("command") + " " + e.get("args")) ? "outdated" : "other";
         } catch (IOException | JacksonException e) {
             return "none";
         }
+    }
+
+    /** Whether an entry runs this server, also under its name before version 0.8.0. */
+    private static boolean ours(String entry) {
+        return entry.contains("safer-sql-mcp") || entry.contains("mysql-mcp-server");
     }
 
     private Map<String, Object> entry(Client c) {

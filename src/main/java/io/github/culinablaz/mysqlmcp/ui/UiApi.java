@@ -76,7 +76,7 @@ final class UiApi {
     private final Listener listener;
     private final boolean hosted;
 
-    /** The UI of {@code mysql-mcp-server setup}: no proposals, and servers pick changes up from the file. */
+    /** The UI of {@code safer-sql-mcp setup}: no proposals, and servers pick changes up from the file. */
     UiApi(ConfigDocument doc, SecretResolver resolver, ClientSetup client) {
         this(doc, resolver, client, null, Map::of, false);
     }

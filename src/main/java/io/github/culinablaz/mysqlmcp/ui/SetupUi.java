@@ -9,7 +9,7 @@ import java.util.concurrent.CountDownLatch;
 import io.github.culinablaz.mysqlmcp.config.SecretResolver;
 import io.github.culinablaz.mysqlmcp.ui.editors.ClientSetup;
 
-/** {@code mysql-mcp-server setup}: runs the local setup UI until its window is closed. */
+/** {@code safer-sql-mcp setup}: runs the local setup UI until its window is closed. */
 public final class SetupUi {
 
     private static final Duration IDLE_TIMEOUT = Duration.ofMinutes(30);
@@ -27,14 +27,14 @@ public final class SetupUi {
         CountDownLatch closed = new CountDownLatch(1);
         UiServer server = UiServer.start(api, port, IDLE_TIMEOUT, closed::countDown);
         Runtime.getRuntime().addShutdownHook(new Thread(server::close, "ui-shutdown"));
-        console.println("mysql-mcp-server setup UI");
+        console.println("safer-sql-mcp setup UI");
         console.println("  Config:    " + configFile.toAbsolutePath());
         console.println();
         console.println("Open this link (it works once):");
         console.println("  " + server.url());
         console.println();
         console.println("It stops when you close the window, or press Ctrl+C here. Editors start the MCP");
-        console.println("server themselves, with `mysql-mcp-server serve`.");
+        console.println("server themselves, with `safer-sql-mcp serve`.");
         if (openBrowser) {
             // The link is printed; opening the browser is only a convenience.
             Browser.system().open(server.url());

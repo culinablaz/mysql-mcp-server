@@ -1,4 +1,4 @@
-// Setup UI for mysql-mcp-server, on Web Awesome components served from the jar. No inline code (the
+// Setup UI for safer-sql-mcp, on Web Awesome components served from the jar. No inline code (the
 // page's CSP forbids it), and text is only ever set with textContent, so nothing from the config or
 // from the agent can become markup.
 import { registerIconLibrary, setBasePath } from '/wa/webawesome.js';
@@ -35,7 +35,7 @@ applyScheme();
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
-const TOKEN_KEY = 'mysql-mcp-setup-token';
+const TOKEN_KEY = 'safer-sql-setup-token';
 const NAME_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 let token = null;
@@ -157,7 +157,7 @@ async function api(method, path, body) {
   try {
     res = await fetch(path, opts);
   } catch {
-    throw new Error('The setup page is not running any more. Ask your agent to open it again, or run mysql-mcp-server.');
+    throw new Error('The setup page is not running any more. Ask your agent to open it again, or run safer-sql-mcp.');
   }
   let data = {};
   try { data = await res.json(); } catch { /* empty body */ }

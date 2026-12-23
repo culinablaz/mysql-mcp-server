@@ -26,7 +26,7 @@ class ConfigLoaderTest {
               queryTimeoutSeconds: 15
               lockWaitTimeoutSeconds: 5
             audit:
-              file: ~/.local/state/mysql-mcp-server/audit.jsonl
+              file: ~/.local/state/safer-sql-mcp/audit.jsonl
               logSql: true
             connections:
               local:
@@ -43,7 +43,7 @@ class ConfigLoaderTest {
                 host: staging-mysql.internal
                 database: orders
                 user: mcp_ro
-                password: "cmd:security find-generic-password -s mysql-mcp-staging -w"
+                password: "cmd:security find-generic-password -s safer-sql-staging -w"
                 access: read-only
                 sslMode: VERIFY_IDENTITY
                 requireReadOnlyGrants: true
@@ -59,7 +59,7 @@ class ConfigLoaderTest {
         assertThat(config.defaults()).isEqualTo(new Limits(200, 1000, 64, 15, 5, 1000));
         assertThat(config.audit().logSql()).isTrue();
         assertThat(config.audit().file()).isEqualTo(
-                Path.of(System.getProperty("user.home"), ".local/state/mysql-mcp-server/audit.jsonl"));
+                Path.of(System.getProperty("user.home"), ".local/state/safer-sql-mcp/audit.jsonl"));
         assertThat(config.connections()).containsOnlyKeys("local", "staging");
 
         ConnectionProfile local = config.connections().get("local");
@@ -72,7 +72,7 @@ class ConfigLoaderTest {
         assertThat(staging.port()).isEqualTo(3306);
         assertThat(staging.access()).isEqualTo(AccessLevel.READ_ONLY);
         assertThat(staging.password()).isEqualTo(
-                new SecretRef.Command("security find-generic-password -s mysql-mcp-staging -w"));
+                new SecretRef.Command("security find-generic-password -s safer-sql-staging -w"));
         assertThat(staging.sslMode()).isEqualTo(SslMode.VERIFY_IDENTITY);
         assertThat(staging.requireReadOnlyGrants()).isTrue();
         assertThat(staging.schemas()).containsExactly("orders", "catalog");
