@@ -1,7 +1,8 @@
 name: Bundles
 
 # Builds the bundles users download (server, launcher and a trimmed Java runtime) for every system in one
-# Linux job, runs the end-to-end tests on the Linux one, and checks the macOS and Windows ones start.
+# Linux job, runs the end-to-end tests on the Linux one and installs it with Homebrew, and checks the macOS
+# and Windows ones start.
 # The release workflow calls this with the version to publish. On pull requests it only runs when the
 # packaging itself changes; run it by hand (Actions, Bundles, Run workflow) after a change that could need
 # another JDK module, such as a new driver.
@@ -61,6 +62,12 @@ jobs:
           mvn -B -ntp verify -Dtest=none -Dit.test=StdioEndToEndIT \
             -Dserver.java="$home/runtime/bin/java" -Dserver.jar="$home/lib/safer-sql-mcp.jar"
 
+      # The runner has Homebrew, but not on the PATH.
+      - name: Homebrew installs the Linux bundle with no dependencies
+        run: |
+          eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
+          src/bundle/homebrew/check.sh dist
+
       - uses: actions/upload-artifact@v7
         with:
           name: bundles
@@ -69,43 +76,12 @@ jobs:
           compression-level: 0
           retention-days: 7
 
+  # A release runs this check itself, beside publishing (release.yml).
   macos:
-    name: Homebrew installs it with no dependencies (macOS)
+    name: macOS
+    if: ${{ !inputs.version }}
     needs: build
-    runs-on: macos-latest
-    timeout-minutes: 10
-    env:
-      HOMEBREW_NO_AUTO_UPDATE: '1'
-      HOMEBREW_NO_INSTALL_CLEANUP: '1'
-    steps:
-      - uses: actions/download-artifact@v8
-        with:
-          name: bundles
-          path: dist
-
-      - name: Install the formula from these bundles
-        run: |
-          brew tap-new --no-git local/test
-          brew trust local/test
-          sed "s|https://github.com/[^\"]*/releases/download/v[^/\"]*|file://$PWD/dist|" dist/safer-sql-mcp.rb \
-            > "$(brew --repository local/test)/Formula/safer-sql-mcp.rb"
-          deps="$(brew deps local/test/safer-sql-mcp)"
-          if [ -n "$deps" ]; then echo "::error::The formula has dependencies: $deps"; exit 1; fi
-          brew install local/test/safer-sql-mcp
-          brew test local/test/safer-sql-mcp
-          grep -q "SAFER_SQL_MCP_LAUNCHER=\"$(brew --prefix)/bin/safer-sql-mcp\"" "$(brew --prefix)/bin/safer-sql-mcp"
-
-      - name: It answers an MCP client
-        run: |
-          # A client keeps the pipe open while it waits for answers, so this does too before closing it.
-          {
-            printf '%s\n' \
-              '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}' \
-              '{"jsonrpc":"2.0","method":"notifications/initialized"}' \
-              '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
-            sleep 5
-          } | safer-sql-mcp --config "$RUNNER_TEMP/config.yaml" > stdio.out
-          grep -q '"name":"list_connections"' stdio.out
+    uses: ./.github/workflows/macos.yml
 
   windows:
     name: The Windows bundle starts
