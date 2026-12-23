@@ -3,6 +3,7 @@ package io.github.culinablaz.safersqlmcp.sql;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
 import io.github.culinablaz.safersqlmcp.config.AccessLevel;
@@ -40,6 +41,8 @@ public final class SqlPolicy {
     private final List<GlobPattern> masks;
     private volatile StoredFunctions storedFunctions = StoredFunctions.NONE;
 
+    private volatile ActingFunctions actingFunctions = ActingFunctions.NONE;
+
     /** A policy whose unqualified names are in the profile's {@code database}, as in MySQL. */
     public SqlPolicy(SqlEngine engine, ConnectionProfile profile) {
         this(engine, profile, profile.database());
@@ -63,6 +66,11 @@ public final class SqlPolicy {
         this.storedFunctions = source == null ? StoredFunctions.NONE : source;
     }
 
+    /** Where a statement's functions are looked up; set once the profile has a connection pool. */
+    public void actingFunctions(ActingFunctions source) {
+        this.actingFunctions = source == null ? ActingFunctions.NONE : source;
+    }
+
     /**
      * True when the profile limits which schemas, tables, rows or column values the agent may use.
      * Such a profile also refuses the places where the server keeps copies of values.
@@ -78,6 +86,7 @@ public final class SqlPolicy {
         checkAccess(c);
         checkReach(c);
         checkFunctions(c);
+        checkActingFunctions(c);
         checkMasks(c);
         return c;
     }
@@ -107,8 +116,29 @@ public final class SqlPolicy {
         }
         checkReach(c);
         checkFunctions(c);
+        checkActingFunctions(c);
         checkMasks(c);
         return c;
+    }
+
+    /**
+     * On every profile: a function whose effects neither a read-only transaction nor a rollback holds back would
+     * make a read a write, and a dry run a real change. CALL is left out, since {@code allowCall} is the user's
+     * word that procedures may do what their author wrote.
+     */
+    private void checkActingFunctions(Classification c) throws SqlRejectedException {
+        if (!engine.functionsMayAct() || c.kind() == StatementKind.CALL || c.kind() == StatementKind.SHOW) {
+            return;
+        }
+        Set<String> calls = c.calls().stream().map(FunctionCall::name).collect(Collectors.toUnmodifiableSet());
+        Set<String> acting = actingFunctions.among(calls, c.identifiers());
+        if (!acting.isEmpty()) {
+            String name = acting.iterator().next();
+            throw new SqlRejectedException("The function " + name + "() is not available through this server: it can "
+                    + "act outside the transaction (it runs SQL built as text, uses COPY, dblink or a similar function, "
+                    + "or is written in a language the server cannot check), so read-only mode and rollback do not "
+                    + "hold it back. Query the tables directly, without " + name + ".");
+        }
     }
 
     /**

@@ -15,13 +15,13 @@ import io.github.culinablaz.safersqlmcp.sql.token.TokenType;
  * <ul>
  *   <li>{@code -- ...} to the end of the line, and {@code /* ... *}{@code /} comments, which nest;</li>
  *   <li>{@code 'text'} with {@code ''} for a quote and no backslash escapes; {@code E'text'} with backslash
- *       escapes; {@code N'text'}; {@code B'101'} and {@code X'0F'};</li>
+ *       escapes; {@code N'text'} and {@code U&'text'}; {@code B'101'} and {@code X'0F'};</li>
  *   <li>{@code $$text$$} and {@code $tag$text$tag$} dollar quoting;</li>
  *   <li>{@code "name"} with {@code ""} for a quote, as a {@link TokenType#QUOTED_IDENT};</li>
  *   <li>operators as PostgreSQL reads them: a run of operator characters that ends where a comment starts, and
  *       {@code ::} casts.</li>
  * </ul>
- * Anything it is unsure of is refused: {@code U&} Unicode escapes, {@code $1} parameters, an unterminated quote
+ * Anything it is unsure of is refused: Unicode escapes in names ({@code U&"name"}), {@code $1} parameters, an unterminated quote
  * or comment, and characters PostgreSQL does not accept outside a string.
  */
 public final class PostgresLexer {
@@ -64,8 +64,10 @@ public final class PostgresLexer {
                 quoted(pos, pos + 1, '\'', false, TokenType.STRING);
             } else if ((c == 'B' || c == 'b' || c == 'X' || c == 'x') && peek(1) == '\'') {
                 quoted(pos, pos + 1, '\'', false, TokenType.HEX_BIT_LITERAL);
-            } else if ((c == 'U' || c == 'u') && peek(1) == '&' && (peek(2) == '\'' || peek(2) == '"')) {
-                throw new SqlRejectedException("Unicode escapes (U&'...' and U&\"...\") are not supported: write the "
+            } else if ((c == 'U' || c == 'u') && peek(1) == '&' && peek(2) == '\'') {
+                quoted(pos, pos + 2, '\'', false, TokenType.STRING);
+            } else if ((c == 'U' || c == 'u') && peek(1) == '&' && peek(2) == '"') {
+                throw new SqlRejectedException("Unicode escapes in names (U&\"...\") are not supported: write the "
                         + "characters themselves.");
             } else if (c == '"') {
                 quotedName();

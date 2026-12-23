@@ -10,6 +10,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Collectors;
 
 import com.zaxxer.hikari.HikariDataSource;
 import org.slf4j.Logger;
@@ -85,6 +86,7 @@ public final class ProfileRuntime implements AutoCloseable {
         this.tunnelIdle = tunnelIdle;
         if (policy != null) {
             policy.storedFunctions(this::storedFunctions);
+            policy.actingFunctions(this::actingFunctions);
         }
         long every = Math.max(1, Math.min(30, tunnelIdle.toSeconds() / 2));
         this.idleCheck = tunnel == null ? null
@@ -296,8 +298,8 @@ public final class ProfileRuntime implements AutoCloseable {
 
     /**
      * The stored functions a bare call can reach, for the policy. Read from the server and kept for
-     * {@link #FUNCTIONS_FRESH}, so one created meanwhile is noticed soon; the policy only asks for a profile
-     * that limits what can be read.
+     * {@link #FUNCTIONS_FRESH}, so one created meanwhile is noticed soon. The policy asks for a profile that limits
+     * what can be read, and for a database whose functions can act outside their transaction.
      */
     private Set<String> storedFunctions() throws SqlRejectedException {
         FunctionNames known = functions;
@@ -315,6 +317,27 @@ public final class ProfileRuntime implements AutoCloseable {
         } catch (SQLException e) {
             throw new SqlRejectedException("The statement calls functions, and the stored functions of connection '"
                     + profile.name() + "' could not be read to check them: " + ErrorMessages.describe(e, profile));
+        }
+    }
+
+    /** The policy's {@link io.github.culinablaz.safersqlmcp.sql.ActingFunctions}: most statements only need the names. */
+    private Set<String> actingFunctions(Set<String> calls, Set<String> names) throws SqlRejectedException {
+        Set<String> stored = storedFunctions();
+        Set<String> called = calls.stream().filter(stored::contains).collect(Collectors.toSet());
+        Set<String> attributes = names.stream().filter(n -> stored.contains(n) && !called.contains(n))
+                .collect(Collectors.toSet());
+        if (called.isEmpty() && attributes.isEmpty()) {
+            return Set.of();
+        }
+        try (Connection c = borrow()) {
+            ServerDialect server = dialect();
+            server.resetSession(c, profile.limits(), true, policy.defaultSchema());
+            return server.actingFunctions(c, called, attributes);
+        } catch (ConnectionUnavailableException e) {
+            throw new SqlRejectedException(e.getMessage());
+        } catch (SQLException e) {
+            throw new SqlRejectedException("The statement uses functions of connection '" + profile.name()
+                    + "' that could not be read to check them: " + ErrorMessages.describe(e, profile));
         }
     }
 

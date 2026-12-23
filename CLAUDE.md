@@ -26,9 +26,9 @@ mvn -q verify
 
 Unit tests (`*Test`) need nothing and take seconds (`ConnectionFormScriptTest` runs the setup page's
 `connection.js` in Node and skips itself without it). Integration tests (`*IT`) start MySQL 8.4 and MariaDB 11.4
-(and PostgreSQL 18 for `Postgres*IT`) side by side with Testcontainers and skip themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so
+(and PostgreSQL 19 for `Postgres*IT`) side by side with Testcontainers and skip themselves without Docker; `StdioEndToEndIT` runs the shaded jar, so
 run ITs through `verify`, not `test`. CI runs them on every pull request, and on `main`, against all four servers (MySQL 8.0 and 8.4,
-MariaDB 10.11 and 11.4) and PostgreSQL 15 and 18, so there is no need to run those locally: push the branch and read the CI result. Pick
+MariaDB 10.11 and 11.4) and PostgreSQL 15 and 19, so there is no need to run those locally: push the branch and read the CI result. Pick
 images with `-Dit.mysql.images=mysql:8.0,mariadb:10.11` and `-Dit.postgres.images=postgres:15`; skip integration tests with `-DskipITs`.
 
 Test classes run side by side (JUnit parallel execution, `junit.parallel` in `pom.xml`); a class's methods run one
@@ -69,7 +69,7 @@ a deleted path.
 | `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `Catalog` (the SQL behind `describe_table`, `search_objects` and previews), `QuirkTable`, `GrantReport`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
 | `dialect.mysql` | The MySQL and MariaDB driver: JDBC URL and forced Connector/J settings, version probe, `MySqlQuirk` table, session guard, grant check, catalog, EXPLAIN syntax, the write path's engine check and `sql_safe_updates` retry, error codes |
 | `dialect.mysql.sql` | The MySQL driver's `SqlEngine` (`MySqlEngine`): MySQL-faithful lexer, statement classifier (lexer, and JSqlParser for writes and DDL), table scan, masked columns, preview shapes |
-| `dialect.postgres` | The PostgreSQL driver: forced PgJDBC settings, session reset, `PostgresQuirk`, grant check, catalog, EXPLAIN, foreign-table check, generated keys; `dialect.postgres.sql` holds its `SqlEngine` (PostgreSQL lexer, classifier, function deny-list, preview shapes) |
+| `dialect.postgres` | The PostgreSQL driver: forced PgJDBC settings, session reset, `PostgresQuirk`, grant check, catalog, EXPLAIN, foreign-table check, generated keys, functions that act outside their transaction (`PostgresFunctions`); `dialect.postgres.sql` holds its `SqlEngine` (PostgreSQL lexer, classifier, function deny-list, preview shapes) |
 | `sql` | What every database shares: `SqlPolicy` (a profile's rules on top of a driver's `SqlEngine`), `Classification`, `TableRef`, `StatementKind`, `Tier`, `ChangeShape`; `sql.token` holds the token types, `TableScan`, `FunctionCalls` and `MaskedColumns` (with each driver's `MaskedColumns.Rules`) that both drivers' lexers feed |
 | `db` | Connection registry, HikariCP pools, tunnels, error scrubbing |
 | `exec` | Query executor (transaction wrappers, limits), value formatting, write previews |

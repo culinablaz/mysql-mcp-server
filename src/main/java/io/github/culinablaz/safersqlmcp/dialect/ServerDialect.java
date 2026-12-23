@@ -47,6 +47,18 @@ public interface ServerDialect {
     Set<String> storedFunctions(Connection connection) throws SQLException;
 
     /**
+     * The user-defined functions among these names that can act outside their transaction; none by default. Asked
+     * only for a database whose {@link io.github.culinablaz.safersqlmcp.sql.SqlEngine#functionsMayAct()} is true.
+     *
+     * @param calls names called with parentheses, lower-cased
+     * @param attributes names used without them, lower-cased
+     */
+    default Set<String> actingFunctions(Connection connection, Set<String> calls, Set<String> attributes)
+            throws SQLException {
+        return Set.of();
+    }
+
+    /**
      * The statement that explains {@code sql}.
      *
      * @param format {@code tree} or {@code json}

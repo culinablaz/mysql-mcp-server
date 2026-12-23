@@ -143,6 +143,12 @@ final class PostgresDialect implements ServerDialect {
         return Set.copyOf(names);
     }
 
+    @Override
+    public Set<String> actingFunctions(Connection connection, Set<String> calls, Set<String> attributes)
+            throws SQLException {
+        return PostgresFunctions.acting(connection, calls, attributes);
+    }
+
     /** {@code EXPLAIN (FORMAT TEXT|JSON)}, with {@code ANALYZE} to run the statement. */
     @Override
     public Explain explain(String format, boolean analyze, String sql) {

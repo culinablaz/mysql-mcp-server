@@ -24,13 +24,13 @@ import io.github.culinablaz.safersqlmcp.config.ConnectionProfile;
 import io.github.culinablaz.safersqlmcp.db.ProfileRuntime;
 
 /**
- * One PostgreSQL container per image in the {@code it.postgres.images} system property (default PostgreSQL 18;
+ * One PostgreSQL container per image in the {@code it.postgres.images} system property (default PostgreSQL 19;
  * CI adds 15), started once per test JVM and loaded with {@code it/postgres-fixture.sql}.
  */
 public final class PostgresServers {
 
     public static final String SUPERUSER_PASSWORD = "postgres_pw";
-    public static final String DEFAULT_IMAGES = "postgres:18";
+    public static final String DEFAULT_IMAGES = "postgres:19";
     private static final Map<String, CompletableFuture<Server>> SERVERS = new ConcurrentHashMap<>();
 
     private PostgresServers() {

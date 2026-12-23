@@ -13,7 +13,7 @@ permissions:
 env:
   # The servers the integration tests run against, all side by side in this one job.
   IT_MYSQL_IMAGES: mysql:8.0,mysql:8.4,mariadb:10.11,mariadb:11.4
-  IT_POSTGRES_IMAGES: postgres:15,postgres:18
+  IT_POSTGRES_IMAGES: postgres:15,postgres:19
 
 jobs:
   verify:

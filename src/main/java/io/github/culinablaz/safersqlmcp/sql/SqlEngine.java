@@ -69,4 +69,13 @@ public interface SqlEngine {
     default boolean showsThroughSubquery(Classification c) throws SqlRejectedException {
         return false;
     }
+
+    /**
+     * Whether a user-defined function can act outside its transaction, so that neither a read-only transaction nor
+     * a rollback holds it back. {@link SqlPolicy} then asks {@link ActingFunctions} about the functions a statement
+     * uses.
+     */
+    default boolean functionsMayAct() {
+        return false;
+    }
 }

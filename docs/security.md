@@ -340,12 +340,12 @@ new list instead.
 ## PostgreSQL
 
 A `postgres` connection has the same tools, limits, data reach, masked columns, dry runs and approvals
-as a MySQL one. PostgreSQL support is a beta: its own reading of SQL is new, and it has not been tested against
-deliberate attempts to get around it. Give the connection an account with only the rights it needs, so that the
-database refuses whatever this server might miss. What differs:
+as a MySQL one. Its checks are tested on real servers, but no one has yet made a systematic attempt to get around
+them. Give the connection an account with only the rights it needs, so that the database refuses whatever this
+server might miss. What differs:
 
 - **Its own reading of SQL.** A PostgreSQL lexer decides comments (nested `/* */`), quotes, `E''`
-  escapes and dollar-quoted strings; `U&` strings, `$1` parameters and a `;` inside a statement are
+  escapes and dollar-quoted strings; Unicode escapes in names (`U&"..."`), `$1` parameters and a `;` inside a statement are
   refused. A read is `SELECT`, `WITH`, `TABLE`, `VALUES`, `SHOW` or `EXPLAIN`, and may not contain
   `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY`, `INTO`, `CALL`, `LOCK`, `NOTIFY` or a locking `FOR`
   clause. A write is `INSERT` (with `ON CONFLICT`), `UPDATE`, `DELETE` or `CALL`, and changes only the
@@ -370,6 +370,15 @@ database refuses whatever this server might miss. What differs:
   sessions, `pg_sleep` and functions that run SQL from a string (`query_to_xml`, `crosstab`). A call to
   any other user-defined function makes the statement's reach unknown, so it is refused where reach is
   limited, as on MySQL.
+- **Your own functions that act outside the transaction are refused**, on every connection and access level.
+  PostgreSQL's read-only transaction stops a function that writes to a table, but not one that writes over a
+  second connection with `dblink`, and no rollback undoes that. So the server looks up each function a statement
+  calls, and the functions those call. It refuses SQL and PL/pgSQL functions that use `EXECUTE`, `COPY` or a
+  function from the list above, functions in other languages unless they are `IMMUTABLE`, and `VOLATILE`
+  extension functions, unless PostgreSQL marks the extension as trusted or the function as `PARALLEL SAFE`.
+  This also refuses harmless functions that build their SQL with `EXECUTE`. It does not look at what a view, a
+  trigger, an operator or a cast calls, nor at a procedure run with `CALL`, which needs `allowCall`. An account
+  without `EXECUTE` on a function cannot run it at all.
 - **Session reset on borrow** rolls back, runs `RESET ALL`, and sets `statement_timeout`,
   `lock_timeout`, `idle_in_transaction_session_timeout` (and `transaction_timeout` on 17 and later),
   `standard_conforming_strings`, a read-only default transaction and a `search_path` of the

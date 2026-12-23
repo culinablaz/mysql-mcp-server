@@ -5,6 +5,11 @@ does, it says so here.
 
 ## Unreleased
 
+### Added
+
+- PostgreSQL support is no longer a beta. It is tested on versions 15 to 19.
+- On PostgreSQL, `SHOW app.tenant`, `SHOW TIME ZONE` and strings with Unicode escapes (`U&'...'`) now work.
+
 ### Changed
 
 - Reads are no longer refused because a second SQL parser cannot read them. `SELECT HIGH_PRIORITY ...`, `7 MOD 2`, a
@@ -32,6 +37,14 @@ does, it says so here.
 - Comparing a column with a converted value, such as `code = CAST(id AS CHAR)`, no longer fails with error 1267
   (*Illegal mix of collations*) on a `utf8mb4` database whose collation is not the server's default. Connections now
   use the collation of their database.
+
+### Security
+
+- On PostgreSQL, a read-only connection could change data by calling an existing function that writes over a
+  second connection, for example with `dblink`. Functions that can act outside the transaction are now refused, in
+  reads, writes, dry runs and schema changes. Functions that run SQL built with `EXECUTE` are refused too, even
+  harmless ones. See [docs/security.md](docs/security.md#postgresql).
+- More built-in PostgreSQL maintenance functions are refused by name, for example `pg_restore_relation_stats`.
 
 ## 0.8.0 - 2026-12-23
 

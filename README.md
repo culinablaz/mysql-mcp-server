@@ -31,7 +31,7 @@ Desktop and any other MCP client. The server keeps the logins and checks every s
 - **Tunnels built in.** Reach a database through `kubectl port-forward`, `ssh -L` or `cloud-sql-proxy`.
   The server starts the tunnel when it is needed and stops it when it is idle.
 
-It works with MySQL 8.0 and 8.4, MariaDB 10.11 and 11.4, and, as a beta,
+It works with MySQL 8.0 and 8.4, MariaDB 10.11 and 11.4, and
 [PostgreSQL 15 and later](docs/configuration.md#postgresql).
 
 **What it does not do:**
