@@ -12,12 +12,15 @@ import java.util.Set;
  */
 public interface Catalog {
 
-    /** One row, or none when the table does not exist: {@code table_type, engine, row_estimate, comment}. */
+    /**
+     * One row, or none when the table does not exist: {@code table_type, engine, row_estimate, comment,
+     * collation_name} (the default for the table's columns, or null).
+     */
     String tableInfo();
 
     /**
      * One row per column, in table order: {@code name, type, nullable} ({@code YES} or {@code NO}),
-     * {@code dflt, col_key, extra, comment}.
+     * {@code dflt, col_key, extra, comment, collation_name} (null when it does not matter to the agent).
      */
     String columns();
 

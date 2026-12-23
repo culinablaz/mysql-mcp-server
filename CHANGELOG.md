@@ -10,6 +10,17 @@ does, it says so here.
 - PostgreSQL support is no longer a beta. It is tested on versions 15 to 19.
 - On PostgreSQL, `SHOW app.tenant`, `SHOW TIME ZONE` and strings with Unicode escapes (`U&'...'`) now work.
 
+### Changed
+
+- When a query mixes columns with different collations, the error tells the agent how to fix the query, and
+  `describe_table` shows the table's collation and the columns that differ from it.
+
+### Fixed
+
+- Comparing a column with a converted value, such as `code = CAST(id AS CHAR)`, no longer fails with error 1267
+  (*Illegal mix of collations*) on a `utf8mb4` database whose collation is not the server's default. Connections now
+  use the collation of their database.
+
 ### Security
 
 - On PostgreSQL, a read-only connection could change data by calling an existing function that writes over a

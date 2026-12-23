@@ -143,6 +143,11 @@ public final class MySqlDriver implements DialectDriver {
                     + "Add a WHERE condition on a key column, or a LIMIT.";
             case 1045 -> "Access denied: MySQL rejected the account configured for connection '" + profile.name()
                     + "'. Check its user and password in the server config.";
+            // The server's message names only collations and the operation. 1267: two, 1270: three, 1271: more.
+            case 1267, 1270, 1271 -> e.getMessage() + ". The compared or combined texts have different collations. Name "
+                    + "one collation in the statement, such as a.code = b.code COLLATE utf8mb4_unicode_ci, or "
+                    + "CONVERT(b.code USING utf8mb4) COLLATE utf8mb4_unicode_ci if the character sets differ too. The "
+                    + "side with COLLATE may not use its index. describe_table shows the collations.";
             default -> null;
         };
     }
