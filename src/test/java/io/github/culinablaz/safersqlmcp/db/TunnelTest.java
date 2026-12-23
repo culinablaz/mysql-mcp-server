@@ -122,9 +122,10 @@ class TunnelTest {
         assertTrue(e.output().contains("waiting for the pod"), e.output().toString());
         assertFalse(t.running());
         Thread.sleep(500);
+        // Other test classes run their own tunnels in this JVM at the same time: look for this one's port only.
+        String own = FakeTunnel.class.getName() + " " + t.port() + " ";
         assertTrue(ProcessHandle.current().children()
-                .noneMatch(p -> p.info().commandLine().orElse("").contains(FakeTunnel.class.getName())),
-                "the command was stopped");
+                .noneMatch(p -> p.info().commandLine().orElse("").contains(own)), "the command was stopped");
     }
 
     @Test
