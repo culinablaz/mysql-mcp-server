@@ -38,7 +38,7 @@ final class PostgresCatalog implements Catalog {
     @Override
     public String tableInfo() {
         return "SELECT " + TABLE_TYPE + " AS table_type, NULL AS engine, " + ROW_ESTIMATE + " AS row_estimate, "
-                + "pg_catalog.obj_description(c.oid, 'pg_class') AS comment " + RELATION
+                + "pg_catalog.obj_description(c.oid, 'pg_class') AS comment, NULL AS collation_name " + RELATION
                 + "WHERE n.nspname = ? AND c.relname = ? AND c.relkind IN " + ALL_KINDS;
     }
 
@@ -47,7 +47,7 @@ final class PostgresCatalog implements Catalog {
         return "SELECT a.attname AS name, pg_catalog.format_type(a.atttypid, a.atttypmod) AS type, "
                 + "CASE WHEN a.attnotnull THEN 'NO' ELSE 'YES' END AS nullable, " + COLUMN_DEFAULT + " AS dflt, "
                 + COLUMN_KEY + " AS col_key, " + EXTRA + " AS extra, "
-                + "pg_catalog.col_description(c.oid, a.attnum) AS comment " + ATTRIBUTES
+                + "pg_catalog.col_description(c.oid, a.attnum) AS comment, NULL AS collation_name " + ATTRIBUTES
                 + "WHERE n.nspname = ? AND c.relname = ? AND a.attnum > 0 AND NOT a.attisdropped ORDER BY a.attnum";
     }
 

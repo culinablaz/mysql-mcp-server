@@ -3,6 +3,19 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## Unreleased
+
+### Fixed
+
+- Comparing a column with a converted value, such as `code = CAST(id AS CHAR)`, no longer fails with error 1267
+  (*Illegal mix of collations*) on a `utf8mb4` database whose collation is not the server's default. Connections now
+  use the collation of their database.
+
+### Changed
+
+- When a query mixes columns with different collations, the error tells the agent how to fix the query, and
+  `describe_table` shows the table's collation and the columns that differ from it.
+
 ## 0.8.0 - 2026-12-23
 
 ### Changed
