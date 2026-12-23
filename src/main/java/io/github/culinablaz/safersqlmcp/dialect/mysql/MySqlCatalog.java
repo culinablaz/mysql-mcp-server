@@ -23,13 +23,15 @@ final class MySqlCatalog implements Catalog {
     @Override
     public String tableInfo() {
         return "SELECT TABLE_TYPE AS table_type, ENGINE AS engine, TABLE_ROWS AS row_estimate, "
-                + "TABLE_COMMENT AS comment FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
+                + "TABLE_COMMENT AS comment, TABLE_COLLATION AS collation_name "
+                + "FROM information_schema.TABLES WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ?";
     }
 
     @Override
     public String columns() {
         return "SELECT COLUMN_NAME AS name, COLUMN_TYPE AS type, IS_NULLABLE AS nullable, COLUMN_DEFAULT AS dflt, "
-                + "COLUMN_KEY AS col_key, EXTRA AS extra, COLUMN_COMMENT AS comment FROM information_schema.COLUMNS "
+                + "COLUMN_KEY AS col_key, EXTRA AS extra, COLUMN_COMMENT AS comment, "
+                + "COLLATION_NAME AS collation_name FROM information_schema.COLUMNS "
                 + "WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? ORDER BY ORDINAL_POSITION";
     }
 

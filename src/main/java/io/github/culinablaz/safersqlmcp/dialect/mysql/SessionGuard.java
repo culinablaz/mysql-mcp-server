@@ -19,8 +19,8 @@ final class SessionGuard {
     }
 
     /**
-     * Ends any transaction left open, then sets the time limits, {@code sql_safe_updates} and the
-     * session's transaction access mode. {@code sql_select_limit} is left to Connector/J, which
+     * Ends any transaction left open, then sets the time limits, {@code sql_safe_updates}, the collation and
+     * the session's transaction access mode. {@code sql_select_limit} is left to Connector/J, which
      * tracks it for {@code setMaxRows}.
      *
      * @param timeLimit the session assignment that limits statement run time, or {@code null} when the server
@@ -34,7 +34,13 @@ final class SessionGuard {
             s.execute("SET SESSION " + (timeLimit == null ? "" : timeLimit + ", ")
                     + "innodb_lock_wait_timeout = " + limits.lockWaitTimeoutSeconds()
                     + ", lock_wait_timeout = " + limits.lockWaitTimeoutSeconds()
-                    + ", sql_safe_updates = 1");
+                    + ", sql_safe_updates = 1"
+                    // A converted value, such as CAST(id AS CHAR), takes the connection's collation, and comparing
+                    // it with a column in another collation fails with error 1267. Connector/J picks a collation
+                    // by server version, so use the database's own, which its columns normally have. Only
+                    // for utf8mb4: another character set here would lose characters in the statement's text.
+                    + ", collation_connection = IF(@@character_set_database = 'utf8mb4', @@collation_database, "
+                    + "@@collation_connection)");
             // Sent explicitly instead of trusting setReadOnly(): Connector/J reads MariaDB 10.x as
             // version 5.5.5 and then never tells the server. DDL commits the current transaction
             // implicitly, so this session-level flag is what keeps DROP or TRUNCATE out of reads.

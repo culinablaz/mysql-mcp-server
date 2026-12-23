@@ -354,6 +354,62 @@ class ReadPathIT {
         }
     }
 
+    /**
+     * A converted value takes the connection's collation, so that has to be the database's own; columns that
+     * differ among themselves still fail, and the error's advice has to pass the policy and work.
+     */
+    @ParameterizedTest(name = "{0}")
+    @MethodSource("servers")
+    void collationsFollowTheDatabase(Server server) throws Exception {
+        try (Connection c = server.root(); Statement s = c.createStatement()) {
+            s.execute("CREATE DATABASE collations CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci");
+            s.execute("CREATE DATABASE collations_latin CHARACTER SET latin1");
+            s.execute("CREATE TABLE collations.a (id INT PRIMARY KEY, code VARCHAR(20), "
+                    + "legacy VARCHAR(20) CHARACTER SET latin1)");
+            s.execute("CREATE TABLE collations.b (id INT PRIMARY KEY, code VARCHAR(20)) COLLATE utf8mb4_general_ci");
+            s.execute("INSERT INTO collations.a VALUES (1, '1', '1')");
+            s.execute("INSERT INTO collations.b VALUES (1, '1')");
+            // An account of its own: other test classes check what mcp_ro may reach.
+            s.execute("CREATE USER 'mcp_coll'@'%' IDENTIFIED BY 'coll_pw'");
+            s.execute("GRANT SELECT ON collations.* TO 'mcp_coll'@'%'");
+            s.execute("GRANT SELECT ON collations_latin.* TO 'mcp_coll'@'%'");
+        }
+        ProfileRuntime runtime = server.runtime(server.profile("ro", "mcp_coll", "coll_pw", AccessLevel.READ_ONLY)
+                .database("collations").build(), "coll_pw");
+        ProfileRuntime latin = server.runtime(server.profile("latin", "mcp_coll", "coll_pw", AccessLevel.READ_ONLY)
+                .database("collations_latin").build(), "coll_pw");
+        try (ToolHarness tools = new ToolHarness(runtime, latin)) {
+            for (String sql : List.of("SELECT COUNT(*) FROM a WHERE code = CAST(id AS CHAR)",
+                    "SELECT COUNT(*) FROM a JOIN (SELECT CAST(id AS CHAR) AS code FROM b) x ON x.code = a.code",
+                    "SELECT COUNT(*) FROM a JOIN b ON a.code = b.code COLLATE utf8mb4_unicode_ci",
+                    "SELECT COUNT(*) FROM a JOIN b ON b.code = CONVERT(a.legacy USING utf8mb4) "
+                            + "COLLATE utf8mb4_unicode_ci")) {
+                CallToolResult result = tools.call("run_query", "connection", "ro", "sql", sql);
+                assertThat(result.isError()).as("%s: %s", sql, text(result)).isFalse();
+                assertThat(rows(result)).as(sql).hasToString("[[1]]");
+            }
+            CallToolResult mixed = tools.call("run_query", "connection", "ro", "sql",
+                    "SELECT COUNT(*) FROM a JOIN b ON a.code = b.code");
+            assertThat(mixed.isError()).isTrue();
+            assertThat(text(mixed)).contains("1267", "utf8mb4_unicode_ci", "utf8mb4_general_ci", "Name one collation");
+
+            Map<String, Object> table = structured(tools.call("describe_table", "connection", "ro", "table", "a"));
+            assertThat(table).containsEntry("collation", "utf8mb4_unicode_ci");
+            assertThat(table.get("columns").toString()).containsOnlyOnce("collation=")
+                    .contains("collation=latin1_swedish_ci");
+
+            // The statement's text stays utf8mb4 whatever the database uses.
+            assertThat(rows(tools.call("run_query", "connection", "latin", "sql", "SELECT HEX('\u010d\ud83d\ude00')")))
+                    .hasToString("[[C48DF09F9880]]");
+        } finally {
+            try (Connection c = server.root(); Statement s = c.createStatement()) {
+                s.execute("DROP USER 'mcp_coll'@'%'");
+                s.execute("DROP DATABASE collations");
+                s.execute("DROP DATABASE collations_latin");
+            }
+        }
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("servers")
     void searchesAndDescribes(Server server) {

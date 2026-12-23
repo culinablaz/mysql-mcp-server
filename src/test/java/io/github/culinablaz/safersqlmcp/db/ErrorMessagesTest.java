@@ -39,6 +39,16 @@ class ErrorMessagesTest {
     }
 
     @Test
+    void mixedCollationsSayHowToFixTheStatement() {
+        SQLException e = new SQLException("Illegal mix of collations (utf8mb4_unicode_ci,IMPLICIT) and "
+                + "(utf8mb4_general_ci,IMPLICIT) for operation '='", "HY000", 1267);
+        assertThat(ErrorMessages.describe(e, profile))
+                .startsWith("Error 1267, SQLSTATE HY000: Illegal mix of collations (utf8mb4_unicode_ci,IMPLICIT) and "
+                        + "(utf8mb4_general_ci,IMPLICIT) for operation '='. ")
+                .contains("COLLATE utf8mb4_unicode_ci", "describe_table");
+    }
+
+    @Test
     void connectionFailuresAreSummarized() {
         SQLException refused = new SQLException("Communications link failure to staging-mysql.internal", "08S01", 0,
                 new ConnectException("Connection refused"));
