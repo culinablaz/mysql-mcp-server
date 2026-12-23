@@ -618,7 +618,6 @@ function placePassword() {
   const holder = asked ? $('#password-row-proposal') : $('#password-row-form');
   if (F('password').parentElement !== holder) holder.append(F('password'));
   F('password').hint = asked ? 'Only you type this. The agent never sees it.' : '';
-  $('#password-hint').hidden = asked;
 }
 
 // ------------------------------------------------------------------ one connection
@@ -722,7 +721,9 @@ const LIMITS = ['maxRows', 'queryTimeoutSeconds', 'maxAffectedRows'];
 /** Whether changes made outside this page wait for a decision: the server refuses to save until then. */
 const onHold = () => !!state.unconfirmed;
 const nonePicked = () => F('scope').value === 'some' && !selectedSchemas().length;
-const snapshot = () => ({ c: connectionFromForm(), s: JSON.stringify([F('storage').value, fval('password'), fval('envName')]) });
+/** Whether Save keeps a typed password: one from a command, a variable or the user's own file is never overwritten. */
+const storesPassword = () => F('storage').value === 'file';
+const snapshot = () => ({ c: connectionFromForm(), s: JSON.stringify([F('storage').value, storesPassword() ? fval('password') : '', fval('envName')]) });
 
 const CHANGE_NAMES = { name: 'name', description: 'description', host: 'host', port: 'port', type: 'database type', tunnel: 'tunnel command', user: 'user',
   database: 'default database', schemas: 'databases', access: 'access', requireReadOnlyGrants: 'account check', allowDrop: 'DROP and TRUNCATE', allowCall: 'stored procedures',
@@ -777,11 +778,15 @@ function updateForm() {
   }
   const wider = wiz.existing && !p ? changedKeys().filter(k => widens(k, wiz.start.c[k], c[k])).map(k => (k === 'access' ? accessWords(wiz.start.c) + ' → ' + accessWords(c) : CHANGE_NAMES[k] || k)) : [];
   const silent = c.access !== 'read-only' && !c.confirmChanges && (wiz.start.c.confirmChanges || wiz.start.c.access === 'read-only');
+  const note = $('#password-hint');
+  note.hidden = F('password').parentElement !== $('#password-row-form') || ('testOnly' in note.dataset && storesPassword());
+  const testOnly = !storesPassword() && F('storage').value !== 'none' && fval('password') ? ' The typed password is only used by Test.' : '';
   const warning = silent ? 'Changes will run without asking you.' : !nonePicked() && wiz.start.c.schemas.length && !c.schemas.length ? 'The agent will reach every database the account can see.'
     : wider.length ? 'Gives the agent more: ' + wider.join(', ') + '.' : '';
   if (onHold()) status('Decide on the changes made outside this page first.', true);
   else if (!wiz.failed) {
-    status(nonePicked() ? 'Pick at least one database.' : warning ? warning : p ? '' : !wiz.existing ? '' : changed.length ? 'Changed: ' + changed.join(', ') + '.' : 'No changes yet.');
+    status(nonePicked() ? 'Pick at least one database.' : warning ? warning : p ? '' : !wiz.existing ? '' : changed.length ? 'Changed: ' + changed.join(', ') + '.' : testOnly ? 'Nothing to save.' : 'No changes yet.');
+    if (testOnly) $('#edit-status').append(testOnly);
     $('#edit-status').className = warning && !nonePicked() ? 'warn-t' : '';
   }
   $('#save-btn').disabled = onHold() || (!!wiz.existing && !p && !changed.length);
@@ -991,6 +996,7 @@ function refreshPasswordStep() {
   if (!keepChoice().hidden && F('storage').value === 'keep') F('storage').value = 'file';
   keepChoice().hidden = true;
   if (wiz.proposal && F('storage').value === 'env') F('storage').value = 'file';
+  delete $('#password-hint').dataset.testOnly;
   $('#password-hint').textContent = 'The server or user changed, so the saved password is not used for it. Enter the password.';
   updateStorageRows();
 }
@@ -1017,11 +1023,12 @@ function setupStorage(existing) {
       $('#keep-detail').textContent = 'Currently: ' + passwordText(p) + '.';
       hint = p.kind === 'plain'
         ? 'Choose “On this computer” under Password storage to move it out of config.yaml; no need to type it again.'
-        : 'Type a password only to test, or to save a new one.';
+        : 'Only used by Test. To save a typed password, choose “On this computer” under Password storage.';
     }
   }
   F('storage').value = mode;
   $('#password-hint').textContent = hint;
+  $('#password-hint').toggleAttribute('data-test-only', hint.startsWith('Only used by Test'));
   updateStorageRows();
 }
 

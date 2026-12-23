@@ -14,6 +14,8 @@ does, it says so here.
 ### Fixed
 
 - A password filled in by a password manager could be ignored: the field showed it, but the page still asked for it.
+- When a connection's password comes from a command, an environment variable or a file of your own, the page says that a
+  password you type is only used by **Test**. Before, **Save** dropped it without a word.
 
 ## 0.9.0 - 2026-12-23
 
