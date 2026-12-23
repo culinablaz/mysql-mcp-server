@@ -93,7 +93,6 @@ wa-dialog wa-button[appearance=plain]:first-child { margin-inline-start: -16px; 
 .head { display: flex; align-items: flex-start; justify-content: space-between; gap: 24px; margin-bottom: 24px; }
 .head .sub { margin-top: 4px; }
 .head wa-button { flex: none; }
-#test-btn { margin-top: 25px; }
 .back { display: inline-flex; align-items: center; gap: 6px; margin-bottom: 8px; font-size: 13px; text-decoration: none; }
 
 /* the held line */
@@ -212,7 +211,7 @@ legend, .lbl { font-size: 14px; line-height: 1.5; font-weight: 500; padding: 0; 
 .schema-checks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 16px; max-height: 220px; overflow: auto; padding: 4px 0; }
 .schema-checks wa-checkbox { font-family: var(--mono); font-size: 13px; }
 .danger-row { padding: 20px 0; }
-.result { padding: 10px 16px; border-radius: var(--r); margin-bottom: 20px; background: var(--green-soft); }
+.result { padding: 10px 16px; border-radius: var(--r); margin-top: 12px; max-height: min(180px, 30vh); overflow: auto; background: var(--green-soft); }
 .result.warn { background: var(--amber-soft); } .result.err { background: var(--red-soft); }
 .result b { font-weight: 600; } .result p { overflow-wrap: anywhere; }
 .result pre { white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--mono); margin: 6px 0 0; max-height: 10rem; overflow: auto; }
@@ -245,6 +244,7 @@ legend, .lbl { font-size: 14px; line-height: 1.5; font-weight: 500; padding: 0; 
 .v.gone { text-decoration: line-through; }
 .p-login { max-width: 340px; margin: 24px 0 0 22px; }
 #proposal-details { margin: 20px 0 0 22px; }
+#proposal-changes .chg { grid-template-columns: 130px minmax(0, 1fr) auto; } .chg-edit { grid-column: 3; grid-row: 1; align-self: start; }
 
 /* the agent asks: who and where on the left, one framed sheet on the right, the answer always below it */
 .view.ask { height: 100vh; display: grid; grid-template-columns: 208px minmax(0, 1fr); }
@@ -356,8 +356,9 @@ tr.before td:not(.hl):not(.sign), tr.after td:not(.hl):not(.sign) { color: var(-
 }
 @media (max-width: 560px) {
   th, td { padding-inline: 10px; } .chg > b { grid-row: auto; }
-  .side { flex-wrap: wrap; } .side-foot { width: 100%; padding: 2px 10px 4px; } .under-2 { grid-column: 1; } #test-btn { margin-top: 0; }
+  .side { flex-wrap: wrap; } .side-foot { width: 100%; padding: 2px 10px 4px; } .under-2 { grid-column: 1; }
   .g2:not(.host), .g3, .cards, .chg, .schema-checks { grid-template-columns: minmax(0, 1fr); } .chg p { grid-column: 1; }
+  #proposal-changes .chg { grid-template-columns: minmax(0, 1fr) auto; } #proposal-changes .chg > .vals { grid-column: 1; } .chg-edit { grid-column: 2; }
   .bar-in { flex-wrap: wrap; justify-content: flex-end; } .bar-text { flex: 1 0 100%; padding: 0; }
   td { padding-right: 14px; } td .old, td .new { display: block; } td:has(.old) .arrow { display: none; }
   .kbd, .rail-acc span:last-child { display: none; }
