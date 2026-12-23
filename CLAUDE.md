@@ -68,7 +68,7 @@ a deleted path.
 | `config` | Config model, YAML loader and validation, secret resolvers, file permission checks |
 | `dialect` | The driver interface (`DialectDriver`, bound to a probed server as `ServerDialect`), `Catalog` (the SQL behind `describe_table`, `search_objects` and previews), `QuirkTable`, `GrantReport`, and `Dialects`, which finds drivers through `META-INF/services` by the config's `type` |
 | `dialect.mysql` | The MySQL and MariaDB driver: JDBC URL and forced Connector/J settings, version probe, `MySqlQuirk` table, session guard, grant check, catalog, EXPLAIN syntax, the write path's engine check and `sql_safe_updates` retry, error codes |
-| `dialect.mysql.sql` | The MySQL driver's `SqlEngine` (`MySqlEngine`): MySQL-faithful lexer, statement classifier (lexer + JSqlParser), table scan, masked columns, preview shapes |
+| `dialect.mysql.sql` | The MySQL driver's `SqlEngine` (`MySqlEngine`): MySQL-faithful lexer, statement classifier (lexer, and JSqlParser for writes and DDL), table scan, masked columns, preview shapes |
 | `dialect.postgres` | The PostgreSQL driver: forced PgJDBC settings, session reset, `PostgresQuirk`, grant check, catalog, EXPLAIN, foreign-table check, generated keys, functions that act outside their transaction (`PostgresFunctions`); `dialect.postgres.sql` holds its `SqlEngine` (PostgreSQL lexer, classifier, function deny-list, preview shapes) |
 | `sql` | What every database shares: `SqlPolicy` (a profile's rules on top of a driver's `SqlEngine`), `Classification`, `TableRef`, `StatementKind`, `Tier`, `ChangeShape`; `sql.token` holds the token types, `TableScan`, `FunctionCalls` and `MaskedColumns` (with each driver's `MaskedColumns.Rules`) that both drivers' lexers feed |
 | `db` | Connection registry, HikariCP pools, tunnels, error scrubbing |
@@ -108,11 +108,15 @@ binds it as a `ServerDialect`, with the flags its quirk table sets for that vers
   tables and query identifier). Changes to `schemas`/`denyTableData`
   handling come with cases in `DataReachTest`; changes to masked columns (`MaskedColumns`) with cases in
   `StatementPolicyCorpusTest`.
-- **Table names are the union** of JSqlParser's finder and `TableScan`. Never drop the scan to make a statement
-  pass: it covers the places the finder skips.
+- **`TableScan` finds a read's tables on its own.** No parser backs it up, so a table it misses is one that
+  `schemas` and `denyTableData` do not see. When in doubt whether a word ends a FROM list, let the list go on: a
+  name too many only refuses more. Every new spelling gets a case in `DataReachTest` or
+  `PostgresPolicyCorpusTest`, and one the servers check in `ReadPathIT` or `PostgresOracleIT`. For writes and DDL the
+  table names are the union of JSqlParser's finder and `TableScan`.
 - **Masked columns are never read.** `MaskedColumns` lets a statement name a masked column only as the column a
   write sets, and `*` only in the outermost `SELECT`. Do not loosen it to make a statement pass.
-- **Fail closed.** If the lexer and JSqlParser disagree, or either cannot read a statement, reject it.
+- **Fail closed.** If the lexer cannot read a statement, reject it. For writes and DDL JSqlParser must read it too, and
+  agree. Reads skip JSqlParser: they run read-only and roll back, and it refused valid SQL without catching anything.
 - **The lexer follows MySQL, not JSqlParser.** Comments, quotes and escapes are decided by `SqlLexer`; JSqlParser
   only ever sees comment-free SQL with string literals replaced by placeholders.
 - **No secrets or connection details in tool output.** Host, port, user, password and JDBC URL never appear in

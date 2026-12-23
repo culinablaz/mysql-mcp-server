@@ -41,10 +41,16 @@ public record Classification(
         this(kind, sql, tables, targets, identifiers, dropsData, inner, analyze, Set.of(), Set.of());
     }
 
-    /** A statement that changes nothing and explains nothing, such as a SHOW or DESCRIBE. */
+    /** A query: it changes nothing. */
+    public static Classification read(StatementKind kind, String sql, Set<TableRef> tables, Set<String> identifiers,
+            Set<String> cteNames, Set<FunctionCall> calls) {
+        return new Classification(kind, sql, tables, Set.of(), identifiers, false, null, false, cteNames, calls);
+    }
+
+    /** A statement that changes nothing and has no CTEs, such as a SHOW or DESCRIBE. */
     public static Classification read(StatementKind kind, String sql, Set<TableRef> tables, Set<String> identifiers,
             Set<FunctionCall> calls) {
-        return new Classification(kind, sql, tables, Set.of(), identifiers, false, null, false, Set.of(), calls);
+        return read(kind, sql, tables, identifiers, Set.of(), calls);
     }
 
     /** {@code EXPLAIN} of {@code inner}: it names what {@code inner} names. */

@@ -82,13 +82,19 @@ public final class MaskedColumns {
     /** Words that end a FROM list at the same depth. */
     private static final Set<String> FROM_LIST_END = Set.of("WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW",
             "UNION", "INTERSECT", "EXCEPT", "FOR", "LOCK", "INTO", "RETURNING", "SET", "VALUES", "SELECT");
-    /** Words that cannot be a table alias. */
+    /** Words that cannot be the alias of a table that a query reads, unless AS stands before them. */
+    private static final Set<String> NOT_QUERY_ALIAS = Set.of("WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW",
+            "UNION", "INTERSECT", "EXCEPT", "FOR", "INTO", "RETURNING", "SELECT", "ON", "USING", "JOIN", "INNER",
+            "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "OUTER", "WITH", "TABLESAMPLE", "FETCH", "OFFSET");
+    /** Words that cannot be the alias of a table that a statement changes, unless AS stands before them. */
     private static final Set<String> NOT_ALIAS = Set.of("WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "WINDOW",
             "UNION", "INTERSECT", "EXCEPT", "FOR", "LOCK", "INTO", "RETURNING", "SET", "VALUES", "SELECT", "ON",
             "USING", "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "STRAIGHT_JOIN", "OUTER", "PARTITION",
             "USE", "FORCE", "IGNORE", "AS", "WITH", "TABLESAMPLE", "FETCH", "OFFSET", "ALTER", "ADD", "DROP",
             "RENAME", "OWNER", "ATTACH", "DETACH", "ENABLE", "DISABLE", "VALIDATE", "CLUSTER", "INHERIT", "NO",
             "REPLICA", "RESTART", "CONTINUE", "RESTRICT", "CASCADE", "DO", "CONFLICT", "OVERRIDING", "DEFAULT");
+    /** Words that start a query where a table name could also stand. */
+    private static final Set<String> QUERY_START = Set.of("SELECT", "WITH", "VALUES", "TABLE");
     /** Select modifiers that may stand before a {@code *} select item. */
     private static final Set<String> SELECT_MODIFIERS = Set.of("SELECT", "ALL", "DISTINCT", "DISTINCTROW",
             "HIGH_PRIORITY", "STRAIGHT_JOIN", "SQL_SMALL_RESULT", "SQL_BIG_RESULT", "SQL_BUFFER_RESULT", "SQL_CACHE",
@@ -104,6 +110,10 @@ public final class MaskedColumns {
     /** Words that bring an expression into DDL: a query, a check, a generated column or an expression default. */
     private static final Set<String> DDL_EXPRESSIONS = Set.of("SELECT", "CHECK", "AS", "GENERATED", "TABLE", "WITH",
             "VALUES");
+
+    /** Kinds whose verb the changed table may follow directly. */
+    private static final Set<StatementKind> CHANGE_VERBS = Set.of(StatementKind.INSERT, StatementKind.REPLACE,
+            StatementKind.DELETE);
 
     /** Words after USING in an ALTER TABLE that name an index method or index, not an expression. */
     private static final Set<String> INDEX_METHODS = Set.of("BTREE", "HASH", "RTREE", "GIN", "GIST", "BRIN", "SPGIST",
@@ -130,8 +140,8 @@ public final class MaskedColumns {
     public static void check(Classification c, List<Token> tokens, Rules rules, List<GlobPattern> masks,
             String connection) throws SqlRejectedException {
         StatementKind kind = c.kind();
-        if (kind == StatementKind.SHOW || kind == StatementKind.DESCRIBE || kind == StatementKind.VALUES) {
-            return; // definitions only, or no table at all
+        if (kind == StatementKind.SHOW || kind == StatementKind.DESCRIBE) {
+            return; // definitions only
         }
         new Scan(tokens, kind, rules, masks, connection).run();
     }
@@ -244,10 +254,7 @@ public final class MaskedColumns {
             if (!prev.is(TokenType.RPAREN)) {
                 return false;
             }
-            int open = i - 1;
-            while (open >= 0 && !(tokens.get(open).is(TokenType.LPAREN) && depth[open] == depth[i - 1])) {
-                open--;
-            }
+            int open = opening(i - 1);
             // DISTINCT ON (a) t and x OPERATOR(pg_catalog.||) t: an expression follows, not a name for one.
             return !(open >= 1 && (tokens.get(open - 1).isWord("ON") || tokens.get(open - 1).isWord("OPERATOR")));
         }
@@ -313,8 +320,17 @@ public final class MaskedColumns {
             if (!t.isOperator("*") || i == 0) {
                 return false;
             }
+            return tokens.get(i - 1).is(TokenType.DOT) || startsItem(i);
+        }
+
+        /** Whether a select item can start at {@code i}: after SELECT, a comma, or {@code DISTINCT ON (...)}. */
+        private boolean startsItem(int i) {
             Token prev = tokens.get(i - 1);
-            return prev.is(TokenType.DOT) || (prev.is(TokenType.WORD) && SELECT_MODIFIERS.contains(prev.upper()));
+            if (prev.is(TokenType.RPAREN)) {
+                int open = opening(i - 1);
+                return open >= 2 && tokens.get(open - 1).isWord("ON") && tokens.get(open - 2).isWord("DISTINCT");
+            }
+            return prev.is(TokenType.COMMA) || (prev.is(TokenType.WORD) && SELECT_MODIFIERS.contains(prev.upper()));
         }
 
         /** {@code *} or {@code t.*} as a whole select item: after SELECT or a comma, before a comma, FROM or the end. */
@@ -323,9 +339,7 @@ public final class MaskedColumns {
             while (first >= 2 && tokens.get(first - 1).is(TokenType.DOT) && isName(tokens.get(first - 2))) {
                 first -= 2;
             }
-            Token before = first > 0 ? tokens.get(first - 1) : null;
-            boolean starts = before != null && (before.is(TokenType.COMMA)
-                    || (before.is(TokenType.WORD) && SELECT_MODIFIERS.contains(before.upper())));
+            boolean starts = first > 0 && startsItem(first);
             Token after = star + 1 < tokens.size() ? tokens.get(star + 1) : null;
             boolean ends = after == null || after.is(TokenType.COMMA) || after.is(TokenType.RPAREN)
                     || after.isWord("FROM");
@@ -337,18 +351,28 @@ public final class MaskedColumns {
             return !(prev.is(TokenType.WORD) && NOT_QUERY_TABLE.contains(prev.upper()));
         }
 
-        /** {@code ORDER BY 2} or {@code GROUP BY 1, 3}: sorting by a column without naming it. */
+        /** {@code ORDER BY 2}, {@code ORDER BY (2)} or {@code GROUP BY 1, 3}: sorting by a column without naming it. */
         private void checkPositional() throws SqlRejectedException {
             for (int i = 1; i < tokens.size(); i++) {
                 if (!tokens.get(i).is(TokenType.NUMBER)) {
                     continue;
                 }
-                Token prev = tokens.get(i - 1);
+                int first = i;
+                int last = i;
+                while (first > 1) {
+                    if (tokens.get(first - 1).is(TokenType.LPAREN) && next(last, TokenType.RPAREN)) {
+                        last++;
+                    } else if (!tokens.get(first - 1).isOperator("+") && !tokens.get(first - 1).isOperator("-")) {
+                        break;
+                    }
+                    first--; // both servers read (2) as 2, and some +2 and - -2
+                }
+                Token prev = tokens.get(first - 1);
                 boolean afterBy = prev.isWord("BY");
                 if (!afterBy && prev.is(TokenType.COMMA)) {
                     // A comma inside an ORDER BY or GROUP BY list at the same depth.
-                    for (int j = i - 2; j >= 0 && depth[j] >= depth[i]; j--) {
-                        if (depth[j] == depth[i] && tokens.get(j).is(TokenType.WORD)) {
+                    for (int j = first - 2; j >= 0 && depth[j] >= depth[first]; j--) {
+                        if (depth[j] == depth[first] && tokens.get(j).is(TokenType.WORD)) {
                             String w = tokens.get(j).upper();
                             if (w.equals("BY")) {
                                 afterBy = true;
@@ -360,10 +384,10 @@ public final class MaskedColumns {
                         }
                     }
                 }
-                Token after = i + 1 < tokens.size() ? tokens.get(i + 1) : null;
+                Token after = last + 1 < tokens.size() ? tokens.get(last + 1) : null;
+                // Any word may follow: ASC, NULLS LAST, LIMIT. An operator makes it an expression.
                 boolean alone = after == null || after.is(TokenType.COMMA) || after.is(TokenType.RPAREN)
-                        || after.isWord("ASC") || after.isWord("DESC") || (after.is(TokenType.WORD)
-                                && (FROM_LIST_END.contains(after.upper()) || after.isWord("WITH")));
+                        || after.is(TokenType.WORD);
                 if (afterBy && alone) {
                     throw new SqlRejectedException("ORDER BY or GROUP BY a column number is not allowed with * on "
                             + "connection '" + connection + "', because it could sort by a masked column. Name the "
@@ -420,7 +444,7 @@ public final class MaskedColumns {
             boolean[] fromList = new boolean[tokens.size() + 1];
             findFromClauses();
             Deque<Integer> derived = new ArrayDeque<>();
-            Set<String> ctes = TableScan.scan(tokens).cteNames();
+            Set<String> ctes = TableScan.scan(tokens, TableScan.MYSQL).cteNames();
             // Parentheses that stand where a table does: a derived table, or a join in parentheses.
             Set<Integer> groups = new HashSet<>();
             for (int i = 0; i < tokens.size(); i++) {
@@ -429,9 +453,9 @@ public final class MaskedColumns {
                 if (t.is(TokenType.LPAREN)) {
                     // What an earlier parenthesis at this depth held says nothing about this one.
                     fromList[d + 1] = groups.contains(i);
-                } else if (t.is(TokenType.WORD)) {
+                } else if (t.is(TokenType.WORD) && !isLabel(i)) {
                     String w = t.upper();
-                    if (fromClauses.contains(i) || isJoin(i) || isUsingTables(i)) {
+                    if (fromClauses.contains(i) || isJoin(i, fromList[d]) || isUsingTables(i)) {
                         fromList[d] = true;
                     } else if (FROM_LIST_END.contains(w) && !(w.equals("SET") && kind != StatementKind.UPDATE)) {
                         fromList[d] = false;
@@ -440,7 +464,7 @@ public final class MaskedColumns {
                 if (!tablePosition(i, fromList, groups)) {
                     if (t.is(TokenType.RPAREN) && !derived.isEmpty() && derived.peek() == d) {
                         derived.pop();
-                        markAlias(i + 1, false);
+                        markAlias(i + 1, joinsTables(opening(i)), true);
                     }
                     continue;
                 }
@@ -464,13 +488,16 @@ public final class MaskedColumns {
                     continue;
                 }
                 excused.add(j);
-                if (next(j, TokenType.DOT) && j + 2 < tokens.size() && isName(tokens.get(j + 2))) {
+                while (next(j, TokenType.DOT) && j + 2 < tokens.size() && isName(tokens.get(j + 2))) {
                     j += 2;
                     excused.add(j);
                 }
                 // Under an alias a table's own name no longer stands for its rows.
                 String table = unquote(tokens.get(j)).toLowerCase(Locale.ROOT);
-                String alias = markAlias(j + 1, true);
+                boolean star = rules.wholeRows() && j + 1 < tokens.size() && tokens.get(j + 1).isOperator("*");
+                boolean target = tokens.get(i - 1).is(TokenType.WORD) && !tokens.get(i - 1).isWord("FROM")
+                        && !isJoin(i - 1, fromList[d]);
+                String alias = markAlias(star ? j + 2 : j + 1, true, !target);
                 if (alias == null || kind.tier() == Tier.DDL) {
                     rowNames.add(table);
                 }
@@ -482,7 +509,28 @@ public final class MaskedColumns {
         }
 
         /**
-         * The FROM words that start a list of tables: those of a SELECT or DELETE in the same parentheses. The
+         * Whether the parentheses that open at {@code open}, where a table stands, hold tables ({@code (a JOIN b ON
+         * ...)}, {@code ONLY (t)}) and not a query, whose columns are all named in it.
+         */
+        private boolean joinsTables(int open) {
+            int first = open + 1;
+            while (first < tokens.size() && tokens.get(first).is(TokenType.LPAREN)) {
+                first++;
+            }
+            if (first >= tokens.size() || !(tokens.get(first).is(TokenType.WORD)
+                    && QUERY_START.contains(tokens.get(first).upper()))) {
+                return true;
+            }
+            for (int i = first; first > open + 1 && i < tokens.size() && depth[i] > depth[open]; i++) {
+                if (depth[i] < depth[first] && tokens.get(i).isWord("JOIN")) {
+                    return true; // ((SELECT ...) a JOIN t ON ...)
+                }
+            }
+            return false;
+        }
+
+        /**
+         * The FROM words that start a list of tables: those of a SELECT, DELETE or UPDATE in the same parentheses. The
          * FROM in {@code TRIM('x' FROM token)}, {@code EXTRACT(YEAR FROM born)} or {@code IS DISTINCT FROM} is
          * part of an expression, and what follows it is read.
          */
@@ -492,9 +540,9 @@ public final class MaskedColumns {
                 Token t = tokens.get(i);
                 if (t.is(TokenType.LPAREN)) {
                     query[depth[i] + 1] = false;
-                } else if (i > 0 && tokens.get(i - 1).is(TokenType.DOT)) {
+                } else if (isLabel(i)) {
                     continue; // u.from is a column
-                } else if (t.isWord("SELECT") || t.isWord("DELETE")) {
+                } else if (t.isWord("SELECT") || t.isWord("DELETE") || t.isWord("UPDATE")) {
                     query[depth[i]] = true;
                 } else if (t.isWord("FROM") && query[depth[i]] && !tokens.get(i - 1).isWord("DISTINCT")
                         && FromWords.isClause(tokens, i)) {
@@ -503,21 +551,26 @@ public final class MaskedColumns {
             }
         }
 
-        /** JOIN and STRAIGHT_JOIN between tables, not a column's name nor {@code SELECT STRAIGHT_JOIN ...}. */
-        private boolean isJoin(int i) {
+        /**
+         * JOIN and STRAIGHT_JOIN between tables, not a column's name nor {@code SELECT STRAIGHT_JOIN ...}. Where JOIN
+         * is not reserved it can name a select item without AS ({@code SELECT id join, token FROM users}), so it only
+         * counts {@code inFromList}.
+         */
+        private boolean isJoin(int i, boolean inFromList) {
             Token t = tokens.get(i);
-            if (i == 0 || tokens.get(i - 1).is(TokenType.DOT)) {
+            if (i == 0 || isLabel(i)) {
                 return false;
             }
             Token prev = tokens.get(i - 1);
-            return t.isWord("JOIN") || (t.isWord("STRAIGHT_JOIN") && reserved.contains("STRAIGHT_JOIN")
-                    && !(prev.is(TokenType.WORD) && SELECT_MODIFIERS.contains(prev.upper())));
+            return (t.isWord("JOIN") && (inFromList || reserved.contains("JOIN")))
+                    || (t.isWord("STRAIGHT_JOIN") && reserved.contains("STRAIGHT_JOIN")
+                            && !(prev.is(TokenType.WORD) && SELECT_MODIFIERS.contains(prev.upper())));
         }
 
         /** The USING of {@code DELETE FROM a USING b}, not of a join or of {@code ORDER BY x USING <}. */
         private boolean isUsingTables(int i) {
-            return tokens.get(i).isWord("USING") && i + 1 < tokens.size() && isName(tokens.get(i + 1))
-                    && !next(i, TokenType.LPAREN) && !tokens.get(i + 1).isWord("OPERATOR");
+            return kind == StatementKind.DELETE && tokens.get(i).isWord("USING") && i + 1 < tokens.size()
+                    && isName(tokens.get(i + 1)) && !next(i, TokenType.LPAREN) && !tokens.get(i + 1).isWord("OPERATOR");
         }
 
         /** Whether the token at {@code i} starts a table reference. */
@@ -533,7 +586,7 @@ public final class MaskedColumns {
                 Token t = tokens.get(i); // FROM (a JOIN b ...), not FROM (SELECT ...)
                 return !(t.isWord("SELECT") || t.isWord("WITH") || t.isWord("VALUES") || t.isWord("TABLE"));
             }
-            if (!prev.is(TokenType.WORD)) {
+            if (!prev.is(TokenType.WORD) || isLabel(i - 1)) {
                 return false;
             }
             String w = prev.upper();
@@ -544,17 +597,20 @@ public final class MaskedColumns {
                 return fromClauses.contains(i - 1);
             }
             if (w.equals("JOIN") || w.equals("STRAIGHT_JOIN")) {
-                return isJoin(i - 1);
+                return isJoin(i - 1, fromList[depth[i]]);
             }
             if (TABLE_BEFORE.contains(w)) {
-                return true;
+                // TRUNCATE(token, 1) is a function, and in a query only TABLE names a table this way.
+                return (!kind.isQuery() || w.equals("TABLE"))
+                        && (!tokens.get(i).is(TokenType.LPAREN) || w.equals("UPDATE"));
             }
             if (w.equals("USING")) {
                 // DELETE ... USING t; not JOIN ... USING (col), nor ALTER COLUMN c TYPE int USING expr
                 return kind == StatementKind.DELETE && !tokens.get(i).is(TokenType.LPAREN);
             }
-            if ((w.equals("INSERT") || w.equals("REPLACE") || w.equals("DELETE")) && i - 1 == firstWordIndex(w)) {
-                return true; // INSERT t VALUES ..., with or without modifiers
+            if (CHANGE_VERBS.contains(kind) && w.equals(kind.name()) && i - 1 == firstWordIndex(w)
+                    && !tokens.get(i).is(TokenType.LPAREN)) {
+                return true; // INSERT t VALUES ..., with or without modifiers; not REPLACE(token, 'a', 'b')
             }
             if (w.equals("ON") && (kind == StatementKind.CREATE_INDEX || kind == StatementKind.DROP_INDEX)) {
                 return true; // CREATE INDEX i ON t
@@ -575,15 +631,18 @@ public final class MaskedColumns {
          * {@code [AS] alias} after a table reference. With {@link Rules#wholeRows}, a base table's alias may not rename
          * its columns ({@code t AS x(a, b)}): {@code b} could be a masked column under a new name.
          *
+         * @param read the table is one the statement reads, in a FROM list, and not the one it changes
          * @return the alias in lower case, or {@code null} when there is none
          */
-        private String markAlias(int i, boolean baseTable) throws SqlRejectedException {
+        private String markAlias(int i, boolean baseTable, boolean read) throws SqlRejectedException {
+            boolean as = i < tokens.size() && tokens.get(i).isWord("AS") && kind.tier() != Tier.DDL;
             if (i < tokens.size() && tokens.get(i).isWord("AS")) {
                 i++;
             }
+            Set<String> notAlias = read ? NOT_QUERY_ALIAS : NOT_ALIAS;
             if (i < tokens.size() && isName(tokens.get(i)) && !next(i, TokenType.DOT)
-                    && !(tokens.get(i).is(TokenType.WORD) && (NOT_ALIAS.contains(tokens.get(i).upper())
-                            || reserved.contains(tokens.get(i).upper())))) {
+                    && (as || !(tokens.get(i).is(TokenType.WORD) && (notAlias.contains(tokens.get(i).upper())
+                            || reserved.contains(tokens.get(i).upper()))))) {
                 if (next(i, TokenType.LPAREN)) {
                     if (rules.wholeRows() && baseTable) {
                         throw new SqlRejectedException("A table alias with a column list (t AS x(a, b)) renames the "
@@ -632,11 +691,7 @@ public final class MaskedColumns {
                 }
                 int j = i - 1;
                 if (j >= 0 && tokens.get(j).is(TokenType.RPAREN)) {
-                    int open = j;
-                    while (open >= 0 && !(tokens.get(open).is(TokenType.LPAREN) && depth[open] == depth[j])) {
-                        open--;
-                    }
-                    j = open - 1;
+                    j = opening(j) - 1;
                 }
                 if (j >= 0 && isName(tokens.get(j))) {
                     Token before = j > 0 ? tokens.get(j - 1) : null;
@@ -800,6 +855,24 @@ public final class MaskedColumns {
                 }
             }
             return false;
+        }
+
+        /** The index of the parenthesis that the one at {@code close} closes, or -1. */
+        private int opening(int close) {
+            int open = close;
+            while (open >= 0 && !(tokens.get(open).is(TokenType.LPAREN) && depth[open] == depth[close])) {
+                open--;
+            }
+            return open;
+        }
+
+        /**
+         * Whether the word at {@code i} is a name although it is a keyword elsewhere: after a dot, or after AS
+         * ({@code SELECT id AS from, token FROM users}), except the query of {@code CREATE VIEW v AS SELECT}.
+         */
+        private boolean isLabel(int i) {
+            return i > 0 && (tokens.get(i - 1).is(TokenType.DOT) || (tokens.get(i - 1).isWord("AS")
+                    && !(kind.tier() == Tier.DDL && QUERY_START.contains(tokens.get(i).upper()))));
         }
 
         private boolean next(int i, TokenType type) {

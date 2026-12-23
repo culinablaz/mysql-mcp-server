@@ -27,9 +27,6 @@ import net.sf.jsqlparser.statement.delete.Delete;
 import net.sf.jsqlparser.statement.drop.Drop;
 import net.sf.jsqlparser.statement.execute.Execute;
 import net.sf.jsqlparser.statement.insert.Insert;
-import net.sf.jsqlparser.statement.select.Select;
-import net.sf.jsqlparser.statement.select.TableStatement;
-import net.sf.jsqlparser.statement.select.Values;
 import net.sf.jsqlparser.statement.truncate.Truncate;
 import net.sf.jsqlparser.statement.update.Update;
 import net.sf.jsqlparser.util.TablesNamesFinder;
@@ -46,10 +43,10 @@ import io.github.culinablaz.safersqlmcp.sql.token.Token;
 import io.github.culinablaz.safersqlmcp.sql.token.TokenType;
 
 /**
- * Decides what a PostgreSQL statement is. Like the MySQL classifier, two readings must agree: {@link PostgresLexer}
- * tokens give the statement type and are scanned for refused words and functions, and JSqlParser parses a copy
- * with comments removed and strings replaced, whose type must match and whose tables, with the token scan's,
- * go to the data-reach checks. Anything either reading cannot handle is refused.
+ * Decides what a PostgreSQL statement is, as the MySQL classifier does. {@link PostgresLexer} tokens give the
+ * statement type and the table names ({@link TableScan}) and are scanned for refused words and functions; a read
+ * needs no more. For a write or DDL a second reading must agree: JSqlParser parses a copy with comments removed and
+ * strings replaced, whose type must match and whose tables are added to the scan's. What it cannot read is refused.
  *
  * <p>Accepted: SELECT (with WITH), TABLE, VALUES, SHOW and EXPLAIN as reads; INSERT, UPDATE, DELETE (with WITH
  * clauses that only read) and CALL as writes; CREATE, ALTER and DROP of tables, views and indexes, and TRUNCATE,
@@ -141,6 +138,10 @@ public final class PostgresClassifier {
             checkShow(tokens);
             return Classification.read(kind, executable, Set.of(), identifiers, calls);
         }
+        TableScan.Result scan = TableScan.scan(tokens, TableScan.POSTGRES);
+        if (kind.tier() == Tier.READ) {
+            return Classification.read(kind, executable, scan.tables(), identifiers, scan.cteNames(), calls);
+        }
         Statement statement = parseQuotingNames(tokens, kind);
         StatementKind parsed = astKind(statement);
         if (kind == StatementKind.ALTER_VIEW && parsed == StatementKind.ALTER_TABLE) {
@@ -150,7 +151,6 @@ public final class PostgresClassifier {
             throw new SqlRejectedException("The statement reads as " + kind.label() + " from its keywords but parses as "
                     + (parsed == null ? "something else" : parsed.label()) + ", so it was rejected to be safe.");
         }
-        TableScan.Result scan = TableScan.scan(tokens);
         Set<TableRef> tables = tables(statement, kind, tokens, scan);
         Set<TableRef> targets = targets(statement, kind, tokens, tables);
         boolean dropsData = kind.isDrop() || (kind == StatementKind.ALTER_TABLE && alterDropsSomething(tokens));
@@ -687,15 +687,6 @@ public final class PostgresClassifier {
     }
 
     private static StatementKind astKind(Statement st) {
-        if (st instanceof Values) {
-            return StatementKind.VALUES;
-        }
-        if (st instanceof TableStatement) {
-            return StatementKind.TABLE;
-        }
-        if (st instanceof Select) {
-            return StatementKind.SELECT;
-        }
         if (st instanceof Insert) {
             return StatementKind.INSERT;
         }
@@ -743,9 +734,6 @@ public final class PostgresClassifier {
      * read as one or two parts makes the tables unknown, which the policy treats as any table.
      */
     private static Set<TableRef> tables(Statement st, StatementKind kind, List<Token> tokens, TableScan.Result scan) {
-        if (kind == StatementKind.VALUES) {
-            return Set.of();
-        }
         if (kind == StatementKind.DROP_INDEX) {
             return droppedIndexes(tokens);
         }
@@ -770,13 +758,7 @@ public final class PostgresClassifier {
             }
             out.add(ref);
         }
-        for (TableRef ref : scan.tables()) {
-            if (ref.schema() == null && (scan.cteNames().contains(ref.name().toLowerCase(Locale.ROOT))
-                    || ref.name().equals("ONLY") || ref.name().equals("only"))) {
-                continue; // a CTE, or FROM ONLY t (ONLY is reserved, so a table of that name is always quoted)
-            }
-            out.add(ref);
-        }
+        out.addAll(scan.tables());
         return out;
     }
 
