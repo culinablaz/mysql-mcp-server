@@ -12,6 +12,7 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -56,6 +57,7 @@ public final class ConnectionRegistry implements AutoCloseable {
     private volatile Map<String, ProfileRuntime> profiles;
     /** A hash of each profile's password, to notice a changed password file. Never the password. */
     private Map<String, String> fingerprints = Map.of();
+    private volatile Set<String> onHold = Set.of();
 
     public ConnectionRegistry(Collection<ProfileRuntime> profiles) {
         Map<String, ProfileRuntime> map = new LinkedHashMap<>();
@@ -168,9 +170,23 @@ public final class ConnectionRegistry implements AutoCloseable {
         }
     }
 
+    /** The connections with edits in the config file that wait for the user, new ones included. */
+    public void onHold(Set<String> names) {
+        onHold = Set.copyOf(names);
+    }
+
+    public boolean isOnHold(String name) {
+        return onHold.contains(name);
+    }
+
     public ProfileRuntime get(String name) throws ConnectionUnavailableException {
         Map<String, ProfileRuntime> current = profiles;
         ProfileRuntime runtime = name == null ? null : current.get(name);
+        if (runtime == null && name != null && isOnHold(name)) {
+            throw new ConnectionUnavailableException("Connection '" + name + "' is in the config file but on hold: it "
+                    + "was added outside the setup page. Ask the user to open the setup page (open_setup) and choose "
+                    + "\"Keep them\". Restarting or editing the file again does not help.");
+        }
         if (runtime == null) {
             throw new ConnectionUnavailableException(current.isEmpty()
                     ? "There are no connections yet. Call open_setup so the user can add one."

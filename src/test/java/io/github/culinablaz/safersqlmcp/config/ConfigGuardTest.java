@@ -255,6 +255,29 @@ class ConfigGuardTest {
         assertThat(result.waiting()).containsExactly("app: access read-write -> ddl");
     }
 
+    @Test
+    void theFirstConfigIsTheUsersAndIsRecorded() throws Exception {
+        ConfigApproval approval = new ConfigApproval(dir.resolve("config.yaml"));
+
+        assertThat(ConfigGuard.guard(BASE, parse(BASE), null, approval).waiting()).isEmpty();
+
+        assertThat(approval.read()).isEqualTo(BASE);
+    }
+
+    /** After a start without a config, or with a confirmed copy that cannot be read. */
+    @Test
+    void aConfigThatAppearsLaterWaits() throws Exception {
+        String text = "setup:\n  approveIn: editor\n" + BASE.replace("audit:\n", "audit:\n  enabled: false\n");
+        for (String confirmed : new String[] {"", "not: [yaml"}) {
+            ConfigGuard.Result result = ConfigGuard.compare(text, parse(text), null, confirmed);
+
+            assertThat(result.waiting()).containsExactly("app: new connection", "audit log: turned off",
+                    "approvals: asked in the editor first");
+            assertThat(result.config().connections()).isEmpty();
+            assertThat(result.held()).containsExactly("app");
+        }
+    }
+
     /** Each widening names the setting it comes from, which the setup page uses to flag a proposal's rows. */
     @ParameterizedTest
     @MethodSource("widening")

@@ -1,13 +1,18 @@
 package io.github.culinablaz.safersqlmcp.config;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Decides what of a config file that the user has not confirmed may take effect. A change that
@@ -31,12 +36,15 @@ import java.util.stream.Collectors;
  */
 public final class ConfigGuard {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ConfigGuard.class);
+
     /**
      * @param config what to run
      * @param waiting the changes that wait for the user, one line each, for the setup page and the log
      *     (names and settings, never a host or a password)
+     * @param held the connections those changes belong to, new ones included
      */
-    public record Result(ServerConfig config, List<String> waiting) {
+    public record Result(ServerConfig config, List<String> waiting, Set<String> held) {
     }
 
     private ConfigGuard() {
@@ -49,6 +57,7 @@ public final class ConfigGuard {
      */
     public static Result check(ServerConfig next, ServerConfig running, ServerConfig approved) {
         List<String> waiting = new ArrayList<>();
+        Set<String> held = new LinkedHashSet<>();
         Map<String, ConnectionProfile> connections = new LinkedHashMap<>();
         for (ConnectionProfile p : next.connections().values()) {
             ConnectionProfile now = running == null ? null : running.connections().get(p.name());
@@ -58,8 +67,10 @@ public final class ConfigGuard {
             } else if (now != null || ok != null) {
                 ConnectionProfile keep = now != null ? now : ok;
                 connections.put(p.name(), keep);
+                held.add(p.name());
                 widening(keep, p).forEach(w -> waiting.add(p.name() + ": " + w));
             } else {
+                held.add(p.name());
                 waiting.add(p.name() + ": new connection");
             }
         }
@@ -81,26 +92,44 @@ public final class ConfigGuard {
             waiting.add("approvals: asked in the editor first");
         }
         ServerConfig safe = new ServerConfig(next.source(), next.defaults(), audit, setup, connections);
-        return new Result(safe, List.copyOf(waiting));
+        return new Result(safe, List.copyOf(waiting), held);
     }
 
     /**
-     * The part of {@code next} (read from {@code text}) that may run: all of it when the user confirmed
-     * exactly this text in the setup page, otherwise what {@link #check} allows against the running
-     * config and the last confirmed one.
+     * The part of {@code next} (read from {@code text}) that may run. The first config a server finds is the
+     * user's: with nothing confirmed yet, it is recorded as confirmed and runs as it is.
      */
     public static Result guard(String text, ServerConfig next, ServerConfig running, ConfigApproval approval) {
-        ConfigApproval.Record record = approval.read();
-        if (record.state() == ConfigApproval.State.VALID && record.text().equals(text)) {
-            return new Result(next, List.of());
-        }
-        ServerConfig approved = null;
-        if (record.state() == ConfigApproval.State.VALID) {
+        String confirmed = approval.read();
+        if (confirmed == null) {
             try {
-                approved = new ConfigLoader(warning -> { }).parse(record.text(), next.source());
-            } catch (ConfigException e) {
-                approved = null; // Confirmed by an older version that read it differently; compare with the running one.
+                approval.approve(text);
+                LOG.info("Recorded {} as confirmed. From now on, changes made outside the setup page that give the "
+                        + "agent more wait for your confirmation there.", next.source());
+            } catch (IOException e) {
+                LOG.warn("Could not record the config as confirmed: {}", e.getMessage());
             }
+        }
+        return compare(text, next, running, confirmed);
+    }
+
+    /**
+     * What {@link #guard} answers, without recording anything: all of {@code next} when nothing was confirmed
+     * yet or the user confirmed exactly this text, otherwise what {@link #check} allows against the running
+     * config and the last confirmed one.
+     *
+     * @param confirmed the last confirmed text ({@link ConfigApproval#read})
+     */
+    public static Result compare(String text, ServerConfig next, ServerConfig running, String confirmed) {
+        if (confirmed == null || confirmed.equals(text)) {
+            return new Result(next, List.of(), Set.of());
+        }
+        ServerConfig approved;
+        try {
+            approved = new ConfigLoader(warning -> { }).parse(confirmed, next.source());
+        } catch (ConfigException e) {
+            // Confirmed by an older version that read it differently: compare with the running one, if any.
+            approved = running == null ? ServerConfig.empty(next.source()) : null;
         }
         return check(next, running, approved);
     }

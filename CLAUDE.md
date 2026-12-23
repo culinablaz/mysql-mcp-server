@@ -137,7 +137,8 @@ binds it as a `ServerDialect`, with the flags its quirk table sets for that vers
 - **A saved password only goes to the address it was saved for.** When host, port or user change, saving and testing
   need the password typed again (`ProfileForm.addressChanged`). Do not add a way around this for proposals.
 - **Config edits made outside the setup page never widen access unseen.** `ConfigGuard` decides what of a file
-  the user did not confirm may run; only the setup page confirms (`ConfigApproval`). A new setting that can give
+  the user did not confirm may run; only the setup page confirms (`ConfigApproval`, a plain copy
+  of the confirmed text: it catches ordinary edits, not forgery, so do not add signatures or claim more in the docs). A new setting that can give
   the agent more goes into `ConfigGuard.widenings`, with cases in `ConfigGuardTest`. That one rule also flags
   the agent's proposals (`ProposalReview`); do not write a second one. Config keys live in `ConfigKeys`.
 - **Proposals never carry secrets or access beyond the form's fields** (`ProposeConnectionTool`, `ConfigKeys.PROPOSABLE`, `UiApi.propose`).

@@ -9,6 +9,7 @@ import java.time.Duration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -71,17 +72,10 @@ final class LiveConfig implements AutoCloseable {
     private String pending;
     /** The file's text as last read, kept when the file cannot be read for a moment. */
     private String lastText;
-    /** The last config text the user confirmed, put back if its record goes missing or is changed. */
-    private String confirmed;
-    /**
-     * Set when the server started with a file that did not load and no record of a confirmed config: the
-     * first text that loads is then recorded as the user's, exactly as a start with that file would have.
-     */
-    private boolean recordFirstLoad;
 
     LiveConfig(Path file, ServerConfig running, ConnectionRegistry registry, SecretResolver secrets,
             ToolContext context, SetupService setup, McpSyncServer server,
-            List<AbstractTool> tools, boolean recordFirstLoad) {
+            List<AbstractTool> tools) {
         this.file = file;
         this.registry = registry;
         this.secrets = secrets;
@@ -91,9 +85,6 @@ final class LiveConfig implements AutoCloseable {
         tools.forEach(t -> registered.put(t.definition().name(), t.definition()));
         this.approval = new ConfigApproval(file);
         this.running = running;
-        this.recordFirstLoad = recordFirstLoad;
-        ConfigApproval.Record record = approval.read();
-        this.confirmed = record.state() == ConfigApproval.State.VALID ? record.text() : null;
         this.seen = observe();
     }
 
@@ -141,14 +132,14 @@ final class LiveConfig implements AutoCloseable {
             return Map.of("config", e.getMessage());
         }
         context.notices().configLoaded(true);
-        recordFirstLoad(blank ? null : text);
-        keepRecord();
-        ConfigGuard.Result guarded = ConfigGuard.guard(blank ? "" : text, next, running, approval);
+        ConfigGuard.Result guarded = blank ? new ConfigGuard.Result(next, List.of(), Set.of())
+                : ConfigGuard.guard(text, next, running, approval);
         if (!guarded.waiting().isEmpty()) {
             LOG.warn("Changes in {} made outside the setup page wait for the user to confirm them there: {}", file,
                     guarded.waiting());
         }
         context.notices().changesWaiting(!guarded.waiting().isEmpty());
+        registry.onHold(guarded.held());
         ServerConfig config = guarded.config();
         running = config;
         seen = observe(text);
@@ -167,45 +158,6 @@ final class LiveConfig implements AutoCloseable {
             CompletableFuture.runAsync(() -> ConnectionRegistry.probeWithoutTunnels(update.added(), PROBE_WAIT));
         }
         return update.failed();
-    }
-
-    private void recordFirstLoad(String text) {
-        if (!recordFirstLoad) {
-            return;
-        }
-        if (text == null) {
-            return;
-        }
-        recordFirstLoad = false;
-        if (approval.read().state() != ConfigApproval.State.NONE) {
-            return;
-        }
-        try {
-            approval.approve(text);
-            LOG.info("Recorded {} as confirmed. From now on, changes made outside the setup page that give the "
-                    + "agent more wait for your confirmation there.", file);
-        } catch (IOException e) {
-            LOG.warn("Could not record the config as confirmed: {}", e.getMessage());
-        }
-    }
-
-    /**
-     * Notes the confirmed config, or writes it back when its record was deleted or changed: what the
-     * user confirmed stays the measure for edits made elsewhere, whoever removed the record.
-     */
-    private void keepRecord() {
-        ConfigApproval.Record record = approval.read();
-        if (record.state() == ConfigApproval.State.VALID) {
-            confirmed = record.text();
-        } else if (confirmed != null) {
-            try {
-                approval.approve(confirmed);
-                LOG.warn("The record of the settings confirmed in the setup page was {}; it was written again.",
-                        record.state() == ConfigApproval.State.NONE ? "deleted" : "changed");
-            } catch (IOException e) {
-                LOG.warn("Could not write the record of confirmed settings again: {}", e.getMessage());
-            }
-        }
     }
 
     /** Registers tools that are new or changed and removes the ones that are gone. */
@@ -238,7 +190,7 @@ final class LiveConfig implements AutoCloseable {
 
     private String observe(String text) {
         lastText = text;
-        return text + "\u0000" + approval.stamp();
+        return text + "\u0000" + approval.read();
     }
 
     /** The file's text; {@code null} when it does not exist (an unreadable file counts as unchanged). */

@@ -586,7 +586,6 @@ class UiApiTest {
 
         Map<String, Object> u = unconfirmed(api);
         assertThat(u.get("changes")).isEqualTo(List.of("staging: access read-only -> ddl"));
-        assertThat(u).containsEntry("canUndo", true);
         assertThatThrownBy(() -> api.saveSettings(new LinkedHashMap<>()))
                 .isInstanceOfSatisfying(ApiException.class, e -> {
                     assertThat(e.status).isEqualTo(409);
@@ -606,7 +605,7 @@ class UiApiTest {
         api.confirmConfig(unconfirmedId(api));
 
         assertThat(api.state()).doesNotContainKey("unconfirmed");
-        assertThat(new io.github.culinablaz.safersqlmcp.config.ConfigApproval(config).isApproved(configText())).isTrue();
+        assertThat(new io.github.culinablaz.safersqlmcp.config.ConfigApproval(config).read()).isEqualTo(configText());
         api.saveSettings(new LinkedHashMap<>());
         assertThat(loadConfig().connections().get("staging").access().configName()).isEqualTo("ddl");
     }
@@ -653,22 +652,37 @@ class UiApiTest {
 
         assertThat(api.state()).doesNotContainKey("unconfirmed");
         api.saveSettings(new LinkedHashMap<>());
-        assertThat(new io.github.culinablaz.safersqlmcp.config.ConfigApproval(config).isApproved(configText())).isTrue();
+        assertThat(new io.github.culinablaz.safersqlmcp.config.ConfigApproval(config).read()).isEqualTo(configText());
     }
 
+    /** A server that started without a config recorded that, so the page must offer what the server holds back. */
     @Test
-    void aDamagedRecordNeedsAnAnswerAndHasNothingToUndoTo() throws Exception {
-        api().saveConnection("staging", body(connection("staging"), "file", PASSWORD, null));
-        Path record = secrets.resolve("config.yaml.approved");
-        Files.writeString(record, Files.readString(record).replace("db.internal", "db2.internal"));
+    void aFirstConfigWrittenWhileAServerRunsIsShownWithItsCommands() throws Exception {
+        Files.createDirectories(config.getParent());
+        new io.github.culinablaz.safersqlmcp.config.ConfigApproval(config).approve("");
+        Files.writeString(config, """
+                connections:
+                  manual: {host: m.internal, user: m, access: ddl, password: "cmd:pass show m"}
+                  far: {tunnel: "kubectl port-forward svc/db {port}:3306", user: f}
+                """);
         UiApi api = api();
 
         Map<String, Object> u = unconfirmed(api);
-        assertThat(u.get("changes")).isEqualTo(List.of("staging: new connection"));
-        assertThat(u).containsEntry("canUndo", false);
-        assertThatThrownBy(api::undoConfig).isInstanceOf(ApiException.class);
+        assertThat(u.get("changes")).isEqualTo(List.of("manual: new connection", "far: new connection"));
+        assertThat(u.get("commands")).isEqualTo(Map.of("manual", List.of("pass show m"),
+                "far", List.of("kubectl port-forward svc/db {port}:3306")));
 
         api.confirmConfig((String) u.get("id"));
         assertThat(api.state()).doesNotContainKey("unconfirmed");
+    }
+
+    @Test
+    void aChangedCommandIsShownAndAnUnchangedOneIsNot() throws Exception {
+        String text = "connections:\n  a: {host: h, user: u, password: \"cmd:old\"}\n  b: {host: h, user: u, password: \"cmd:same\"}\n";
+        Files.createDirectories(config.getParent());
+        new io.github.culinablaz.safersqlmcp.config.ConfigApproval(config).approve(text);
+        Files.writeString(config, text.replace("cmd:old", "cmd:new").replace("host: h, user: u, password: \"cmd:same", "host: h, user: u, access: ddl, password: \"cmd:same"));
+
+        assertThat(unconfirmed(api()).get("commands")).isEqualTo(Map.of("a", List.of("new")));
     }
 }

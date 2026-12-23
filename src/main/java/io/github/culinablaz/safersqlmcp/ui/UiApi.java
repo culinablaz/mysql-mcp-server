@@ -23,7 +23,6 @@ import org.slf4j.LoggerFactory;
 
 import io.github.culinablaz.safersqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.safersqlmcp.approval.SetupHost;
-import io.github.culinablaz.safersqlmcp.config.ConfigApproval;
 import io.github.culinablaz.safersqlmcp.config.ConfigException;
 import io.github.culinablaz.safersqlmcp.config.AuditConfig;
 import io.github.culinablaz.safersqlmcp.config.ConfigGuard;
@@ -163,7 +162,7 @@ final class UiApi {
             Map<String, Object> edited = new LinkedHashMap<>();
             edited.put("id", u.id());
             edited.put("changes", u.changes());
-            edited.put("canUndo", u.approvedText() != null);
+            edited.put("commands", u.commands());
             out.put("unconfirmed", edited);
         }
         return out;
@@ -175,9 +174,11 @@ final class UiApi {
      * Changes in the file that give the agent more and that no setup page confirmed.
      *
      * @param id identifies the file text, so a confirmation covers only the text the user saw
-     * @param approvedText the last confirmed text, or {@code null} when there is no usable record
+     * @param commands by connection, the commands that keeping the changes would let run on this computer
+     * @param approvedText the last confirmed text
      */
-    private record Unconfirmed(String id, List<String> changes, String approvedText) {
+    private record Unconfirmed(String id, List<String> changes, Map<String, List<String>> commands,
+            String approvedText) {
     }
 
     /**
@@ -189,29 +190,33 @@ final class UiApi {
         if (text == null || text.isBlank() || doc.loadError() != null) {
             return null;
         }
-        ConfigApproval.Record record = doc.approval().read();
-        if (record.state() == ConfigApproval.State.NONE
-                || (record.state() == ConfigApproval.State.VALID && record.text().equals(text))) {
-            return null;
-        }
+        String confirmed = doc.approval().read();
         ServerConfig file;
         try {
             file = new ConfigLoader(warning -> { }).parse(text, doc.path());
         } catch (ConfigException e) {
             return null; // loadError covers it.
         }
-        ServerConfig approved = null;
-        String approvedText = null;
-        if (record.state() == ConfigApproval.State.VALID) {
-            approvedText = record.text();
-            try {
-                approved = new ConfigLoader(warning -> { }).parse(approvedText, doc.path());
-            } catch (ConfigException e) {
-                approved = null;
+        ConfigGuard.Result result = ConfigGuard.compare(text, file, null, confirmed);
+        if (result.waiting().isEmpty()) {
+            return null;
+        }
+        Map<String, List<String>> commands = new LinkedHashMap<>();
+        for (String name : result.held()) {
+            ConnectionProfile now = file.connections().get(name);
+            ConnectionProfile before = result.config().connections().get(name);
+            List<String> run = new ArrayList<>();
+            if (now.hasTunnel() && (before == null || !now.tunnel().equals(before.tunnel()))) {
+                run.add(now.tunnel());
+            }
+            if (now.password() instanceof SecretRef.Command c && (before == null || !c.equals(before.password()))) {
+                run.add(c.command());
+            }
+            if (!run.isEmpty()) {
+                commands.put(name, run);
             }
         }
-        List<String> waiting = ConfigGuard.check(file, null, approved).waiting();
-        return waiting.isEmpty() ? null : new Unconfirmed(textId(text), waiting, approvedText);
+        return new Unconfirmed(textId(text), result.waiting(), commands, confirmed);
     }
 
     private static String textId(String text) {
@@ -255,10 +260,6 @@ final class UiApi {
         Unconfirmed u = unconfirmed();
         if (u == null) {
             return Map.of("undone", false);
-        }
-        if (u.approvedText() == null) {
-            throw new ApiException(409, "There is no confirmed version to go back to. Apply the changes, or edit "
-                    + doc.path().getFileName() + " by hand.");
         }
         try {
             doc.restore(u.approvedText());

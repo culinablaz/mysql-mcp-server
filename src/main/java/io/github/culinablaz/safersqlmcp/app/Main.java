@@ -117,19 +117,20 @@ public final class Main {
         ConnectionRegistry opened;
         ServerNotices notices = new ServerNotices();
         SecretResolver secrets = new SecretResolver();
-        // Whether the first config that loads is recorded as the user's, as a start with a good file does.
-        boolean recordFirstLoad = false;
+        Set<String> held = Set.of();
         try {
             if (!cli.check() && Files.notExists(configFile)) {
                 // First run: start anyway, so the agent can open the setup page with open_setup.
                 log.info("No config file at {} yet; starting without connections. Add one with `safer-sql-mcp setup`, or ask the "
                         + "agent to open the setup page.", configFile);
                 config = ServerConfig.empty(configFile);
+                recordNoConfig(configFile, log);
             } else {
                 config = new ConfigLoader().load(configFile);
-                if (!cli.check()) {
-                    config = confirmedPart(configFile, config, notices, log);
-                }
+                ConfigGuard.Result guarded = confirmedPart(configFile, config, cli.check(), log);
+                notices.changesWaiting(!guarded.waiting().isEmpty());
+                config = guarded.config();
+                held = guarded.held();
             }
         } catch (ConfigException e) {
             log.error("Config error: {}", e.getMessage());
@@ -142,7 +143,6 @@ public final class Main {
                     + "running server picks the fix up without a restart.", configFile);
             config = ServerConfig.empty(configFile);
             notices.configNotLoadedAtStart();
-            recordFirstLoad = new ConfigApproval(configFile).read().state() == ConfigApproval.State.NONE;
         }
         try {
             opened = ConnectionRegistry.open(config, secrets);
@@ -156,6 +156,7 @@ public final class Main {
             notices.notLoaded(opened.update(config, secrets).failed().keySet());
         }
         ConnectionRegistry registry = opened;
+        registry.onHold(held);
 
         Duration probeWait = cli.check() ? Duration.ofSeconds(60) : STARTUP_PROBE_WAIT;
         // A tunnel starts on first use, or here when the user runs --check.
@@ -169,7 +170,7 @@ public final class Main {
             return GRANT_CHECK_FAILED;
         }
         if (cli.check()) {
-            return check(config, registry, log);
+            return check(config, !held.isEmpty(), registry, log);
         }
 
         AuditLog audit;
@@ -191,8 +192,7 @@ public final class Main {
         InputStream watched = new CancelWatch(new EofSignal(in, inputClosed),
                 Set.of(ExecuteWriteTool.NAME, ExecuteDdlTool.NAME), setup::withdrawChange);
         McpSyncServer server = McpServerFactory.stdio(watched, protocolOut, tools, Version.get());
-        LiveConfig live = new LiveConfig(configFile, config, registry, secrets, context, setup, server, tools,
-                recordFirstLoad);
+        LiveConfig live = new LiveConfig(configFile, config, registry, secrets, context, setup, server, tools);
         setup.onSaved(live::reload);
         live.watch(CONFIG_POLL);
         log.info("safer-sql-mcp {} ready on stdio: {} connection(s), tools: {}{}", Version.get(),
@@ -228,8 +228,10 @@ public final class Main {
      * What of the config file may run. The first time, the file is recorded as confirmed. After that,
      * changes made outside the setup page that give the agent more wait for the user, also across a
      * restart: they apply once confirmed in the setup page.
+     *
+     * @param checkOnly for {@code --check}, which shows what the server would run and records nothing
      */
-    static ServerConfig confirmedPart(Path configFile, ServerConfig config, ServerNotices notices, Logger log)
+    private static ConfigGuard.Result confirmedPart(Path configFile, ServerConfig config, boolean checkOnly, Logger log)
             throws ConfigException {
         String text;
         try {
@@ -238,33 +240,31 @@ public final class Main {
             throw new ConfigException("cannot read config file " + configFile + ": " + e.getMessage());
         }
         ConfigApproval approval = new ConfigApproval(configFile);
-        ConfigApproval.State state = approval.read().state();
-        if (state == ConfigApproval.State.NONE) {
-            try {
-                approval.approve(text);
-                log.info("Recorded {} as confirmed. From now on, changes made outside the setup page that give the "
-                        + "agent more wait for your confirmation there.", configFile);
-            } catch (IOException e) {
-                log.warn("Could not record the config as confirmed: {}", e.getMessage());
-            }
-            return config;
-        }
-        if (state == ConfigApproval.State.DAMAGED) {
-            log.warn("The record of the confirmed config next to {} does not check out, so no connection runs until "
-                    + "you confirm the config in the setup page (`safer-sql-mcp setup`).", configFile);
-        }
-        ConfigGuard.Result guarded = ConfigGuard.guard(text, config, null, approval);
+        ConfigGuard.Result guarded = checkOnly ? ConfigGuard.compare(text, config, null, approval.read())
+                : ConfigGuard.guard(text, config, null, approval);
         if (!guarded.waiting().isEmpty()) {
             log.warn("Changes in {} made outside the setup page wait for you to confirm them there (`safer-sql-mcp setup`): {}",
                     configFile, guarded.waiting());
-            notices.changesWaiting(true);
         }
-        return guarded.config();
+        return guarded;
     }
 
-    private static int check(ServerConfig config, ConnectionRegistry registry, Logger log) {
+    /** With no config at the first start, one that appears later is an edit: it waits for the user, also after a restart. */
+    private static void recordNoConfig(Path configFile, Logger log) {
+        ConfigApproval approval = new ConfigApproval(configFile);
+        if (approval.read() == null) {
+            try {
+                approval.approve("");
+            } catch (IOException e) {
+                log.warn("Could not record that there is no config yet: {}", e.getMessage());
+            }
+        }
+    }
+
+    private static int check(ServerConfig config, boolean held, ConnectionRegistry registry, Logger log) {
         if (config.connections().isEmpty()) {
-            log.error("Config {} has no connections yet. Add one with `safer-sql-mcp setup`.", config.source());
+            log.error(held ? "Every connection in {} waits for you to confirm it. Do that with `safer-sql-mcp setup`."
+                    : "Config {} has no connections yet. Add one with `safer-sql-mcp setup`.", config.source());
             registry.close();
             return CONFIG_ERROR;
         }
