@@ -24,8 +24,8 @@ The page has a sidebar with three sections:
   test. The marks **R**, **W** and **S** stand for read, write and schema: filled runs at once, dashed asks
   you first, grey is not allowed. Click a connection to open its page. **Add connection** opens the same
   page empty. It has these sections:
-  - *Connection:* name, database type, host and port or a tunnel command, user and password. **Test**
-    checks them without saving.
+  - *Connection:* name, database type, host and port or a tunnel command, user and password. **Test**,
+    next to **Save**, checks them without saving.
   - *Access:* Read only, Read and write, or Change the schema, and **Ask me before each change**.
   - *Databases* (for PostgreSQL, *Schemas*): all the account can see, or only the ones you pick.
   - *Privacy:* masked columns and blocked tables.
@@ -197,7 +197,8 @@ graphical session), the tool says so and the agent asks you to run `safer-sql-mc
 **Proposing a connection.** Unless you turn off *Let the agent propose connections* under Settings
 (`setup.agentProposals: false`), `propose_connection` lets the agent fill in a connection for you:
 host, port or a tunnel command, user, database, access, databases, blocked tables, masked columns and
-TLS. The page opens with a list of what would change and the agent's reason, marked as unchecked. Changes that give the agent more are highlighted and need your tick. Nothing is saved
+TLS. The page opens with a list of what would change and the agent's reason, marked as unchecked. Changes that give the agent more are highlighted and need your tick. **Edit** beside a setting
+changes it before you save, and **Test** tries the connection with your edits. Nothing is saved
 until you type the password and save; **Reject** tells the agent no.
 
 The tool waits up to three minutes for your answer, then tells the agent to check `list_connections`

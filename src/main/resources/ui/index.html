@@ -73,21 +73,18 @@
       <header class="head">
         <div><button type="button" class="link back" id="edit-back"><wa-icon name="arrow-left"></wa-icon>Connections</button>
           <h1 id="edit-title" tabindex="-1"></h1><p class="sub" id="edit-sub"></p></div>
-        <wa-button appearance="outlined" id="test-btn"><wa-icon slot="start" name="bolt"></wa-icon>Test</wa-button>
       </header>
 
       <div id="proposal-box" hidden>
         <div class="held" id="proposal-changes"></div>
         <div class="p-login" id="proposal-login" hidden>
-          <wa-input id="p-password" label="Password" type="password" password-toggle autocomplete="new-password" spellcheck="false" hint="Only you type this. The agent never sees it."></wa-input>
+          <div id="password-row-proposal"></div>
           <button type="button" class="link" id="p-none">This account has no password</button>
         </div>
         <figure class="agent-note"><figcaption><wa-icon name="robot"></wa-icon>Why, in your agent’s words. Nobody has checked this.</figcaption><blockquote id="proposal-reason"></blockquote>
           <button type="button" class="link" id="reason-all" hidden>Show all of it</button></figure>
-        <button type="button" class="link" id="proposal-details">Edit the details first</button>
+        <wa-button appearance="outlined" size="s" id="proposal-details">Edit all settings</wa-button>
       </div>
-
-      <div id="test-result"></div>
 
       <div class="secs" id="form">
         <details class="sec" data-sec="connection" open>
@@ -115,7 +112,7 @@
             <div id="database-row-connect" hidden></div>
             <div class="g2">
               <wa-input id="f-user" label="User" required spellcheck="false" autocomplete="off"></wa-input>
-              <wa-input id="f-password" label="Password" type="password" password-toggle autocomplete="new-password" spellcheck="false"></wa-input>
+              <div id="password-row-form"><wa-input id="f-password" label="Password" type="password" password-toggle autocomplete="new-password" spellcheck="false"></wa-input></div>
               <p class="hint under-2" id="password-hint"></p>
             </div>
             <details class="more" id="connect-more"><summary>Password storage and encryption</summary><div class="more-b">
@@ -200,11 +197,13 @@
       </div>
 
       <footer class="bar" id="edit-bar">
+        <div id="test-result" role="status"></div>
         <div class="bar-in">
           <div class="bar-text"><wa-checkbox id="proposal-confirm" hidden></wa-checkbox>
             <p id="edit-status" role="status"></p></div>
           <wa-button appearance="plain" id="edit-cancel">Cancel</wa-button>
           <wa-button appearance="outlined" id="reject-btn" hidden>Reject</wa-button>
+          <wa-button appearance="outlined" id="test-btn"><wa-icon slot="start" name="bolt"></wa-icon>Test</wa-button>
           <wa-button variant="brand" id="save-btn">Save</wa-button>
         </div>
       </footer>

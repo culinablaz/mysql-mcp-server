@@ -565,12 +565,23 @@ function renderHeld(edits) {
     const row = heldChange(FIELD_LABELS[k] || CHANGE_NAMES[k], plain(k, from), plain(k, now[k]), wider ? 'escalation' : null,
       wider ? ESCALATION_NOTES[k] || 'Gives the agent more than before.' : null, !p.edit && !!ch);
     row.firstChild.append(el('small', { text: 'edited by you' }));
-    return row;
+    return editable(row, k);
   });
-  $('#proposal-changes').replaceChildren(...mine, ...sorted.filter(ch => !edits.includes(ch.field)).map(ch => heldChange(FIELD_LABELS[ch.field] || ch.field, ch.from, ch.to, ch.flag,
-    ch.flag === 'escalation' ? ESCALATION_NOTES[ch.field] || 'Gives the agent more than before.' : notes[ch.flag], !p.edit)));
+  $('#proposal-changes').replaceChildren(...mine, ...sorted.filter(ch => !edits.includes(ch.field)).map(ch => editable(heldChange(FIELD_LABELS[ch.field] || ch.field, ch.from, ch.to, ch.flag,
+    ch.flag === 'escalation' ? ESCALATION_NOTES[ch.field] || 'Gives the agent more than before.' : notes[ch.flag], !p.edit), ch.field)));
   const left = p.changes.filter(ch => ch.flag && !edits.includes(ch.field));
   $('#proposal-confirm').textContent = edits.length && !$('#proposal-changes .more, #proposal-changes .cmd') ? 'Save with my edits' : tickWords(left, edits);
+}
+
+/** Adds the button that opens the form at a proposed setting. */
+function editable(row, k) {
+  row.append(el('button', { type: 'button', class: 'link chg-edit', 'aria-label': 'Edit ' + (FIELD_LABELS[k] || k), onclick: () => editField(k) }, 'Edit'));
+  return row;
+}
+
+function editField(k) {
+  const field = F({ schemas: 'scope', limits: 'limit_maxRows' }[k] || k);
+  openAt(field.matches('fieldset') ? $('input:checked', field) : field);
 }
 
 /** The tick says what is accepted, not that something was checked. */
@@ -599,7 +610,14 @@ function renderProposal(p) {
   $('#reason-all').hidden = !long;
   renderHeld([]);
   $('#proposal-login').hidden = p.edit && !p.addressChanged;
-  $('#p-password').value = '';
+}
+
+/** There is one password field: next to the proposal when that needs a password, otherwise in the form. */
+function placePassword() {
+  const asked = !!wiz.proposal && !$('#proposal-login').hidden;
+  const holder = asked ? $('#password-row-proposal') : $('#password-row-form');
+  if (F('password').parentElement !== holder) holder.append(F('password'));
+  F('password').hint = asked ? 'Only you type this. The agent never sees it.' : '';
 }
 
 // ------------------------------------------------------------------ one connection
@@ -644,6 +662,7 @@ function openWizard(existing, proposal) {
   wiz.proposal = proposal || null;
   wiz.schemas = [];
   renderProposal(wiz.proposal);
+  placePassword();
   $('#edit-title').textContent = proposal ? (proposal.edit ? 'Change ' + proposal.name + '?' : 'Add ' + proposal.name + '?') : existing ? existing.name : 'Add connection';
   $('#edit-sub').textContent = proposal ? (proposal.edit ? 'Your agent proposes this. ' : 'Your agent proposes this connection. ') + 'It is not saved yet.' : existing ? existing.description || '' : 'Read only unless you choose otherwise.';
   $('#delete-row').hidden = !existing || !!proposal;
@@ -688,7 +707,7 @@ function openWizard(existing, proposal) {
 
   const t = existing && !proposal && tested.get(existing.name);
   if (t && !t.running) {
-    if (t.kind !== 'ok') showResult(t);
+    if (t.kind !== 'ok') showResult({ ...t, detail: t.short }); // Test shows it in full.
     if (t.schemas) fillSchemas(t.schemas);
   }
   schemaHint();
@@ -702,7 +721,9 @@ const LIMITS = ['maxRows', 'queryTimeoutSeconds', 'maxAffectedRows'];
 /** Whether changes made outside this page wait for a decision: the server refuses to save until then. */
 const onHold = () => !!state.unconfirmed;
 const nonePicked = () => F('scope').value === 'some' && !selectedSchemas().length;
-const snapshot = () => ({ c: connectionFromForm(), s: JSON.stringify([F('storage').value, fval('password'), fval('envName')]) });
+/** Whether Save keeps a typed password: one from a command, a variable or the user's own file is never overwritten. */
+const storesPassword = () => F('storage').value === 'file';
+const snapshot = () => ({ c: connectionFromForm(), s: JSON.stringify([F('storage').value, storesPassword() ? fval('password') : '', fval('envName')]) });
 
 const CHANGE_NAMES = { name: 'name', description: 'description', host: 'host', port: 'port', type: 'database type', tunnel: 'tunnel command', user: 'user',
   database: 'default database', schemas: 'databases', access: 'access', requireReadOnlyGrants: 'account check', allowDrop: 'DROP and TRUNCATE', allowCall: 'stored procedures',
@@ -757,11 +778,15 @@ function updateForm() {
   }
   const wider = wiz.existing && !p ? changedKeys().filter(k => widens(k, wiz.start.c[k], c[k])).map(k => (k === 'access' ? accessWords(wiz.start.c) + ' → ' + accessWords(c) : CHANGE_NAMES[k] || k)) : [];
   const silent = c.access !== 'read-only' && !c.confirmChanges && (wiz.start.c.confirmChanges || wiz.start.c.access === 'read-only');
+  const note = $('#password-hint');
+  note.hidden = F('password').parentElement !== $('#password-row-form') || ('testOnly' in note.dataset && storesPassword());
+  const testOnly = !storesPassword() && F('storage').value !== 'none' && fval('password') ? ' The typed password is only used by Test.' : '';
   const warning = silent ? 'Changes will run without asking you.' : !nonePicked() && wiz.start.c.schemas.length && !c.schemas.length ? 'The agent will reach every database the account can see.'
     : wider.length ? 'Gives the agent more: ' + wider.join(', ') + '.' : '';
   if (onHold()) status('Decide on the changes made outside this page first.', true);
   else if (!wiz.failed) {
-    status(nonePicked() ? 'Pick at least one database.' : warning ? warning : p ? '' : !wiz.existing ? '' : changed.length ? 'Changed: ' + changed.join(', ') + '.' : 'No changes yet.');
+    status(nonePicked() ? 'Pick at least one database.' : warning ? warning : p ? '' : !wiz.existing ? '' : changed.length ? 'Changed: ' + changed.join(', ') + '.' : testOnly ? 'Nothing to save.' : 'No changes yet.');
+    if (testOnly) $('#edit-status').append(testOnly);
     $('#edit-status').className = warning && !nonePicked() ? 'warn-t' : '';
   }
   $('#save-btn').disabled = onHold() || (!!wiz.existing && !p && !changed.length);
@@ -800,7 +825,9 @@ function schemaHint() {
   $('#scope-title').textContent = 'The agent may use';
 }
 
-function invalid(input) {
+/** Shows a field of the form, opening what hides it, and moves to it. */
+function openAt(input) {
+  if (input.closest('#proposal-box')) { input.focus(); return; }
   for (let d = input.closest('details'); d; d = d.parentElement.closest('details')) d.open = true;
   $('#form').hidden = false;
   $('#proposal-details').hidden = true;
@@ -814,12 +841,12 @@ function validate() {
     if (input.disabled || input.hidden || input.closest('#form [hidden]')) continue;
     if (!input.checkValidity()) {
       wizardError((input.label || 'A field') + (String(input.value || '') ? ' is not valid.' : ' is missing.'));
-      invalid(input);
+      openAt(input);
       return false;
     }
   }
   const name = fval('name').trim();
-  const fail = (message, input) => { wizardError(message); invalid(input); return false; };
+  const fail = (message, input) => { wizardError(message); openAt(input); return false; };
   if (!NAME_RE.test(name)) return fail('Use letters, digits, - and _ for the name.', F('name'));
   if (name !== wiz.original && state.connections.some(c => c.name === name)) return fail('There is already a connection named ' + name + '.', F('name'));
   if (reachTunnel() && !fval('tunnel').includes('{port}')) return fail('Write {port} in the tunnel command where the local port goes.', F('tunnel'));
@@ -830,7 +857,6 @@ function validate() {
   const canMove = p && ['plain', 'file'].includes(p.kind) && !addressChanged();
   if (s.mode === 'file' && !s.password && !canMove) {
     const message = addressChanged() ? 'The server or user changed: type the password again.' : 'Type the password, or choose “No password” under Password storage.';
-    if (wiz.proposal && $('#form').hidden) { $('#proposal-login').hidden = false; wizardError('Type the password.'); $('#p-password').focus(); return false; }
     return fail(message, F('password'));
   }
   if (s.mode === 'env' && !/^[A-Za-z_][A-Za-z0-9_]*$/.test(s.envName)) return fail('Write the name of the environment variable, for example MYSQL_PASSWORD.', F('envName'));
@@ -870,6 +896,7 @@ async function testConnection() {
     return false;
   } finally {
     $('#test-btn').loading = false;
+    updateForm();
   }
 }
 
@@ -884,7 +911,6 @@ async function saveWizard() {
         wizardError('It did not connect, so it is not saved yet.');
         wiz.saveAnyway = true;
         setText(btn, 'Save anyway');
-        $('#main').scrollTop = 0;
       }
       return;
     }
@@ -915,7 +941,6 @@ async function saveWizard() {
 
 function closeWizard() {
   F('password').value = '';
-  $('#p-password').value = '';
   wiz.start = null;
   wiz.proposal = null;
   wiz.saveAnyway = false;
@@ -971,6 +996,7 @@ function refreshPasswordStep() {
   if (!keepChoice().hidden && F('storage').value === 'keep') F('storage').value = 'file';
   keepChoice().hidden = true;
   if (wiz.proposal && F('storage').value === 'env') F('storage').value = 'file';
+  delete $('#password-hint').dataset.testOnly;
   $('#password-hint').textContent = 'The server or user changed, so the saved password is not used for it. Enter the password.';
   updateStorageRows();
 }
@@ -997,11 +1023,12 @@ function setupStorage(existing) {
       $('#keep-detail').textContent = 'Currently: ' + passwordText(p) + '.';
       hint = p.kind === 'plain'
         ? 'Choose “On this computer” under Password storage to move it out of config.yaml; no need to type it again.'
-        : 'Type a password only to test, or to save a new one.';
+        : 'Only used by Test. To save a typed password, choose “On this computer” under Password storage.';
     }
   }
   F('storage').value = mode;
   $('#password-hint').textContent = hint;
+  $('#password-hint').toggleAttribute('data-test-only', hint.startsWith('Only used by Test'));
   updateStorageRows();
 }
 
@@ -1009,6 +1036,7 @@ function updateStorageRows() {
   const mode = F('storage').value;
   F('envName').hidden = mode !== 'env';
   F('password').disabled = mode === 'none';
+  setText($('#p-none'), mode === 'none' ? 'This account has a password' : 'This account has no password');
 }
 
 function updateAccessRows() {
@@ -1633,7 +1661,11 @@ function wire() {
   $('#add-btn').addEventListener('click', () => openWizard(null));
   $('#empty-editors-btn').addEventListener('click', () => leaveTo('editor'));
   $('#reason-all').addEventListener('click', () => { $('#proposal-reason').classList.remove('short'); $('#reason-all').hidden = true; });
-  $('#p-none').addEventListener('click', () => { F('storage').value = 'none'; updateStorageRows(); $('#proposal-login').hidden = true; updateForm(); });
+  $('#p-none').addEventListener('click', () => {
+    F('storage').value = F('storage').value === 'none' ? 'file' : 'none';
+    updateStorageRows();
+    updateForm();
+  });
   $('#empty-add-btn').addEventListener('click', () => openWizard(null));
   for (const e of ['input', 'wa-clear']) $('#filter').addEventListener(e, renderRows);
   $('#copy-command').addEventListener('click', async () => {
@@ -1653,13 +1685,17 @@ function wire() {
   $('#settings-undo').addEventListener('click', renderSettings);
 
   // One connection
+  // Password managers may fill a field with an event that does not leave the component, so nothing here would hear it.
+  for (const input of $$('#view-edit wa-input')) {
+    input.shadowRoot.addEventListener('input', ev => { if (!ev.composed) input.dispatchEvent(new InputEvent('input', { bubbles: true, composed: true })); });
+  }
   F('storage').addEventListener('change', updateStorageRows);
   F('access').addEventListener('change', updateAccessRows);
   F('reach').addEventListener('change', () => { updateTunnelRows(); refreshPasswordStep(); });
   F('type').addEventListener('change', () => { updateTypeRows(); schemaHint(); refreshPasswordStep(); });
   for (const n of ['host', 'port', 'user', 'tunnel']) F(n).addEventListener('change', refreshPasswordStep);
   // A result belongs to the address and login it was tested with.
-  for (const n of ['host', 'port', 'user', 'tunnel', 'type', 'reach', 'password', 'database']) for (const e of ['input', 'change']) F(n).addEventListener(e, ev => { if (ev.isTrusted !== false) $('#test-result').replaceChildren(); });
+  for (const n of ['host', 'port', 'user', 'tunnel', 'type', 'reach', 'password', 'database']) for (const e of ['input', 'change']) F(n).addEventListener(e, ev => { if (e === 'input' || ev.isTrusted) $('#test-result').replaceChildren(); });
   F('password').addEventListener('input', () => {
     // A new password typed while "keep" is selected would be ignored on save; move to secure storage.
     if (F('storage').value === 'keep' && fval('password') && wiz.existing && wiz.existing.password.kind === 'plain') {
@@ -1667,7 +1703,6 @@ function wire() {
       updateStorageRows();
     }
   });
-  $('#p-password').addEventListener('input', () => { F('password').value = $('#p-password').value; });
   for (const e of ['input', 'change']) $('#view-edit').addEventListener(e, () => { wiz.failed = false; wiz.saveAnyway = false; updateForm(); });
   $('#test-btn').addEventListener('click', testConnection);
   $('#save-btn').addEventListener('click', saveWizard);

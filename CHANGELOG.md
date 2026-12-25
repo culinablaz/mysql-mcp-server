@@ -3,6 +3,20 @@
 What changed for people who use the server. Versions before 1.0 may change the config format; when one
 does, it says so here.
 
+## Unreleased
+
+### Changed
+
+- Each setting in a connection your agent proposes has an **Edit** button, and **Test** tries the connection with
+  your edits before you save.
+- On every connection page, **Test** is at the bottom next to **Save**, and its result shows right above them.
+
+### Fixed
+
+- A password filled in by a password manager could be ignored: the field showed it, but the page still asked for it.
+- When a connection's password comes from a command, an environment variable or a file of your own, the page says that a
+  password you type is only used by **Test**. Before, **Save** dropped it without a word.
+
 ## 0.9.0 - 2026-12-23
 
 ### Added
