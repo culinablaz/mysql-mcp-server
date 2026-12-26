@@ -147,7 +147,7 @@ final class LiveConfig implements AutoCloseable {
         context.notices().notLoaded(update.failed().keySet());
         setup.proposalsEnabled(config.setup().agentProposals());
         setup.approvesInEditor(config.setup().approveInEditor());
-        setup.approvesInChat(config.setup().approveInChat(), false);
+        setup.approvesOnCard(config.setup().approveOnCard(), false);
         int toolChanges = applyTools(Tools.create(context));
         if (update.changed() || toolChanges > 0) {
             LOG.info("Config reloaded: {} connection(s){}{}", registry.all().size(),

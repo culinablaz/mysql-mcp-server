@@ -222,17 +222,22 @@ After you approve, the window stays and shows how it ended: done, or failed and 
 
 Where the question appears:
 
-1. In the setup window (the same pop-up as for agent proposals). It opens by itself, shows the rows
-   that change, and is the only answer the server can be sure came from you, since the agent never
-   gets its link.
-2. In your editor's own dialog, through MCP elicitation, when no browser can open and the editor says
+1. On a card in the chat, in editors that are known to keep the card's button from the agent. So far
+   that is VS Code 1.117 or later, in its Local chat ([why only there](#the-card-in-the-chat)).
+2. Everywhere else, in the setup window (the same pop-up as for agent proposals). It opens by itself,
+   shows the rows that change, and is the only answer the server can be sure came from you, since the
+   agent never gets its link.
+3. In your editor's own dialog, through MCP elicitation, when no browser can open and the editor says
    it can show one (Claude Code, Cursor, VS Code with Copilot, Copilot CLI and Codex 0.129 or later
    do). An answer that comes within a second, sooner than anyone could read the question, does not
    count.
-3. Otherwise nowhere, and the change is refused. Nothing runs without an answer.
+4. Otherwise nowhere, and the change is refused. Nothing runs without an answer.
 
-If you would rather answer where you are working, set `setup.approveIn: editor` (on the setup page,
-turn on *Ask me in my editor first* under Settings). The editor's dialog then asks first. It asks "Run this UPDATE
+To always be asked in the window, set `setup.approveIn: window` (on the setup page, choose *Always this
+window* under Settings, *Where to ask me*).
+
+To be asked in your editor's dialog, set `setup.approveIn: editor` (on the setup page, choose *My
+editor's dialog*). The dialog then asks first. It asks "Run this UPDATE
 on connection 'shop'?" and says how many rows a trial run (rolled back) changed, then shows the
 statement and the rows. Accept (Submit in Cursor) runs the change; Decline or Cancel stops it. Each
 editor shows the question in its own way: Cursor runs it together into one paragraph, and Claude Code
@@ -248,19 +253,34 @@ given:
 
 The editor's dialog is not proof that you answered: an editor can be set to answer its own dialogs
 after a pause (a Claude Code hook can), and the server cannot tell that from you. That is why the
-window is the default, why an edit to the config file made outside the setup page cannot move
-approvals to the editor until you confirm it there, and why an agent proposal cannot set it. The same goes for the card.
+dialog is not the default, why an edit to the config file made outside the setup page cannot move
+approvals from the window to the card or the dialog until you confirm it there, and why an agent
+proposal cannot set it.
 
-**Experimental: a card in the chat.** With `setup.approveIn: chat`, an editor that supports
-[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) shows the question as a card in the
-conversation, with the rows, the statement and the buttons. If no card appears within 10 seconds, or the
-editor does not support MCP Apps, the setup window asks as usual. Slow queries always ask in the window.
-Restart the editor after you turn it on. Use it only where a wrongly approved change does no harm:
+### The card in the chat
 
-- The click reaches the server through the editor, the same way as the agent's own calls, so the server
-  cannot tell them apart. It relies on the agent having no access to the card's tool.
-- The server marks that tool as being for the card only and leaves it out of the tool list. An agent whose
-  editor lets it call tools it was not offered could still approve its own change.
+The card uses [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) and shows the rows, the
+statement and the buttons in the conversation. If it does not appear within 10 seconds, the setup window
+asks. Slow queries always ask in the window.
+
+Your click reaches the server through the editor, the same way as the agent's own calls, so the server
+cannot tell them apart. The card is only as safe as the editor is at keeping its tool from the agent:
+
+- **VS Code's Local chat** hides that tool from the agent and refuses the agent's calls to it. We tried
+  it with an agent that tells a helper agent to approve its change.
+- **VS Code's Copilot chat** says it is another program and does not say it can show cards, so the
+  window asks.
+- **Cursor** can show cards, but its agent is
+  [reported to see such tools](https://forum.cursor.com/t/mcp-apps-tools-with-meta-ui-visibility-app-still-exposed-to-the-agent/177395),
+  so the window asks.
+- **Every other editor** asks in the window, and is not told that the card exists.
+
+The server goes by the name and version the editor gives when it connects. The agent cannot change what a
+running editor says, but a program that starts its own copy of the server can claim to be VS Code. An agent
+that may run any command on your computer without asking could do that. `approveIn: window` turns the card off,
+though such an agent can get around the window too.
+
+### After you answer
 
 The agent never gets the window's link and cannot answer the editor's dialog, so it cannot approve
 its own change. It gets your answer and message. A change waits up to 5 minutes, and one change waits

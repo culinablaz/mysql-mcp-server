@@ -62,7 +62,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
     private volatile boolean approvesInEditor;
     private final ApprovalCard card = new ApprovalCard();
     private volatile boolean cardOffered;
-    private volatile boolean approvesInChat;
+    private volatile boolean approvesOnCard;
     private UiServer server;
     private long lastOpenNanos;
 
@@ -110,21 +110,21 @@ public final class SetupService implements SetupHost, AutoCloseable {
     }
 
     /**
-     * Follows {@code setup.approveIn: chat}. It cannot come on while the server runs: the client reads the card,
+     * Follows {@code setup.approveIn: auto}. It cannot come on while the server runs: the client reads the card,
      * and that there is one, when it connects.
      */
-    public void approvesInChat(boolean inChat, boolean starting) {
+    public void approvesOnCard(boolean onCard, boolean starting) {
         if (starting) {
-            cardOffered = inChat;
-        } else if (inChat && !cardOffered) {
-            LOG.info("setup.approveIn: chat applies once the editor restarts this server; until then the window asks.");
+            cardOffered = onCard;
+        } else if (onCard && !cardOffered) {
+            LOG.info("setup.approveIn: auto applies once the editor restarts this server; until then the window asks.");
         }
-        approvesInChat = inChat && cardOffered;
+        approvesOnCard = onCard && cardOffered;
     }
 
     @Override
     public ApprovalCard card() {
-        return approvesInChat ? card : null;
+        return approvesOnCard ? card : null;
     }
 
     @Override

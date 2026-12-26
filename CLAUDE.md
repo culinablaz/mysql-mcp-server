@@ -74,7 +74,7 @@ a deleted path.
 | `db` | Connection registry, HikariCP pools, tunnels, error scrubbing |
 | `exec` | Query executor (transaction wrappers, limits), value formatting, write previews |
 | `tools` | One class per MCP tool, with its schemas |
-| `approval` | What the agent may ask of the user, shared by `tools`, `mcp` and `ui` so that `ui` never depends on `tools`: `SetupHost` (the setup page as the agent reaches it), `ChangeDetails` (what the approval window says about a change), `PrivacyReview`, `InvalidArgumentException` |
+| `approval` | What the agent may ask of the user, shared by `tools`, `mcp` and `ui` so that `ui` never depends on `tools`: `SetupHost` (the setup page as the agent reaches it), `ChangeDetails` (what the approval window says about a change), `ApprovalCard` (the question in the chat) and `CardEditors` (which editors get it), `PrivacyReview`, `InvalidArgumentException` |
 | `audit` | JSON-lines audit writer |
 | `mcp` | SDK wiring for the 2025-11-25 stdio server |
 | `ui` | Setup page (`setup`, or no command in a terminal, or inside the MCP server via `SetupService`): loopback-only HTTP server, config editing, test connection, agent proposals. The page uses Web Awesome components, Font Awesome icons and the IBM Plex fonts vendored under `src/main/resources/ui/wa`, `ui/icons` and `ui/fonts`; regenerate them with `scripts/vendor-webawesome.mjs`, never load them from a CDN |
@@ -148,7 +148,7 @@ binds it as a `ServerDialect`, with the flags its quirk table sets for that vers
   come back as a proposal the user approves.
 - **Tunnel output never reaches the agent.** It can name hosts and pods: it goes to the log and the setup page only.
 - **A change that waits for approval never runs unseen.** With `confirmChanges`, nothing runs without the user's
-  answer (the editor's dialog through MCP elicitation, the setup window whenever the editor gives no answer a
+  answer (the card in the chat for `CardEditors` only, the editor's dialog through MCP elicitation, the setup window whenever the editor gives no answer a
   person could have given, else refuse; `UserApprovalTest`). Do not count an editor's answer that comes within
   `UserApproval.TOO_FAST`. A change the agent stopped waiting for (cancelled call,
   timeout) is withdrawn and cannot be approved late, and an approved write rolls back if its row count differs from

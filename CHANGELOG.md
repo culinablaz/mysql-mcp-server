@@ -7,8 +7,9 @@ does, it says so here.
 
 ### Added
 
-- Experimental: with `setup.approveIn: chat`, editors that support MCP Apps ask for your approval on a card in the
-  chat. The setup window stays the default, and asks whenever no card appears.
+- In VS Code's Local chat, changes now ask for your approval on a card in the conversation. Every other editor, and
+  VS Code's Copilot chat, keeps asking in the setup window. To always use the window, set `setup.approveIn: window`
+  or choose it under **Settings**, **Where to ask me**.
 
 ### Changed
 

@@ -312,12 +312,14 @@ class ConfigLoaderTest {
         }
         assertThat(loader.parse("setup: {agentProposals: false}", Path.of("c")).setup().agentProposals()).isFalse();
         assertThat(ServerConfig.empty(Path.of("c")).setup().agentProposals()).isTrue();
-        assertThat(ServerConfig.empty(Path.of("c")).setup().approveInEditor()).as("the window by default").isFalse();
+        assertThat(ServerConfig.empty(Path.of("c")).setup().approveOnCard()).as("the default").isTrue();
         assertThat(loader.parse("setup: {agentProposals: false}", Path.of("c")).setup().approveInEditor()).isFalse();
         assertThat(loader.parse("setup: {approveIn: editor}", Path.of("c")).setup().approveInEditor()).isTrue();
         assertThat(loader.parse("setup: {approveIn: window}", Path.of("c")).setup().approveInEditor()).isFalse();
-        assertThat(loader.parse("setup: {approveIn: chat}", Path.of("c")).setup().approveInChat()).isTrue();
-        assertThat(loader.parse("setup: {approveIn: chat}", Path.of("c")).setup().approveInEditor()).isFalse();
+        assertThat(loader.parse("setup: {approveIn: window}", Path.of("c")).setup().approveOnCard()).isFalse();
+        assertThat(loader.parse("setup: {approveIn: editor}", Path.of("c")).setup().approveOnCard()).isFalse();
+        assertThat(loader.parse("setup: {approveIn: auto}", Path.of("c")).setup().approveOnCard()).isTrue();
+        assertThat(loader.parse("setup: {approveIn: auto}", Path.of("c")).setup().approveInEditor()).isFalse();
     }
 
     @Test

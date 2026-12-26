@@ -12,8 +12,8 @@ import io.github.culinablaz.safersqlmcp.approval.InvalidArgumentException;
 
 /**
  * {@code approval_card}: how the {@link ApprovalCard} in the chat fetches its question and sends the user's
- * answer. It is marked for the card only, and left out of the tool list for editors that ignore the mark: an agent
- * that can call it can approve its own changes.
+ * answer. It is marked for the card only, and works only in {@link io.github.culinablaz.safersqlmcp.approval.CardEditors},
+ * which keep it from the agent: an agent that can call it can approve its own changes.
  */
 public final class ApprovalCardTool extends AbstractTool {
 

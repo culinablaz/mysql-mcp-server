@@ -20,6 +20,7 @@ import org.slf4j.LoggerFactory;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.culinablaz.safersqlmcp.approval.ApprovalCard;
+import io.github.culinablaz.safersqlmcp.approval.CardEditors;
 import io.github.culinablaz.safersqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.safersqlmcp.audit.AuditEvent;
 import io.github.culinablaz.safersqlmcp.db.ConnectionUnavailableException;
@@ -179,10 +180,12 @@ public abstract class AbstractTool {
             return progressToken == null ? null : String.valueOf(progressToken);
         }
 
-        /** Whether the client says it draws MCP Apps views, which the approval card is. */
+        /** Whether the client is an editor that gets the approval card. */
         boolean showsCards() {
             McpSchema.ClientCapabilities caps = exchange == null ? null : exchange.getClientCapabilities();
-            return caps != null && caps.extensions() != null && caps.extensions().containsKey(ApprovalCard.EXTENSION);
+            McpSchema.Implementation client = exchange == null ? null : exchange.getClientInfo();
+            return caps != null && client != null && CardEditors.include(client.name(), client.version(),
+                    caps.extensions() != null && caps.extensions().containsKey(ApprovalCard.EXTENSION));
         }
 
         /**

@@ -13,7 +13,7 @@ import java.util.concurrent.TimeoutException;
 
 /**
  * The approval card: the question about a change as an MCP Apps view, drawn by the editor inside the chat
- * ({@code setup.approveIn: chat}, a prototype).
+ * ({@code setup.approveIn: auto}, the default) by the {@link CardEditors}.
  *
  * <p>The card is the HTML of {@link #URI}, which {@code execute_write} and {@code execute_ddl} name in their
  * definition. While such a call waits, the card fetches its question ({@link #show}) and sends the answer
@@ -21,10 +21,9 @@ import java.util.concurrent.TimeoutException;
  *
  * <p>Those calls come from the editor, exactly like the agent's own. Nothing in them says who made them, so
  * <b>an answer proves that a person clicked only as far as {@link #TOOL} is out of the agent's reach</b>. The MCP
- * Apps specification has editors hide it ({@code visibility: ["app"]}), but some do not, so the server also leaves
- * it out of its tool list. An editor whose agent can call tools it was not offered still gets around that, and the
- * server cannot tell. A secret in the card would not help: whoever may call the tool, or read the HTML, gets it
- * too. The setup window has no such gap.
+ * Apps specification has editors hide it ({@code visibility: ["app"]}), but some do not and the server cannot tell,
+ * so only the {@link CardEditors} get the card. A secret in the card would not help: whoever may call the tool, or read
+ * the HTML, gets it too.
  */
 public final class ApprovalCard {
 

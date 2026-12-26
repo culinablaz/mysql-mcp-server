@@ -58,13 +58,15 @@ public final class McpServerFactory {
      * Builds and starts a stdio server. {@code out} must be the process's real stdout: the
      * transport writes JSON-RPC there and nothing else may.
      *
-     * @param card whether changes ask in the chat first, which takes the {@link ApprovalCard}'s HTML
+     * @param card whether changes may ask in the chat first, which takes the {@link ApprovalCard}'s HTML
      */
     public static McpSyncServer stdio(InputStream in, OutputStream out, List<AbstractTool> tools, boolean card,
             String version) {
         McpJsonMapper mapper = jsonMapper();
-        StdioServerTransportProvider transport = new StdioServerTransportProvider(mapper, in,
-                card ? new UnlistedTool(out, ApprovalCard.TOOL) : out);
+        CardForClient client = new CardForClient();
+        StdioServerTransportProvider transport = card
+                ? new StdioServerTransportProvider(mapper, client.watch(in), client.filter(out))
+                : new StdioServerTransportProvider(mapper, in, out);
         return McpServer.sync(transport)
                 .serverInfo(McpSchema.Implementation.builder(SERVER_NAME, version).title("Safer SQL MCP").build())
                 .instructions(INSTRUCTIONS)

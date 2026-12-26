@@ -32,8 +32,9 @@ import io.github.culinablaz.safersqlmcp.sql.SqlRejectedException;
  * Asks the user to approve a change on a connection with {@code confirmChanges}: in the setup page
  * first, and in the editor's own dialog (an MCP form elicitation) when the page cannot open; failing
  * both, the change is refused. With {@code setup.approveIn: editor} the editor's dialog comes first,
- * and the page whenever the editor gives no answer a person could have given. With {@code approveIn: chat} the
- * {@link ApprovalCard} comes first, and the page when the editor does not draw it.
+ * and the page whenever the editor gives no answer a person could have given. In an editor of
+ * {@link io.github.culinablaz.safersqlmcp.approval.CardEditors} the {@link ApprovalCard} in the chat comes first, unless
+ * {@code approveIn} says otherwise, and the page when the editor does not draw it.
  *
  * <p>An editor can say it shows dialogs and then answer them itself (a run nobody watches, an approval
  * policy that declines, a hook), or show nothing at all. The server cannot see which, so it goes by

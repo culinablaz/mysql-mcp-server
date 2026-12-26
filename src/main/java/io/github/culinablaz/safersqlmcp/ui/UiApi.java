@@ -138,7 +138,7 @@ final class UiApi {
         out.put("client", client.describe());
         out.put("agentProposals", !Boolean.FALSE.equals(doc.section("setup").get("agentProposals")));
         Object approveIn = doc.section("setup").get(ConfigKeys.APPROVE_IN);
-        out.put("approveIn", approveIn == null ? SetupConfig.WINDOW : approveIn);
+        out.put("approveIn", approveIn == null ? SetupConfig.AUTO : approveIn);
         Proposals.Pending p = proposals == null ? null : proposals.current();
         if (p != null) {
             Map<String, Object> proposal = new LinkedHashMap<>();
@@ -574,12 +574,12 @@ final class UiApi {
             }
             if (body.containsKey(ConfigKeys.APPROVE_IN)) {
                 Object where = body.get(ConfigKeys.APPROVE_IN);
-                if (SetupConfig.EDITOR.equals(where) || SetupConfig.CHAT.equals(where)) {
+                if (SetupConfig.EDITOR.equals(where) || SetupConfig.WINDOW.equals(where)) {
                     setup.put(ConfigKeys.APPROVE_IN, where);
-                } else if (where == null || SetupConfig.WINDOW.equals(where)) {
+                } else if (where == null || SetupConfig.AUTO.equals(where)) {
                     setup.remove(ConfigKeys.APPROVE_IN);
                 } else {
-                    throw new ApiException(400, "approveIn must be window, editor or chat.");
+                    throw new ApiException(400, "approveIn must be auto, window or editor.");
                 }
             }
             if (setup.isEmpty()) {

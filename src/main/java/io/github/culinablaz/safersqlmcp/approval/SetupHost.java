@@ -117,7 +117,7 @@ public interface SetupHost {
         return false;
     }
 
-    /** The card in the chat that asks first ({@code setup.approveIn: chat}), or {@code null} when it does not. */
+    /** The card in the chat that asks first ({@code setup.approveIn: auto}) in the {@link CardEditors}, or {@code null} when it does not. */
     default ApprovalCard card() {
         return null;
     }
