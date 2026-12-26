@@ -1,0 +1,225 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Approve a database change</title>
+<style>
+/* Same idea as the setup page: a dashed line is something held, a solid line is something real. */
+:root { --paper: #fff; --ink: #14272c; --quiet: #51646a; --line: #dbe2e0; --petrol: #0b5966; --petrol-hover: #08464f; --on-petrol: #fff; --petrol-soft: #e2eeef;
+  --red: #a02820; --red-hover: #821e17; --on-red: #fff; --red-soft: #fbeae7; --green: #1b6440; color-scheme: light; }
+:root.dark { --paper: #182326; --ink: #e4ecec; --quiet: #9db0b4; --line: #2b3a3e; --petrol: #6cc7d2; --petrol-hover: #8ad6df; --on-petrol: #0b2227; --petrol-soft: #1b3439;
+  --red: #f49d92; --red-hover: #f8b5ac; --on-red: #2b0f0b; --red-soft: #3a1f1b; --green: #86d2a6; color-scheme: dark; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; padding: 2px; background: transparent; color: var(--ink); font: 14px/1.5 var(--font-sans, system-ui, sans-serif); font-variant-numeric: tabular-nums; }
+.card { background: var(--paper); border: 1px dashed var(--petrol); border-radius: 8px; overflow: hidden; }
+.card.danger { border-color: var(--red); }
+.card.over { border: 1px solid var(--line); }
+header, .part, footer { padding: 12px 16px; }
+h1 { margin: 0; font-size: 17px; line-height: 1.35; font-weight: 600; overflow-wrap: anywhere; }
+h1 em { font-style: normal; color: var(--petrol); }
+p { margin: 0; }
+.state { color: var(--quiet); font-size: 13px; }
+.part { border-top: 1px solid var(--line); }
+.warn { background: var(--red-soft); color: var(--red); font-weight: 600; }
+.scroll { overflow: auto; max-height: 260px; }
+table { border-collapse: collapse; font: 13px/1.5 var(--font-mono, ui-monospace, monospace); }
+th { text-align: left; font-weight: 400; color: var(--quiet); }
+th, td { padding: 3px 20px 3px 0; white-space: nowrap; vertical-align: top; max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+tbody td { border-top: 1px solid var(--line); }
+del { color: var(--red); } ins { color: var(--green); font-weight: 600; text-decoration: none; }
+pre { margin: 0; font: 13px/1.5 var(--font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
+footer { border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+#left { flex: 1; min-width: 110px; color: var(--quiet); font-size: 13px; }
+button { font: inherit; font-weight: 500; padding: 7px 14px; border-radius: 6px; border: 1px solid var(--line); background: none; color: var(--ink); cursor: pointer; }
+button.go { background: var(--petrol); border-color: var(--petrol); color: var(--on-petrol); }
+button.go:hover { background: var(--petrol-hover); }
+.danger button.go { background: var(--red); border-color: var(--red); color: var(--on-red); }
+.danger button.go:hover { background: var(--red-hover); }
+button:disabled { opacity: .55; cursor: default; }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--petrol); outline-offset: 2px; }
+@media (max-width: 420px) {
+  header, .part, footer { padding: 10px 12px; }
+  h1 { font-size: 15px; }
+  #left { order: -2; flex-basis: 100%; }
+  #approve { order: -1; flex-basis: 100%; }
+  #reject, #add-note { flex: 1; padding: 7px 6px; white-space: nowrap; }
+}
+#note { flex-basis: 100%; font: inherit; padding: 7px 10px; border-radius: 6px; border: 1px solid var(--line); background: none; color: inherit; }
+</style>
+</head>
+<body>
+<main class="card over" id="card">
+  <header><h1 id="title">Checking the change…</h1><p class="state" id="state" role="status">Nothing has changed yet.</p></header>
+  <div id="ask" hidden>
+    <p class="part warn" id="warning"></p>
+    <div class="part scroll" id="rows"></div>
+    <div class="part"><pre id="sql"></pre></div>
+    <footer>
+      <span id="left"></span>
+      <button id="add-note" type="button">Add a note</button>
+      <button id="reject" type="button">Don’t run it</button>
+      <button id="approve" type="button" class="go"></button>
+      <input id="note" maxlength="500" placeholder="Message to the agent" aria-label="Message to the agent" hidden>
+    </footer>
+  </div>
+</main>
+<script>
+'use strict';
+// An MCP Apps view (specification 2026-01-26), without its SDK. Everything from the database or the agent goes in as
+// textContent only: a value that became markup here could press the button itself.
+const $ = id => document.getElementById(id);
+const waiting = new Map();
+let nextId = 1, question = null, over = false, armed = false, deadline = 0;
+
+const post = message => parent.postMessage({ jsonrpc: '2.0', ...message }, '*');
+const request = (method, params) => new Promise((resolve, reject) => {
+  const id = nextId++;
+  waiting.set(id, { resolve, reject });
+  post({ id, method, params });
+});
+
+async function tool(args) {
+  const r = await request('tools/call', { name: 'approval_card', arguments: args });
+  const text = ((r.content || []).find(c => c.type === 'text') || {}).text || '';
+  if (r.isError) throw new Error(text);
+  return JSON.parse(text);
+}
+
+const count = (n, word) => n.toLocaleString('en') + ' ' + word + (n === 1 ? '' : 's');
+const el = (tag, text) => Object.assign(document.createElement(tag), text === undefined ? {} : { textContent: text });
+const cell = v => (v === null || v === undefined ? 'NULL' : typeof v === 'object' ? JSON.stringify(v) : String(v));
+
+function words(q) {
+  const table = (q.tables || []).map(t => t.split('.').pop()).join(', ');
+  if (q.affectedRows < 0) return { what: q.summary || 'Run ' + q.statementType, button: q.button || 'Run it', state: 'Schema changes have no trial run. Nothing has changed yet.' };
+  const n = count(q.affectedRows, 'row'), tried = 'Tried once and rolled back. Nothing has changed yet.';
+  const verb = { insert: ['Add', 'to'], update: ['Change', 'in'], delete: ['Delete', 'from'] }[q.verb];
+  if (verb) return { what: verb[0] + ' ' + n + ' ' + verb[1] + ' ' + table, button: verb[0] + ' ' + n, state: tried };
+  return { what: 'Run ' + q.statementType + (table ? ' on ' + table : '') + ' (' + n + ' counted)', button: 'Run it', state: tried };
+}
+
+function rowsTable(p) {
+  const table = el('table'), head = table.createTHead().insertRow(), body = table.createTBody();
+  for (const c of p.columns) head.append(el('th', c));
+  for (const r of p.rows) {
+    const line = body.insertRow();
+    p.columns.forEach((_, i) => {
+      const td = line.insertCell(), was = r.before && cell(r.before[i]), is = r.after && cell(r.after[i]);
+      if (r.before && r.after && was !== is) td.append(el('del', was), ' → ', el('ins', is));
+      else td.append(r.before && r.after ? was : r.after ? el('ins', is) : el('del', was));
+    });
+  }
+  return table;
+}
+
+function render(q) {
+  question = q;
+  const w = words(q), danger = q.verb === 'delete' || /cannot be undone/.test(q.warning || '');
+  $('card').className = 'card' + (danger ? ' danger' : '');
+  $('title').replaceChildren(w.what + ' on ', el('em', q.connection));
+  $('state').textContent = w.state;
+  $('warning').textContent = q.warning || '';
+  $('warning').hidden = !q.warning;
+  const p = q.preview, shown = p && p.rows.length;
+  $('rows').hidden = !p || (!shown && !p.note);
+  $('rows').replaceChildren(...(shown ? [rowsTable(p)] : []), ...(p && p.notShown > 0 ? [el('p', 'and ' + count(p.notShown, 'more row'))] : []),
+    ...(p && p.note ? [el('p', p.note)] : []));
+  $('sql').textContent = q.sql;
+  $('approve').textContent = w.button;
+  $('ask').hidden = false;
+  deadline = Date.now() + q.secondsLeft * 1000;
+  tick();
+  // The card can push itself under a click meant for something else, so the buttons wait a moment.
+  arm(false);
+  setTimeout(() => arm(true), 1200);
+}
+
+function arm(on) {
+  armed = on && !over;
+  $('approve').disabled = $('reject').disabled = !armed;
+}
+
+function tick() {
+  if (over || !question) return;
+  const s = Math.max(0, Math.round((deadline - Date.now()) / 1000));
+  $('left').textContent = Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0') + ' left to answer';
+}
+
+function end(title, state) {
+  over = true;
+  $('card').className = 'card over';
+  $('ask').hidden = true;
+  if (title) $('title').textContent = title;
+  $('state').textContent = state || '';
+}
+
+async function answer(op) {
+  if (!armed) return;
+  arm(false);
+  try {
+    await tool({ op, id: question.id, note: $('note').value });
+    if (!over) $('state').textContent = op === 'approve' ? 'Approved. Running it…' : 'Not run. Nothing has changed.';
+  } catch (e) {
+    $('state').textContent = e.message;
+    arm(true);
+  }
+}
+
+async function look(args) {
+  let misses = 0, why = '';
+  while (!over && !question && misses < 3) {
+    try {
+      const q = await tool({ op: 'show', connection: args.connection, sql: args.sql });
+      if (q.id && !over) return render(q);
+    } catch (e) {
+      misses++;
+      why = e.message;
+    }
+  }
+  if (misses >= 3 && !over) $('state').textContent = 'This editor did not let the card ask (' + why + '). Answer in the setup window.';
+}
+
+/** The tool call is over: say how. This is also all that a card in an old chat has to go by. */
+function result(r) {
+  const text = (r.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
+  let d = null;
+  try { d = JSON.parse(text.slice(text.indexOf('{'))); } catch (e) { /* an error is plain text */ }
+  if (r.isError || !d) return end('It did not run', text.slice(0, 400));
+  if (d.dryRun) return end('Trial run only', count(d.affectedRows || 0, 'row') + ' would change. It was rolled back.');
+  if (d.committed || d.success || d.approval === 'approved') return end((d.rolledBack ? 'Rolled back' : 'Done') + (question ? ': ' + words(question).what : ''),
+    d.message || (typeof d.affectedRows === 'number' && d.affectedRows >= 0 ? count(d.affectedRows, 'row') + ' changed.' : 'The change was run.'));
+  if (!d.approval && d.affectedRows === 0) return end('It would change no rows', 'So nothing was run.');
+  end((d.approval === 'rejected' ? 'You said no' : 'It did not run') + (question ? ': ' + words(question).what : ''), 'Nothing was changed.');
+}
+
+function context(c) {
+  if (c && c.theme) document.documentElement.classList.toggle('dark', c.theme === 'dark');
+}
+
+window.addEventListener('message', event => {
+  const m = event.data;
+  if (event.source !== parent || !m || m.jsonrpc !== '2.0') return;
+  if (m.id !== undefined && !m.method) {
+    const w = waiting.get(m.id);
+    waiting.delete(m.id);
+    if (w) m.error ? w.reject(new Error(m.error.message || 'The editor refused.')) : w.resolve(m.result);
+  } else if (m.method === 'ui/notifications/tool-input') look(m.params.arguments || {});
+  else if (m.method === 'ui/notifications/tool-result') result(m.params);
+  else if (m.method === 'ui/notifications/tool-cancelled') end('Stopped', 'The agent stopped waiting. Nothing was changed.');
+  else if (m.method === 'ui/notifications/host-context-changed') context(m.params);
+  else if (m.id !== undefined) post({ id: m.id, result: {} }); // ping, ui/resource-teardown
+});
+
+$('approve').addEventListener('click', () => answer('approve'));
+$('reject').addEventListener('click', () => answer('reject'));
+$('add-note').addEventListener('click', () => { $('note').hidden = false; $('add-note').hidden = true; $('note').focus(); });
+setInterval(tick, 1000);
+new ResizeObserver(() => post({ method: 'ui/notifications/size-changed',
+  params: { width: document.documentElement.scrollWidth, height: Math.ceil(document.body.getBoundingClientRect().height) } })).observe(document.body);
+
+request('ui/initialize', { protocolVersion: '2026-01-26', appInfo: { name: 'safer-sql-mcp-approval', version: '1' }, appCapabilities: {} })
+  .then(r => { context(r.hostContext); post({ method: 'ui/notifications/initialized', params: {} }); });
+</script>
+</body>
+</html>

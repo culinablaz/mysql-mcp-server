@@ -261,9 +261,9 @@
       <div class="secs" id="settings-form">
         <section class="grp"><h2>Agent</h2><div>
           <div class="set-row"><div><strong>Let the agent propose connections</strong><p>It fills in the form and you decide. It never sees passwords.</p></div><wa-switch id="s-agentProposals"><span class="visually-hidden">Let the agent propose connections</span></wa-switch></div>
-          <div class="set-row"><div><strong>Ask me in my editor first</strong><p>Approvals normally open this window, which shows the rows and proves that you answered.</p>
-            <details class="why"><summary>What changes when this is on</summary><p>Claude Code, Cursor, VS Code, Codex and Copilot CLI show the request in their own way, and an editor can be set to answer by itself, for example with hooks or an autopilot mode. This window still opens when the editor cannot ask, answers within a second, or stays silent for 30 seconds.</p></details></div>
-            <wa-switch id="s-approveInEditor"><span class="visually-hidden">Ask me in my editor first</span></wa-switch></div>
+          <div class="set-row"><div><strong>Where to ask me</strong><p>When your agent wants to change something, and you answer yes or no.</p>
+            <details class="why"><summary>What the choices mean</summary><p>Automatic shows a card in the chat where the editor keeps it out of the agent’s reach (VS Code’s Local chat), and this window everywhere else. My editor’s dialog also covers Claude Code, Cursor, Codex and Copilot CLI, but an editor can be set to answer that by itself, for example with hooks or an autopilot mode. This window still opens when the editor does not ask.</p></details></div>
+            <wa-select id="s-approveIn" size="s" aria-label="Where to ask me" value="auto"><wa-option value="auto">Automatic</wa-option><wa-option value="window">Always this window</wa-option><wa-option value="editor">My editor’s dialog</wa-option></wa-select></div>
         </div></section>
         <section class="grp"><h2>Limits</h2><div class="nums" id="s-limits"></div></section>
         <section class="grp"><h2>Audit log</h2><div>

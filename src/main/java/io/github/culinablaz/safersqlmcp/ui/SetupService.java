@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.github.culinablaz.safersqlmcp.approval.ApprovalCard;
 import io.github.culinablaz.safersqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.safersqlmcp.approval.InvalidArgumentException;
 import io.github.culinablaz.safersqlmcp.approval.PrivacyReview;
@@ -59,6 +60,9 @@ public final class SetupService implements SetupHost, AutoCloseable {
     private volatile Supplier<Map<String, String>> listener = Map::of;
     private volatile boolean proposalsEnabled;
     private volatile boolean approvesInEditor;
+    private final ApprovalCard card = new ApprovalCard();
+    private volatile boolean cardOffered;
+    private volatile boolean approvesOnCard;
     private UiServer server;
     private long lastOpenNanos;
 
@@ -103,6 +107,24 @@ public final class SetupService implements SetupHost, AutoCloseable {
     /** Follows {@code setup.approveIn} in the current config, as the config guard let it through. */
     public void approvesInEditor(boolean inEditor) {
         this.approvesInEditor = inEditor;
+    }
+
+    /**
+     * Follows {@code setup.approveIn: auto}. It cannot come on while the server runs: the client reads the card,
+     * and that there is one, when it connects.
+     */
+    public void approvesOnCard(boolean onCard, boolean starting) {
+        if (starting) {
+            cardOffered = onCard;
+        } else if (onCard && !cardOffered) {
+            LOG.info("setup.approveIn: auto applies once the editor restarts this server; until then the window asks.");
+        }
+        approvesOnCard = onCard && cardOffered;
+    }
+
+    @Override
+    public ApprovalCard card() {
+        return approvesOnCard ? card : null;
     }
 
     @Override
@@ -250,6 +272,7 @@ public final class SetupService implements SetupHost, AutoCloseable {
                     p.change().statementType(), p.change().connection());
         }
         changes.withdraw(callKey);
+        card.withdraw(callKey);
     }
 
     @Override

@@ -93,7 +93,7 @@ class ConfigGuardTest {
         ServerConfig window = parse(BASE);
         ServerConfig named = parse("setup:\n  approveIn: window\n" + BASE);
 
-        assertThat(window.setup().approveInEditor()).as("the window by default").isFalse();
+        assertThat(window.setup().approveInEditor()).as("not the dialog by default").isFalse();
         assertThat(ConfigGuard.check(editor, null, null).config().setup().approveInEditor()).as("a first start").isTrue();
         for (ServerConfig from : new ServerConfig[] {window, named}) {
             ConfigGuard.Result result = ConfigGuard.check(editor, from, null);
@@ -103,6 +103,21 @@ class ConfigGuardTest {
         assertThat(ConfigGuard.check(editor, window, editor).waiting()).as("confirmed before").isEmpty();
         assertThat(ConfigGuard.check(window, editor, editor).waiting()).isEmpty();
         assertThat(ConfigGuard.check(window, editor, editor).config().setup().approveInEditor()).isFalse();
+    }
+
+    @Test
+    void theCardNeedsTheUsersConfirmationOnlyWhereTheyChoseTheWindow() throws Exception {
+        ServerConfig window = parse("setup:\n  approveIn: window\n" + BASE);
+        ServerConfig editor = parse("setup:\n  approveIn: editor\n" + BASE);
+
+        for (ServerConfig auto : new ServerConfig[] {parse(BASE), parse("setup:\n  approveIn: auto\n" + BASE)}) {
+            ConfigGuard.Result result = ConfigGuard.check(auto, window, null);
+            assertThat(result.waiting()).containsExactly("approvals: asked in the chat first");
+            assertThat(result.config().setup().approveOnCard()).isFalse();
+            assertThat(ConfigGuard.check(auto, auto, null).waiting()).isEmpty();
+            assertThat(ConfigGuard.check(auto, editor, null).waiting()).as("stricter than the dialog").isEmpty();
+            assertThat(ConfigGuard.check(window, auto, null).waiting()).isEmpty();
+        }
     }
 
     @Test

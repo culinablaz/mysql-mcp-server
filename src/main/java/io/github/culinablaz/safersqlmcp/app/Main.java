@@ -185,13 +185,15 @@ public final class Main {
         SetupService setup = new SetupService(configFile, secrets, Browser.system(), PROPOSAL_WAIT);
         setup.proposalsEnabled(config.setup().agentProposals());
         setup.approvesInEditor(config.setup().approveInEditor());
+        setup.approvesOnCard(config.setup().approveOnCard(), true);
         ToolContext context = new ToolContext(registry, new QueryExecutor(), audit, setup, notices);
         List<AbstractTool> tools = Tools.create(context);
         CountDownLatch inputClosed = new CountDownLatch(1);
         // A change waiting for the user's approval is withdrawn when the client stops waiting for it.
         InputStream watched = new CancelWatch(new EofSignal(in, inputClosed),
                 Set.of(ExecuteWriteTool.NAME, ExecuteDdlTool.NAME), setup::withdrawChange);
-        McpSyncServer server = McpServerFactory.stdio(watched, protocolOut, tools, Version.get());
+        McpSyncServer server = McpServerFactory.stdio(watched, protocolOut, tools, setup.card() != null,
+                Version.get());
         LiveConfig live = new LiveConfig(configFile, config, registry, secrets, context, setup, server, tools);
         setup.onSaved(live::reload);
         live.watch(CONFIG_POLL);

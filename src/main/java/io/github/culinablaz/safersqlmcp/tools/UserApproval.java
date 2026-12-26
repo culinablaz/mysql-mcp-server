@@ -19,6 +19,7 @@ import io.modelcontextprotocol.spec.McpSchema;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.github.culinablaz.safersqlmcp.approval.ApprovalCard;
 import io.github.culinablaz.safersqlmcp.approval.ChangeStatus;
 import io.github.culinablaz.safersqlmcp.approval.SetupHost;
 import io.github.culinablaz.safersqlmcp.config.ConnectionProfile;
@@ -31,7 +32,9 @@ import io.github.culinablaz.safersqlmcp.sql.SqlRejectedException;
  * Asks the user to approve a change on a connection with {@code confirmChanges}: in the setup page
  * first, and in the editor's own dialog (an MCP form elicitation) when the page cannot open; failing
  * both, the change is refused. With {@code setup.approveIn: editor} the editor's dialog comes first,
- * and the page whenever the editor gives no answer a person could have given.
+ * and the page whenever the editor gives no answer a person could have given. In an editor of
+ * {@link io.github.culinablaz.safersqlmcp.approval.CardEditors} the {@link ApprovalCard} in the chat comes first, unless
+ * {@code approveIn} says otherwise, and the page when the editor does not draw it.
  *
  * <p>An editor can say it shows dialogs and then answer them itself (a run nobody watches, an approval
  * policy that declines, a hook), or show nothing at all. The server cannot see which, so it goes by
@@ -47,6 +50,9 @@ final class UserApproval {
 
     /** How long the editor has the question to itself before the setup page opens too. */
     static final Duration QUIET = Duration.ofSeconds(30);
+
+    /** How long the card in the chat may take to appear before the setup page asks instead. */
+    static final Duration CARD_APPEARS = Duration.ofSeconds(10);
 
     private static final Logger LOG = LoggerFactory.getLogger(UserApproval.class);
 
@@ -81,6 +87,16 @@ final class UserApproval {
     }
 
     static Outcome ask(ToolContext context, AbstractTool.Invocation call, SetupHost.Change change) {
+        ApprovalCard card = context.setup().card();
+        // A slow read is asked in the window: run_query has no card, which would sit above every query.
+        if (card != null && !change.longRead() && call.showsCards()) {
+            SetupHost.Approval a = card.ask(change, CARD_APPEARS, SetupHost.CHANGE_WAIT);
+            if (a != null) {
+                return unlessWithdrawn(context.setup(), change, new Outcome(a.status(), a.note()));
+            }
+            LOG.info("The editor drew no approval card within {} seconds; asking in the setup page.",
+                    CARD_APPEARS.toSeconds());
+        }
         return ask(context.setup(), call::askInEditor, call::progress, change, TOO_FAST, QUIET);
     }
 
@@ -88,6 +104,10 @@ final class UserApproval {
             Duration tooFast, Duration quiet) {
         Outcome o = setup.approvesInEditor() ? editorFirst(setup, editor, progress, change, tooFast, quiet)
                 : windowFirst(setup, editor, progress, change, tooFast);
+        return unlessWithdrawn(setup, change, o);
+    }
+
+    private static Outcome unlessWithdrawn(SetupHost setup, SetupHost.Change change, Outcome o) {
         // Accepted after the client stopped waiting for the call: nobody would see the result, so it does not run.
         if (o.approved() && setup.withdrawn(change.callKey())) {
             setup.changeRan(change, false, "The agent had stopped waiting, so it was not run.");

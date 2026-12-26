@@ -35,6 +35,9 @@ public final class Tools {
                 tools.add(new ProposeConnectionTool(context));
             }
         }
+        if (context.setup().card() != null) {
+            tools.add(new ApprovalCardTool(context));
+        }
         return tools;
     }
 }

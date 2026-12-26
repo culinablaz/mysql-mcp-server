@@ -657,6 +657,86 @@ class StdioEndToEndIT {
         }
     }
 
+    /**
+     * By default the card asks in an editor known to keep the card's tool from its agent. Any other editor, also one
+     * that says it draws cards, sees nothing of it, gets no answer through that tool, and the window asks.
+     */
+    @Test
+    void approvalsComeFromTheCardOnlyInEditorsKnownToKeepItFromTheAgent() throws Exception {
+        MySqlServers.Server server = dockerServer();
+        if (server == null) {
+            return;
+        }
+        resetChangeItems(server);
+        Path config = writeConfig(server);
+        Path opened = dir.resolve("opened-card.txt");
+        String sql = "UPDATE e2e_items SET v = 0 WHERE id = 1";
+        try (McpSyncClient client = cardClient(config, opened, "Visual Studio Code", "1.151.0")) {
+            client.initialize();
+            List<McpSchema.Tool> tools = client.listTools().tools();
+            assertThat(tools).filteredOn(t -> t.name().equals("approval_card")).first()
+                    .satisfies(t -> assertThat(t.meta().toString()).contains("visibility=[app]"));
+            assertThat(tools).filteredOn(t -> t.name().equals("execute_write")).first()
+                    .satisfies(t -> assertThat(t.meta().toString()).contains("ui://safer-sql-mcp/approval.html"));
+            McpSchema.ResourceContents html = client.readResource(McpSchema.ReadResourceRequest
+                    .builder("ui://safer-sql-mcp/approval.html").build()).contents().get(0);
+            assertThat(html.mimeType()).isEqualTo("text/html;profile=mcp-app");
+
+            java.util.concurrent.CompletableFuture<McpSchema.CallToolResult> update = java.util.concurrent
+                    .CompletableFuture.supplyAsync(() -> write(client, sql));
+            Map<String, Object> question = structured(card(client, Map.of("op", "show", "connection", "rw", "sql", sql)));
+            assertThat(question).containsEntry("affectedRows", 1);
+            readTheQuestion();
+            assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 1")).as("not before the answer").isNotZero();
+            card(client, Map.of("op", "approve", "id", question.get("id")));
+            assertThat(structured(update.get(30, TimeUnit.SECONDS))).containsEntry("committed", true);
+            assertThat(opened).as("no window while the card asks").doesNotExist();
+        }
+
+        // VS Code's Copilot chat, Cursor and Copilot CLI: each asks in the window.
+        for (String name : List.of("vscode-agent-host", "cursor-vscode", "copilot-cli")) {
+            Files.deleteIfExists(opened);
+            try (McpSyncClient client = cardClient(config, opened, name, "3.6.1")) {
+                assertThat(client.initialize().capabilities().resources()).as(name).isNull();
+                assertThat(client.listTools().tools()).as(name).allSatisfy(t -> assertThat(t.meta()).isNull())
+                        .extracting(McpSchema.Tool::name).contains("execute_write").doesNotContain("approval_card");
+                String other = "UPDATE e2e_items SET v = 5 WHERE id = 2";
+                java.util.concurrent.CompletableFuture<McpSchema.CallToolResult> update = java.util.concurrent
+                        .CompletableFuture.supplyAsync(() -> write(client, other));
+                java.util.regex.Matcher link = changeLink(opened, 1);
+                assertThat(card(client, Map.of("op", "show", "connection", "rw", "sql", other)).isError()).as(name).isTrue();
+                assertThat(card(client, Map.of("op", "approve", "id", link.group(3))).isError()).as(name).isTrue();
+                assertThat(update).as(name).isNotDone();
+                String base = "http://127.0.0.1:" + link.group(1);
+                String token = post(base + "/api/session", null, Map.of("code", link.group(2))).get("token").asString();
+                post(base + "/api/changes/" + link.group(3) + "/reject", token, Map.of());
+                assertThat(text(update.get(30, TimeUnit.SECONDS))).contains("rejected");
+                assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 2")).as(name).isEqualTo(20);
+            }
+        }
+    }
+
+    /** An editor that says it draws MCP Apps cards. */
+    private McpSyncClient cardClient(Path config, Path opened, String name, String version) throws IOException {
+        ServerParameters params = ServerParameters.builder(java())
+                .args("-jar", jar.toString(), "--config", config.toString())
+                .env(Map.of("BROWSER", recordingBrowser(opened).toString()))
+                .build();
+        StdioClientTransport transport = new StdioClientTransport(params, io.github.culinablaz.safersqlmcp.mcp
+                .McpServerFactory.jsonMapper());
+        transport.setStdErrorHandler(line -> { });
+        return McpClient.sync(transport).requestTimeout(Duration.ofSeconds(60))
+                .initializationTimeout(Duration.ofSeconds(60))
+                .clientInfo(McpSchema.Implementation.builder(name, version).build())
+                .capabilities(new McpSchema.ClientCapabilities(null, null, null, null,
+                        Map.of("io.modelcontextprotocol/ui", Map.of())))
+                .build();
+    }
+
+    private static McpSchema.CallToolResult card(McpSyncClient client, Map<String, Object> arguments) {
+        return client.callTool(McpSchema.CallToolRequest.builder("approval_card").arguments(arguments).build());
+    }
+
     /** A person takes a moment to read a dialog; an answer that comes at once does not count as theirs. */
     private static void readTheQuestion() {
         try {

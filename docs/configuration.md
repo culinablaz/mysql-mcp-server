@@ -70,8 +70,9 @@ audit:
   logSql: true
 setup:
   agentProposals: true      # the agent may propose connections for you to approve (false hides it)
-  approveIn: window         # where changes ask for your approval first: window (the setup page, the
-                            # default) or editor (its own dialog, with the setup page as the fallback)
+  approveIn: auto           # where changes ask for your approval: auto (a card in the chat where that is safe,
+                            # otherwise the setup window; the default), window (always the setup window) or
+                            # editor (its own dialog first), see security.md
 connections:
   local:
     description: Local dev database (docker)

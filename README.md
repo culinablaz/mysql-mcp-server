@@ -129,7 +129,7 @@ A connection that can change data has this switch, and it is **on** unless you t
 
 1. The agent sends a change. The server tries it and rolls it back.
 2. The setup page opens by itself and shows how many rows would change, their old and new values, and the
-   statement.
+   statement. In VS Code's Local chat, a card in the conversation shows this instead.
 3. You click the button that names the change, such as **Change 3 rows**, or **Don't run it**. You can add
    a note for the agent.
 4. If you approved, the change runs for real. If it would now change a different number of rows than you
@@ -141,7 +141,7 @@ Good to know:
 - You see up to 20 rows. For a few kinds of statement, such as `REPLACE`, you see only the count.
 - A schema change cannot be tried first or undone. You see what it adds or removes.
 - The agent never gets the link to the setup page, so it cannot approve its own change there.
-- You can answer in your editor instead: turn on **Ask me in my editor first** under **Settings**. That is
+- You can answer in your editor instead: choose **My editor's dialog** under **Settings**, **Where to ask me**. That is
   less strict, because an editor can be set to answer by itself. [Details](docs/security.md#approving-changes)
 
 With the switch **off**, changes run at once. An `INSERT`, `UPDATE` or `DELETE` that touches more rows than
