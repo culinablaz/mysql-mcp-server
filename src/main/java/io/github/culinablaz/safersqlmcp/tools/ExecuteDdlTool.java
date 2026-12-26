@@ -49,6 +49,7 @@ public final class ExecuteDdlTool extends AbstractTool {
                         + "access allows schema changes (list_connections). " + NOTE
                         + " If the user expects to undo it, tell them before running it.")
                 .annotations(DESTRUCTIVE)
+                .meta(ApprovalCardTool.cardFor(context))
                 .build();
     }
 

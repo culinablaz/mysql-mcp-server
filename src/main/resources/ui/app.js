@@ -1607,7 +1607,7 @@ function settingsForm() {
   const defaults = {};
   for (const [k] of LIMIT_FIELDS) if ($('#s-' + k)) defaults[k] = String($('#s-' + k).value);
   return { defaults, audit: { enabled: $('#s-auditEnabled').checked, logSql: $('#s-logSql').checked, file: $('#s-auditFile').value || '' },
-    agentProposals: $('#s-agentProposals').checked, approveIn: $('#s-approveInEditor').checked ? 'editor' : 'window' };
+    agentProposals: $('#s-agentProposals').checked, approveIn: $('#s-approveInEditor').checked ? 'editor' : state.approveIn === 'chat' ? 'chat' : 'window' };
 }
 
 function renderSettings() {

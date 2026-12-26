@@ -249,7 +249,18 @@ given:
 The editor's dialog is not proof that you answered: an editor can be set to answer its own dialogs
 after a pause (a Claude Code hook can), and the server cannot tell that from you. That is why the
 window is the default, why an edit to the config file made outside the setup page cannot move
-approvals to the editor until you confirm it there, and why an agent proposal cannot set it.
+approvals to the editor until you confirm it there, and why an agent proposal cannot set it. The same goes for the card.
+
+**Experimental: a card in the chat.** With `setup.approveIn: chat`, an editor that supports
+[MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) shows the question as a card in the
+conversation, with the rows, the statement and the buttons. If no card appears within 10 seconds, or the
+editor does not support MCP Apps, the setup window asks as usual. Slow queries always ask in the window.
+Restart the editor after you turn it on. Use it only where a wrongly approved change does no harm:
+
+- The click reaches the server through the editor, the same way as the agent's own calls, so the server
+  cannot tell them apart. It relies on the agent having no access to the card's tool.
+- The server marks that tool as being for the card only and leaves it out of the tool list. An agent whose
+  editor lets it call tools it was not offered could still approve its own change.
 
 The agent never gets the window's link and cannot answer the editor's dialog, so it cannot approve
 its own change. It gets your answer and message. A change waits up to 5 minutes, and one change waits

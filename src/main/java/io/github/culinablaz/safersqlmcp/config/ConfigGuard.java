@@ -27,7 +27,7 @@ import org.slf4j.LoggerFactory;
  * higher row limit for writes on a connection whose changes do not wait for approval (there it is the only
  * cap on what one statement can change);
  * <li>the audit log turned off, moved, or without the SQL;
- * <li>approvals moved from the setup window to the editor ({@code setup.approveIn: editor}): an editor
+ * <li>approvals moved from the setup window to the editor or the chat ({@code setup.approveIn}): an editor
  * can answer its own dialog, so only the window proves that a person answered, and it stays the place
  * to answer until the user says otherwise.
  * </ul>
@@ -84,12 +84,13 @@ public final class ConfigGuard {
                     : !next.audit().logSql() ? "SQL left out" : "moved to another file"));
         }
         SetupConfig setup = next.setup();
-        boolean editorOk = !setup.approveInEditor() || (running == null && approved == null)
-                || (running != null && running.setup().approveInEditor())
-                || (approved != null && approved.setup().approveInEditor());
-        if (!editorOk) {
-            setup = new SetupConfig(setup.agentProposals(), false);
-            waiting.add("approvals: asked in the editor first");
+        String where = setup.approveIn();
+        boolean whereOk = where.equals(SetupConfig.WINDOW) || (running == null && approved == null)
+                || (running != null && running.setup().approveIn().equals(where))
+                || (approved != null && approved.setup().approveIn().equals(where));
+        if (!whereOk) {
+            waiting.add("approvals: asked in the " + where + " first");
+            setup = new SetupConfig(setup.agentProposals(), SetupConfig.WINDOW);
         }
         ServerConfig safe = new ServerConfig(next.source(), next.defaults(), audit, setup, connections);
         return new Result(safe, List.copyOf(waiting), held);

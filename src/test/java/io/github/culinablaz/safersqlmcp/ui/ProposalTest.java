@@ -439,7 +439,7 @@ class ProposalTest {
         assertThat(api.state()).containsEntry("approveIn", "window");
 
         settings.put("approveIn", "somewhere");
-        assertThatThrownBy(() -> api.saveSettings(settings)).hasMessageContaining("window or editor");
+        assertThatThrownBy(() -> api.saveSettings(settings)).hasMessageContaining("window, editor or chat");
     }
 
     @Test

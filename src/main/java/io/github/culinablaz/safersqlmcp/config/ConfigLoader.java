@@ -286,11 +286,12 @@ public final class ConfigLoader {
         requireObject(node, "setup");
         checkKeys(node, "setup", ConfigKeys.SETUP_KEYS);
         String approveIn = optString(node, ConfigKeys.APPROVE_IN, "setup", SetupConfig.WINDOW);
-        if (!approveIn.equals(SetupConfig.WINDOW) && !approveIn.equals(SetupConfig.EDITOR)) {
-            throw new ConfigException("setup.approveIn: expected window or editor, got '" + approveIn + "'");
+        if (!approveIn.equals(SetupConfig.WINDOW) && !approveIn.equals(SetupConfig.EDITOR)
+                && !approveIn.equals(SetupConfig.CHAT)) {
+            throw new ConfigException("setup.approveIn: expected window, editor or chat, got '" + approveIn + "'");
         }
         return new SetupConfig(optBool(node, ConfigKeys.AGENT_PROPOSALS, "setup", true),
-                approveIn.equals(SetupConfig.EDITOR));
+                approveIn);
     }
 
     private static void requireObject(JsonNode node, String path) throws ConfigException {

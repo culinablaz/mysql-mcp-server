@@ -5,6 +5,11 @@ does, it says so here.
 
 ## Unreleased
 
+### Added
+
+- Experimental: with `setup.approveIn: chat`, editors that support MCP Apps ask for your approval on a card in the
+  chat. The setup window stays the default, and asks whenever no card appears.
+
 ### Changed
 
 - Each setting in a connection your agent proposes has an **Edit** button, and **Test** tries the connection with

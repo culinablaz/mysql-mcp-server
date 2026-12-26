@@ -106,6 +106,19 @@ class ConfigGuardTest {
     }
 
     @Test
+    void theChatNeedsTheUsersConfirmationAlsoWhenTheEditorHadIt() throws Exception {
+        ServerConfig chat = parse("setup:\n  approveIn: chat\n" + BASE);
+        ServerConfig editor = parse("setup:\n  approveIn: editor\n" + BASE);
+
+        for (ServerConfig from : new ServerConfig[] {parse(BASE), editor}) {
+            ConfigGuard.Result result = ConfigGuard.check(chat, from, null);
+            assertThat(result.waiting()).containsExactly("approvals: asked in the chat first");
+            assertThat(result.config().setup().approveInChat()).isFalse();
+        }
+        assertThat(ConfigGuard.check(chat, chat, null).waiting()).isEmpty();
+    }
+
+    @Test
     void theWindowStaysChosenFromAConfirmedFile() throws Exception {
         String text = "setup:\n  approveIn: editor\n" + BASE;
         ConfigApproval approval = new ConfigApproval(dir.resolve("config.yaml"));

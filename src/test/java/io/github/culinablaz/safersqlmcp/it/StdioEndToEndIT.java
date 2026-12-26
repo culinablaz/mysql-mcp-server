@@ -657,6 +657,70 @@ class StdioEndToEndIT {
         }
     }
 
+    /**
+     * With {@code approveIn: chat} the card asks: the editor reads its HTML and forwards its calls to a tool that is
+     * not on the list. An editor that draws no cards gets no answer through that tool, and the window asks.
+     */
+    @Test
+    void approvalsInTheChatComeFromTheCardAndOnlyWhereTheEditorDrawsIt() throws Exception {
+        MySqlServers.Server server = dockerServer();
+        if (server == null) {
+            return;
+        }
+        resetChangeItems(server);
+        Path config = writeConfig(server);
+        Files.writeString(config, "setup:\n  approveIn: chat\n" + Files.readString(config));
+        Path opened = dir.resolve("opened-chat-first.txt");
+        String sql = "UPDATE e2e_items SET v = 0 WHERE id = 1";
+        ServerParameters params = ServerParameters.builder(java())
+                .args("-jar", jar.toString(), "--config", config.toString())
+                .env(Map.of("BROWSER", recordingBrowser(opened).toString()))
+                .build();
+        StdioClientTransport transport = new StdioClientTransport(params, io.github.culinablaz.safersqlmcp.mcp
+                .McpServerFactory.jsonMapper());
+        transport.setStdErrorHandler(line -> { });
+        try (McpSyncClient client = McpClient.sync(transport).requestTimeout(Duration.ofSeconds(60))
+                .initializationTimeout(Duration.ofSeconds(60))
+                .capabilities(new McpSchema.ClientCapabilities(null, null, null, null,
+                        Map.of("io.modelcontextprotocol/ui", Map.of())))
+                .build()) {
+            client.initialize();
+            List<McpSchema.Tool> tools = client.listTools().tools();
+            assertThat(tools).extracting(McpSchema.Tool::name).contains("execute_write").doesNotContain("approval_card");
+            assertThat(tools).filteredOn(t -> t.name().equals("execute_write")).first()
+                    .satisfies(t -> assertThat(t.meta().toString()).contains("ui://safer-sql-mcp/approval.html"));
+            McpSchema.ResourceContents html = client.readResource(McpSchema.ReadResourceRequest
+                    .builder("ui://safer-sql-mcp/approval.html").build()).contents().get(0);
+            assertThat(html.mimeType()).isEqualTo("text/html;profile=mcp-app");
+
+            java.util.concurrent.CompletableFuture<McpSchema.CallToolResult> update = java.util.concurrent
+                    .CompletableFuture.supplyAsync(() -> write(client, sql));
+            Map<String, Object> question = structured(card(client, Map.of("op", "show", "connection", "rw", "sql", sql)));
+            assertThat(question).containsEntry("affectedRows", 1);
+            readTheQuestion();
+            assertThat(changeValue(server, "SELECT v FROM app.e2e_items WHERE id = 1")).as("not before the answer").isNotZero();
+            card(client, Map.of("op", "approve", "id", question.get("id")));
+            assertThat(structured(update.get(30, TimeUnit.SECONDS))).containsEntry("committed", true);
+            assertThat(opened).as("no window while the card asks").doesNotExist();
+        }
+
+        try (McpSyncClient client = client(config, Map.of("BROWSER", recordingBrowser(opened).toString()))) {
+            client.initialize();
+            assertThat(card(client, Map.of("op", "approve", "id", "0")).isError()).isTrue();
+            java.util.concurrent.CompletableFuture<McpSchema.CallToolResult> update = java.util.concurrent
+                    .CompletableFuture.supplyAsync(() -> write(client, "UPDATE e2e_items SET v = 5 WHERE id = 2"));
+            java.util.regex.Matcher link = changeLink(opened, 1);
+            String base = "http://127.0.0.1:" + link.group(1);
+            String token = post(base + "/api/session", null, Map.of("code", link.group(2))).get("token").asString();
+            post(base + "/api/changes/" + link.group(3) + "/reject", token, Map.of());
+            assertThat(text(update.get(30, TimeUnit.SECONDS))).contains("rejected");
+        }
+    }
+
+    private static McpSchema.CallToolResult card(McpSyncClient client, Map<String, Object> arguments) {
+        return client.callTool(McpSchema.CallToolRequest.builder("approval_card").arguments(arguments).build());
+    }
+
     /** A person takes a moment to read a dialog; an answer that comes at once does not count as theirs. */
     private static void readTheQuestion() {
         try {

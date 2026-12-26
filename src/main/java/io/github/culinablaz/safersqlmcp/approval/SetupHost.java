@@ -117,6 +117,11 @@ public interface SetupHost {
         return false;
     }
 
+    /** The card in the chat that asks first ({@code setup.approveIn: chat}), or {@code null} when it does not. */
+    default ApprovalCard card() {
+        return null;
+    }
+
     /**
      * Shows {@code proposal} to the user and waits a while for the answer.
      *

@@ -316,6 +316,8 @@ class ConfigLoaderTest {
         assertThat(loader.parse("setup: {agentProposals: false}", Path.of("c")).setup().approveInEditor()).isFalse();
         assertThat(loader.parse("setup: {approveIn: editor}", Path.of("c")).setup().approveInEditor()).isTrue();
         assertThat(loader.parse("setup: {approveIn: window}", Path.of("c")).setup().approveInEditor()).isFalse();
+        assertThat(loader.parse("setup: {approveIn: chat}", Path.of("c")).setup().approveInChat()).isTrue();
+        assertThat(loader.parse("setup: {approveIn: chat}", Path.of("c")).setup().approveInEditor()).isFalse();
     }
 
     @Test

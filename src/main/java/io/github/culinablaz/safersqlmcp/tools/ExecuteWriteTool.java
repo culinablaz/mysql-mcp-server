@@ -52,6 +52,7 @@ public final class ExecuteWriteTool extends AbstractTool {
                         + "max_affected_rows. Some connections ask the user to approve each change first; the call "
                         + "waits for the answer.")
                 .annotations(DESTRUCTIVE)
+                .meta(ApprovalCardTool.cardFor(context))
                 .build();
     }
 

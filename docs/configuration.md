@@ -71,7 +71,8 @@ audit:
 setup:
   agentProposals: true      # the agent may propose connections for you to approve (false hides it)
   approveIn: window         # where changes ask for your approval first: window (the setup page, the
-                            # default) or editor (its own dialog, with the setup page as the fallback)
+                            # default) or editor (its own dialog, with the setup page as the fallback);
+                            # chat (experimental) is a card in the chat, see security.md
 connections:
   local:
     description: Local dev database (docker)
